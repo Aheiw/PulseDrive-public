@@ -8,6 +8,14 @@
 - `待真机`：实现和离线测试通过后仍需实际设备验证。
 - `完成`：目标设备、目标连接方式和失败路径均有可复现证据。
 
+## 官方驱动资料范围
+
+- 以下官方页面于 2026-12-17 核查。AULA 官方下载中心列出旧款 `F87PRO` 三模键盘包 `AULA F87 PRO Setup v2.1 20240514新板.exe`（包名日期为 2024-05-14）。[官方搜索结果](https://www.aulacn.com/index/index/search.html?keyword=%E9%94%AE%E7%9B%98)
+- 官方新版驱动页将 `F87Pro V2` 单独列出；它与 `F87PRO` 不是同一目标型号。[AULA 新版驱动页](https://www.aulacn.com/index/index/webdriver.html)
+- ATK 官网列出通用 ATK HUB 客户端（页面标注更新于 2026-11-25），未公开 R1 SE 长续航版级别的兼容矩阵。[ATK HUB](https://desktop.atkgear.com/)
+- ATK 固件列表按“R1 系列”展示通用条目，未区分 R1 SE、R1 SE+ 和长续航版；官方社区另有明确说明 V3.14 对应 R1 SE+，不得据此推断本项目目标型号兼容。[R1 系列固件列表](https://desktop.atkgear.com/home?tab=keylinker&tag=firmware) · [官方型号区分回复](https://bbs.atkgear.com/article/669)
+- 上述下载包和通用 HUB 可以支持后续核对官方界面；它们本身不能证明某项功能在本机设备、特定固件和每种连接模式下可用。
+
 ## ATK 蜻蜓 R1 SE 长续航版
 
 ATK V HUB 是多设备共用软件；通用源码出现某个命令不等于 R1 SE 支持该能力。

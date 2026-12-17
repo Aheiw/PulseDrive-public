@@ -18,16 +18,21 @@ namespace PulseDrive.Windows
         private const uint ShareWrite = 0x00000002;
         private const uint OpenExisting = 3;
         private const int ErrorNoMoreItems = 259;
+        private const int ErrorInsufficientBuffer = 122;
         private const int HidpStatusSuccess = 0x00110000;
 
-        public Task<IList<HidEndpoint>> EnumerateAsync(CancellationToken cancellationToken)
+        public Task<IList<HidEndpoint>> EnumerateAsync(
+            CancellationToken cancellationToken,
+            Action<string> diagnostic = null)
         {
             return Task.Run<IList<HidEndpoint>>(
-                delegate { return Enumerate(cancellationToken); },
+                delegate { return Enumerate(cancellationToken, diagnostic); },
                 cancellationToken);
         }
 
-        private static IList<HidEndpoint> Enumerate(CancellationToken cancellationToken)
+        private static IList<HidEndpoint> Enumerate(
+            CancellationToken cancellationToken,
+            Action<string> diagnostic)
         {
             Guid hidClassGuid;
             Native.HidD_GetHidGuid(out hidClassGuid);
@@ -68,8 +73,34 @@ namespace PulseDrive.Windows
                         throw new Win32Exception(error);
                     }
 
-                    string devicePath = GetDevicePath(deviceInfoSet, ref interfaceData);
-                    HidEndpoint endpoint = TryReadEndpoint(devicePath);
+                    string devicePath;
+                    try
+                    {
+                        devicePath = GetDevicePath(deviceInfoSet, ref interfaceData);
+                    }
+                    catch (Win32Exception error)
+                    {
+                        if (diagnostic != null)
+                        {
+                            diagnostic(String.Format(
+                                "Read HID interface path for index {0} failed (win32={1}).",
+                                index,
+                                error.NativeErrorCode));
+                        }
+                        continue;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        if (diagnostic != null)
+                        {
+                            diagnostic(String.Format(
+                                "Read HID interface path for index {0} failed (invalid interface details).",
+                                index));
+                        }
+                        continue;
+                    }
+
+                    HidEndpoint endpoint = TryReadEndpoint(devicePath, diagnostic);
                     if (endpoint != null)
                     {
                         endpoints.Add(endpoint);
@@ -89,13 +120,23 @@ namespace PulseDrive.Windows
             ref Native.DeviceInterfaceData interfaceData)
         {
             uint requiredSize;
-            Native.SetupDiGetDeviceInterfaceDetail(
+            if (Native.SetupDiGetDeviceInterfaceDetail(
                 deviceInfoSet,
                 ref interfaceData,
                 IntPtr.Zero,
                 0,
                 out requiredSize,
-                IntPtr.Zero);
+                IntPtr.Zero))
+            {
+                throw new InvalidOperationException(
+                    "Windows unexpectedly returned HID interface details without a buffer.");
+            }
+
+            int sizingError = Marshal.GetLastWin32Error();
+            if (sizingError != ErrorInsufficientBuffer)
+            {
+                throw new Win32Exception(sizingError);
+            }
 
             if (requiredSize < 6)
             {
@@ -125,8 +166,11 @@ namespace PulseDrive.Windows
             }
         }
 
-        private static HidEndpoint TryReadEndpoint(string devicePath)
+        private static HidEndpoint TryReadEndpoint(
+            string devicePath,
+            Action<string> diagnostic)
         {
+            string diagnosticLabel = GetDiagnosticLabel(devicePath);
             using (SafeFileHandle handle = Native.CreateFile(
                 devicePath,
                 GenericRead,
@@ -138,6 +182,11 @@ namespace PulseDrive.Windows
             {
                 if (handle.IsInvalid)
                 {
+                    ReportDiagnostic(
+                        diagnostic,
+                        diagnosticLabel,
+                        "Open HID interface",
+                        Marshal.GetLastWin32Error());
                     return null;
                 }
 
@@ -145,12 +194,22 @@ namespace PulseDrive.Windows
                 attributes.Size = Marshal.SizeOf(typeof(Native.HidAttributes));
                 if (!Native.HidD_GetAttributes(handle, ref attributes))
                 {
+                    ReportDiagnostic(
+                        diagnostic,
+                        diagnosticLabel,
+                        "Read HID attributes",
+                        Marshal.GetLastWin32Error());
                     return null;
                 }
 
                 IntPtr preparsedData;
                 if (!Native.HidD_GetPreparsedData(handle, out preparsedData))
                 {
+                    ReportDiagnostic(
+                        diagnostic,
+                        diagnosticLabel,
+                        "Read HID preparsed data",
+                        Marshal.GetLastWin32Error());
                     return null;
                 }
 
@@ -160,6 +219,13 @@ namespace PulseDrive.Windows
                     int status = Native.HidP_GetCaps(preparsedData, ref caps);
                     if (status != HidpStatusSuccess)
                     {
+                        if (diagnostic != null)
+                        {
+                            diagnostic(String.Format(
+                                "Read HID capabilities for {0} failed (status=0x{1:X8}).",
+                                diagnosticLabel,
+                                status));
+                        }
                         return null;
                     }
 
@@ -175,8 +241,84 @@ namespace PulseDrive.Windows
                 }
                 finally
                 {
-                    Native.HidD_FreePreparsedData(preparsedData);
+                    if (!Native.HidD_FreePreparsedData(preparsedData))
+                    {
+                        ReportDiagnostic(
+                            diagnostic,
+                            diagnosticLabel,
+                            "Free HID preparsed data",
+                            Marshal.GetLastWin32Error());
+                    }
                 }
+            }
+        }
+
+        private static string GetDiagnosticLabel(string devicePath)
+        {
+            string vendorId = ReadPathHexToken(devicePath, "vid_", 4);
+            string productId = ReadPathHexToken(devicePath, "pid_", 4);
+            if (vendorId == null || productId == null)
+            {
+                return "unclassified HID interface";
+            }
+
+            string label = String.Format("{0}:{1}", vendorId, productId);
+            string interfaceNumber = ReadPathHexToken(devicePath, "mi_", 2);
+            string collectionNumber = ReadPathHexToken(devicePath, "col", 2);
+            if (interfaceNumber != null)
+            {
+                label += " mi=" + interfaceNumber;
+            }
+            if (collectionNumber != null)
+            {
+                label += " col=" + collectionNumber;
+            }
+            return label;
+        }
+
+        private static string ReadPathHexToken(string devicePath, string prefix, int length)
+        {
+            int prefixIndex = devicePath.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
+            if (prefixIndex < 0)
+            {
+                return null;
+            }
+
+            int valueIndex = prefixIndex + prefix.Length;
+            if (valueIndex + length > devicePath.Length)
+            {
+                return null;
+            }
+
+            for (int index = valueIndex; index < valueIndex + length; index++)
+            {
+                char value = devicePath[index];
+                bool isHexDigit =
+                    (value >= '0' && value <= '9') ||
+                    (value >= 'a' && value <= 'f') ||
+                    (value >= 'A' && value <= 'F');
+                if (!isHexDigit)
+                {
+                    return null;
+                }
+            }
+
+            return devicePath.Substring(valueIndex, length).ToUpperInvariant();
+        }
+
+        private static void ReportDiagnostic(
+            Action<string> diagnostic,
+            string interfaceLabel,
+            string operation,
+            int error)
+        {
+            if (diagnostic != null)
+            {
+                diagnostic(String.Format(
+                    "{0} for {1} failed (win32={2}).",
+                    operation,
+                    interfaceLabel,
+                    error));
             }
         }
 
@@ -226,19 +368,19 @@ namespace PulseDrive.Windows
             internal static extern void HidD_GetHidGuid(out Guid hidGuid);
 
             [DllImport("hid.dll", SetLastError = true)]
-            [return: MarshalAs(UnmanagedType.Bool)]
+            [return: MarshalAs(UnmanagedType.U1)]
             internal static extern bool HidD_GetAttributes(
                 SafeFileHandle hidDeviceObject,
                 ref HidAttributes attributes);
 
             [DllImport("hid.dll", SetLastError = true)]
-            [return: MarshalAs(UnmanagedType.Bool)]
+            [return: MarshalAs(UnmanagedType.U1)]
             internal static extern bool HidD_GetPreparsedData(
                 SafeFileHandle hidDeviceObject,
                 out IntPtr preparsedData);
 
             [DllImport("hid.dll", SetLastError = true)]
-            [return: MarshalAs(UnmanagedType.Bool)]
+            [return: MarshalAs(UnmanagedType.U1)]
             internal static extern bool HidD_FreePreparsedData(IntPtr preparsedData);
 
             [DllImport("hid.dll")]
