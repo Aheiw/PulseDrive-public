@@ -14,6 +14,19 @@ namespace PulseDrive.Core.Transport
             byte[] request,
             TimeSpan timeout,
             CancellationToken cancellationToken);
+
+        Task SendAsync(
+            HidEndpoint endpoint,
+            byte[] request,
+            TimeSpan timeout,
+            CancellationToken cancellationToken);
+
+        Task<IList<byte[]>> ExchangeManyAsync(
+            HidEndpoint endpoint,
+            byte[] request,
+            int responseCount,
+            TimeSpan timeout,
+            CancellationToken cancellationToken);
     }
 }
 

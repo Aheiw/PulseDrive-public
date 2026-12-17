@@ -42,7 +42,7 @@ namespace PulseDrive.Core.Transport
         public int OutputReportLength { get; private set; }
         public int FeatureReportLength { get; private set; }
 
-        public string StableIdentity
+        public string DescriptorIdentity
         {
             get
             {

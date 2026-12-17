@@ -1,0 +1,319 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using PulseDrive.Core.Profiles;
+
+namespace PulseDrive.Core.Tests
+{
+    internal static class F87MacroTests
+    {
+        public static void Run(Action<bool, string> assert)
+        {
+            F87Macro macro = CreateMacro(
+                F87MacroLoopMode.FixedCount,
+                3,
+                new List<F87MacroEvent>
+                {
+                    new F87MacroEvent(0, F87MacroAction.KeyDown, "A"),
+                    new F87MacroEvent(120, F87MacroAction.KeyUp, "A")
+                });
+            string document = F87MacroCodec.Serialize(macro);
+            F87Macro restored = F87MacroCodec.Deserialize(document);
+            assert(restored.Name == macro.Name, "F87 macro retains its Unicode name.");
+            assert(restored.DurationMilliseconds == 250, "F87 macro retains cycle duration.");
+            assert(restored.LoopMode == F87MacroLoopMode.FixedCount &&
+                restored.ExecutionCount == 3,
+                "F87 macro retains its finite loop settings.");
+            assert(restored.TriggerKey == null,
+                "finite F87 macros do not invent a trigger key.");
+            assert(restored.Events.Count == 2 &&
+                restored.Events[1].TimeMilliseconds == 120 &&
+                restored.Events[1].Action == F87MacroAction.KeyUp &&
+                restored.Events[1].Key == "A",
+                "F87 macro round trip retains ordered key events.");
+            assert(document.StartsWith("PULSEDRIVE-F87-MACRO/2\n", StringComparison.Ordinal),
+                "F87 macro export identifies the private v2 format.");
+
+            string legacyDocument = String.Format(
+                "PULSEDRIVE-F87-MACRO/1\nname={0}\nduration=250\nloop=count\ncount=3\nevents=2\n0|D|QQ==\n120|U|QQ==\n",
+                Encode(macro.Name));
+            F87Macro legacyRestored = F87MacroCodec.Deserialize(legacyDocument);
+            assert(legacyRestored.Name == macro.Name &&
+                legacyRestored.Events.Count == 2 &&
+                legacyRestored.Events[1].Key == "A",
+                "F87 macro import remains compatible with private v1 keyboard macros.");
+
+            F87Macro localActions = new F87Macro(
+                "本机动作草稿",
+                100,
+                F87MacroLoopMode.Once,
+                1,
+                new List<F87MacroEvent>
+                {
+                    new F87MacroEvent(0, F87MacroAction.KeyDown, "A"),
+                    new F87MacroEvent(10, F87MacroAction.HorizontalMove, 15),
+                    new F87MacroEvent(12, F87MacroAction.VerticalMove, -7),
+                    new F87MacroEvent(20, F87MacroAction.Wait, 30),
+                    new F87MacroEvent(80, F87MacroAction.KeyUp, "A")
+                });
+            string localActionsDocument = F87MacroCodec.Serialize(localActions);
+            F87Macro restoredLocalActions = F87MacroCodec.Deserialize(localActionsDocument);
+            assert(localActionsDocument.Contains("|X|15\n") &&
+                localActionsDocument.Contains("|Y|-7\n") &&
+                localActionsDocument.Contains("|W|30\n") &&
+                restoredLocalActions.Events.Count == 5,
+                "Private v2 macro files round trip axis and wait draft actions.");
+            assert(restoredLocalActions.Events[1].Action == F87MacroAction.HorizontalMove &&
+                restoredLocalActions.Events[1].Value == 15 &&
+                restoredLocalActions.Events[2].Action == F87MacroAction.VerticalMove &&
+                restoredLocalActions.Events[2].Value == -7 &&
+                restoredLocalActions.Events[3].Action == F87MacroAction.Wait &&
+                restoredLocalActions.Events[3].Value == 30,
+                "Private v2 macro import preserves signed axis values and wait duration.");
+            Rejects(assert, delegate
+            {
+                F87MacroCodec.Deserialize(localActionsDocument.Replace("|X|15", "|Q|15"));
+            }, "Private v2 macro import rejects unknown draft action codes.");
+            Rejects(assert, delegate
+            {
+                new F87Macro(
+                    "超出时长",
+                    100,
+                    F87MacroLoopMode.Once,
+                    1,
+                    new List<F87MacroEvent>
+                    {
+                        new F87MacroEvent(90, F87MacroAction.Wait, 20)
+                    });
+            }, "Private wait draft cannot extend beyond the macro cycle.");
+
+            F87MacroPreview finite = F87MacroTimeline.Expand(restored, 20);
+            assert(!finite.IsPartial && finite.Rows.Count == 6,
+                "finite macro preview expands every configured iteration.");
+            assert(finite.Rows[0].AbsoluteTimeMilliseconds == 0 &&
+                finite.Rows[1].AbsoluteTimeMilliseconds == 120 &&
+                finite.Rows[2].AbsoluteTimeMilliseconds == 250 &&
+                finite.Rows[3].AbsoluteTimeMilliseconds == 370 &&
+                finite.Rows[5].AbsoluteTimeMilliseconds == 620,
+                "macro preview offsets each iteration by the configured duration.");
+
+            F87Macro looping = CreateMacro(
+                F87MacroLoopMode.UntilAnyKeyPressed,
+                0,
+                null,
+                new List<F87MacroEvent>
+                {
+                    new F87MacroEvent(10, F87MacroAction.KeyDown, "Space")
+                });
+            F87MacroPreview loopPreview = F87MacroTimeline.Expand(looping, 20);
+            assert(loopPreview.IsPartial && loopPreview.Rows.Count == 3,
+                "runtime-dependent loops show a bounded three-iteration preview.");
+            assert(loopPreview.Rows[2].AbsoluteTimeMilliseconds == 510,
+                "loop preview preserves the configured cycle duration.");
+            assert(looping.TriggerKey == null,
+                "until-any-key loops do not require a trigger binding.");
+
+            F87Macro releaseLoop = CreateMacro(
+                F87MacroLoopMode.UntilTriggerKeyReleased,
+                0,
+                "Space",
+                new List<F87MacroEvent>
+                {
+                    new F87MacroEvent(0, F87MacroAction.KeyDown, "A"),
+                    new F87MacroEvent(80, F87MacroAction.KeyUp, "A")
+                });
+            F87Macro releaseRestored = F87MacroCodec.Deserialize(
+                F87MacroCodec.Serialize(releaseLoop));
+            F87MacroPreview releasePreview = F87MacroTimeline.Expand(releaseRestored, 20);
+            assert(releaseRestored.TriggerKey == "Space" &&
+                releasePreview.IsPartial &&
+                releasePreview.Rows.Count == 6,
+                "release-trigger macros retain their local binding and bounded preview.");
+
+            F87Macro emptyLoop = CreateMacro(
+                F87MacroLoopMode.UntilAnyKeyPressed,
+                0,
+                new List<F87MacroEvent>());
+            F87MacroPreview emptyLoopPreview = F87MacroTimeline.Expand(emptyLoop, 20);
+            assert(!emptyLoopPreview.IsPartial && emptyLoopPreview.Rows.Count == 0,
+                "empty runtime-dependent loops have a complete empty preview.");
+
+            F87MacroPreview capped = F87MacroTimeline.Expand(restored, 1);
+            assert(capped.IsPartial && capped.Rows.Count == 1,
+                "preview output is bounded by the requested row limit.");
+
+            string crlf = document.Replace("\n", "\r\n");
+            assert(F87MacroCodec.Deserialize(crlf).Name == macro.Name,
+                "F87 macro import accepts Windows CRLF line endings.");
+
+            Rejects(assert, delegate
+            {
+                F87MacroCodec.Deserialize(document.Replace("PULSEDRIVE-F87-MACRO/2", "OTHER"));
+            }, "F87 macro import rejects unknown formats.");
+            Rejects(assert, delegate
+            {
+                F87MacroCodec.Deserialize(document.Replace("loop=count", "loop=forever"));
+            }, "F87 macro import rejects unknown loop modes.");
+            Rejects(assert, delegate
+            {
+                F87MacroCodec.Deserialize(document.Replace("|D|", "|Q|"));
+            }, "F87 macro import rejects unknown event actions.");
+            Rejects(assert, delegate
+            {
+                F87MacroCodec.Deserialize(document.Replace("|QQ==", "|bm90LWEtcmVhbC1rZXk="));
+            }, "F87 macro import rejects unsupported key names.");
+            Rejects(assert, delegate
+            {
+                F87MacroCodec.Deserialize(document + "0|D|QQ==\n");
+            }, "F87 macro import rejects events beyond the declared count.");
+            Rejects(assert, delegate
+            {
+                F87MacroCodec.Deserialize(document.Replace("events=2", "events=1025"));
+            }, "F87 macro import rejects excessive event counts.");
+            Rejects(assert, delegate
+            {
+                F87MacroCodec.Deserialize(document.Replace("duration=250", "duration=10"));
+            }, "F87 macro import rejects events after the declared duration.");
+            Rejects(assert, delegate
+            {
+                F87MacroCodec.Deserialize(document.Replace("count=3", "count=0"));
+            }, "F87 macro import rejects invalid finite repeat counts.");
+            Rejects(assert, delegate
+            {
+                F87MacroCodec.Deserialize(
+                    F87MacroCodec.Serialize(new F87Macro(
+                        "缺少触发键",
+                        250,
+                        F87MacroLoopMode.UntilTriggerKeyReleased,
+                        0,
+                        "Space",
+                        new List<F87MacroEvent>())).Replace(
+                            "trigger=U3BhY2U=", "trigger=none"));
+            }, "F87 macro import rejects trigger loops without a trigger key.");
+            Rejects(assert, delegate
+            {
+                new F87Macro(
+                    "松开循环",
+                    250,
+                    F87MacroLoopMode.UntilTriggerKeyReleased,
+                    0,
+                    null,
+                    new List<F87MacroEvent>());
+            }, "F87 release-trigger loops require an explicit local binding key.");
+            Rejects(assert, delegate
+            {
+                F87MacroCodec.Deserialize(document.Replace("\n", "\n\n"));
+            }, "F87 macro import rejects blank trailing records.");
+            Rejects(assert, delegate
+            {
+                F87MacroCodec.Deserialize(new string('x', F87MacroCodec.MaximumDocumentBytes + 1));
+            }, "F87 macro import bounds document size.");
+            Rejects(assert, delegate
+            {
+                F87MacroCodec.Deserialize(document.Replace("name=" + Encode(macro.Name), "name=%%%"));
+            }, "F87 macro import rejects malformed base64 text.");
+            Rejects(assert, delegate
+            {
+                new F87MacroEvent(0, F87MacroAction.KeyDown, "NotAKey");
+            }, "F87 macro events reject keys outside the local key catalog.");
+            Rejects(assert, delegate
+            {
+                new F87Macro(
+                    "时间倒序",
+                    500,
+                    F87MacroLoopMode.Once,
+                    1,
+                    new List<F87MacroEvent>
+                    {
+                        new F87MacroEvent(100, F87MacroAction.KeyDown, "A"),
+                        new F87MacroEvent(50, F87MacroAction.KeyUp, "A")
+                    });
+            }, "F87 macros reject events ordered before earlier events.");
+
+            VerifyFileRoundTrip(assert, macro, document);
+        }
+
+        private static F87Macro CreateMacro(
+            F87MacroLoopMode loopMode,
+            int count,
+            IList<F87MacroEvent> events)
+        {
+            return CreateMacro(loopMode, count, null, events);
+        }
+
+        private static F87Macro CreateMacro(
+            F87MacroLoopMode loopMode,
+            int count,
+            string triggerKey,
+            IList<F87MacroEvent> events)
+        {
+            return new F87Macro("办公宏", 250, loopMode, count, triggerKey, events);
+        }
+
+        private static void VerifyFileRoundTrip(
+            Action<bool, string> assert,
+            F87Macro macro,
+            string document)
+        {
+            string directory = Path.Combine(
+                Path.GetTempPath(),
+                "PulseDrive-macro-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, "macro.pdm");
+            string invalidPath = Path.Combine(directory, "invalid.pdm");
+            try
+            {
+                F87MacroCodec.WriteFile(path, macro);
+                assert(F87MacroCodec.ReadFile(path).Name == macro.Name,
+                    "F87 macro file round trip succeeds.");
+                F87MacroCodec.WriteFile(path, CreateMacro(
+                    F87MacroLoopMode.Once,
+                    1,
+                    new List<F87MacroEvent>()));
+                assert(F87MacroCodec.ReadFile(path).Events.Count == 0,
+                    "F87 macro file replacement is atomic and accepts an empty draft.");
+                File.WriteAllText(invalidPath, document, new UTF8Encoding(true));
+                assert(F87MacroCodec.ReadFile(invalidPath).Name == macro.Name,
+                    "F87 macro import accepts a UTF-8 BOM.");
+                File.WriteAllBytes(invalidPath, new byte[] { 0xFF, 0xFE });
+                Rejects(assert, delegate { F87MacroCodec.ReadFile(invalidPath); },
+                    "F87 macro import rejects invalid UTF-8.");
+                File.WriteAllBytes(invalidPath, new byte[F87MacroCodec.MaximumDocumentBytes + 1]);
+                Rejects(assert, delegate { F87MacroCodec.ReadFile(invalidPath); },
+                    "F87 macro import bounds files before decoding.");
+                assert(Directory.GetFiles(directory, "*.tmp").Length == 0,
+                    "F87 macro file writes leave no temporary files.");
+            }
+            finally
+            {
+                File.Delete(path);
+                File.Delete(invalidPath);
+                Directory.Delete(directory);
+            }
+        }
+
+        private static string Encode(string value)
+        {
+            return Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
+        }
+
+        private static void Rejects(Action<bool, string> assert, Action operation, string message)
+        {
+            bool rejected = false;
+            try
+            {
+                operation();
+            }
+            catch (ArgumentException)
+            {
+                rejected = true;
+            }
+            catch (FormatException)
+            {
+                rejected = true;
+            }
+            assert(rejected, message);
+        }
+    }
+}
