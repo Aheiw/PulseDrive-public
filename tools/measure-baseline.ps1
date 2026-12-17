@@ -58,12 +58,26 @@ function Measure-Series {
     )
 
     $samples = @()
+    $assertionCounts = @()
     for ($i = 0; $i -lt $Runs; $i++) {
         $result = & $Action
         if ($result.ExitCode -ne 0) {
             throw "$Name failed (exit $($result.ExitCode)): $($result.Stderr)$($result.Stdout)"
         }
         $samples += $result.ElapsedMs
+        $assertionMatch = [regex]::Match(
+            $result.Stdout,
+            "PASS:\s*(\d+)\s+assertions")
+        if ($assertionMatch.Success) {
+            $assertionCounts += [int]$assertionMatch.Groups[1].Value
+        }
+    }
+
+    if ($assertionCounts.Count -gt 0) {
+        $distinctAssertionCounts = @($assertionCounts | Sort-Object -Unique)
+        if ($distinctAssertionCounts.Count -ne 1) {
+            throw "$Name reported inconsistent assertion counts: $($assertionCounts -join ', ')"
+        }
     }
 
     $sorted = @($samples | Sort-Object)
@@ -77,6 +91,11 @@ function Measure-Series {
         MedianMs = ($sorted[$lowerMiddle] + $sorted[$upperMiddle]) / 2
         P95Ms = $sorted[$p95Index]
         MaxMs = $sorted[-1]
+        Assertions = if ($assertionCounts.Count -gt 0) {
+            $assertionCounts[0]
+        } else {
+            $null
+        }
     }
 }
 
