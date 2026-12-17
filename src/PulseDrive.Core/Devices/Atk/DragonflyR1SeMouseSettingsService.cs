@@ -1,0 +1,453 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using PulseDrive.Core.Protocols.Atk;
+using PulseDrive.Core.Transport;
+
+namespace PulseDrive.Core.Devices.Atk
+{
+    public sealed class MouseSettingsApplyResult
+    {
+        internal MouseSettingsApplyResult(
+            DragonflyR1SeMouseSettings settings,
+            string backupPath,
+            bool changed)
+        {
+            Settings = settings;
+            BackupPath = backupPath;
+            Changed = changed;
+        }
+
+        public DragonflyR1SeMouseSettings Settings { get; private set; }
+        public string BackupPath { get; private set; }
+        public bool Changed { get; private set; }
+    }
+
+    public sealed class MouseSettingsApplyException : IOException
+    {
+        internal MouseSettingsApplyException(
+            Exception operationError,
+            bool rollbackComplete,
+            string backupPath)
+            : base(
+                rollbackComplete
+                    ? "Mouse settings were not fully applied; attempted changes were rolled back."
+                    : "Mouse settings may be partially applied; the backup is retained, but PulseDrive cannot restore it automatically.",
+                operationError)
+        {
+            RollbackComplete = rollbackComplete;
+            BackupPath = backupPath;
+        }
+
+        public bool RollbackComplete { get; private set; }
+        public string BackupPath { get; private set; }
+    }
+
+    public sealed class DragonflyR1SeMouseSettingsService
+    {
+        private const ushort VendorId = 0x3554;
+        private const ushort WiredProductId = 0xF58F;
+        private const ushort WirelessProductId = 0xF58E;
+        private const ushort Usage = 0x0002;
+        private const int ReportLength = 17;
+        private static readonly TimeSpan RollbackTimeout = TimeSpan.FromSeconds(2);
+        private readonly IHidTransport _transport;
+        private readonly string _backupDirectory;
+
+        public DragonflyR1SeMouseSettingsService(IHidTransport transport, string backupDirectory)
+        {
+            if (transport == null)
+            {
+                throw new ArgumentNullException("transport");
+            }
+            if (String.IsNullOrWhiteSpace(backupDirectory))
+            {
+                throw new ArgumentException("A local backup directory is required.", "backupDirectory");
+            }
+
+            _transport = transport;
+            _backupDirectory = backupDirectory;
+        }
+
+        public async Task<DragonflyR1SeMouseSettings> ReadAsync(
+            HidEndpoint endpoint,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            ValidateEndpoint(endpoint);
+            Stopwatch elapsed = Stopwatch.StartNew();
+            using (await DeviceTransactionGate.AcquireAsync(
+                endpoint,
+                timeout,
+                cancellationToken).ConfigureAwait(false))
+            {
+                byte[] main = await ReadBlockAsync(
+                    endpoint,
+                    DragonflyR1SeMouseSettingsCodec.MainAddress,
+                    DragonflyR1SeMouseSettingsCodec.MainLength,
+                    Remaining(timeout, elapsed),
+                    cancellationToken).ConfigureAwait(false);
+                byte[] performance = await ReadBlockAsync(
+                    endpoint,
+                    DragonflyR1SeMouseSettingsCodec.PerformanceAddress,
+                    DragonflyR1SeMouseSettingsCodec.PerformanceLength,
+                    Remaining(timeout, elapsed),
+                    cancellationToken).ConfigureAwait(false);
+
+                DragonflyR1SeMouseSettings settings;
+                if (!DragonflyR1SeMouseSettingsCodec.TryCreateSettings(
+                    main,
+                    performance,
+                    out settings))
+                {
+                    throw new InvalidDataException(
+                        "The mouse settings blocks contain invalid checksums or unsupported values.");
+                }
+                return settings;
+            }
+        }
+
+        public async Task<DragonflyR1SeDeviceIdentity> ReadIdentityAsync(
+            HidEndpoint endpoint,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            ValidateEndpoint(endpoint);
+            if (timeout <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException("timeout");
+            }
+
+            Stopwatch elapsed = Stopwatch.StartNew();
+            using (await DeviceTransactionGate.AcquireAsync(
+                endpoint,
+                timeout,
+                cancellationToken).ConfigureAwait(false))
+            {
+                return await ReadIdentityWithoutLockAsync(
+                    endpoint,
+                    Remaining(timeout, elapsed),
+                    cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        public async Task<MouseSettingsApplyResult> ApplyAsync(
+            HidEndpoint endpoint,
+            DragonflyR1SeMouseSettings baseline,
+            int reportRateHertz,
+            int dpiStage,
+            int debounceMilliseconds,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            ValidateEndpoint(endpoint);
+            if (baseline == null)
+            {
+                throw new ArgumentNullException("baseline");
+            }
+            if (timeout <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException("timeout");
+            }
+
+            byte[] originalMain = baseline.CopyMainBlock();
+            byte[] originalPerformance = baseline.CopyPerformanceBlock();
+            byte[] desiredMain = DragonflyR1SeMouseSettingsCodec.CreateDesiredMainBlock(
+                baseline,
+                reportRateHertz,
+                dpiStage);
+            byte[] desiredPerformance = DragonflyR1SeMouseSettingsCodec.CreateDesiredPerformanceBlock(
+                baseline,
+                debounceMilliseconds);
+
+            bool mainChanged = !DragonflyR1SeMouseSettingsCodec.BlocksEqual(originalMain, desiredMain);
+            bool performanceChanged = !DragonflyR1SeMouseSettingsCodec.BlocksEqual(
+                originalPerformance,
+                desiredPerformance);
+            if (!mainChanged && !performanceChanged)
+            {
+                return new MouseSettingsApplyResult(baseline, null, false);
+            }
+
+            Stopwatch elapsed = Stopwatch.StartNew();
+            using (await DeviceTransactionGate.AcquireAsync(
+                endpoint,
+                timeout,
+                cancellationToken).ConfigureAwait(false))
+            {
+                DragonflyR1SeDeviceIdentity identity = await ReadIdentityWithoutLockAsync(
+                    endpoint,
+                    Remaining(timeout, elapsed),
+                    cancellationToken).ConfigureAwait(false);
+                if (identity.Model != DragonflyR1SeModel.R1Se)
+                {
+                    throw new InvalidOperationException(
+                        String.Format(
+                            "Mouse settings writes require an R1 SE candidate identity; received CID {0:X2}, MID {1:X2}.",
+                            identity.Cid,
+                            identity.Mid));
+                }
+
+                byte[] currentMain = await ReadBlockAsync(
+                    endpoint,
+                    DragonflyR1SeMouseSettingsCodec.MainAddress,
+                    DragonflyR1SeMouseSettingsCodec.MainLength,
+                    Remaining(timeout, elapsed),
+                    cancellationToken).ConfigureAwait(false);
+                byte[] currentPerformance = await ReadBlockAsync(
+                    endpoint,
+                    DragonflyR1SeMouseSettingsCodec.PerformanceAddress,
+                    DragonflyR1SeMouseSettingsCodec.PerformanceLength,
+                    Remaining(timeout, elapsed),
+                    cancellationToken).ConfigureAwait(false);
+                if (!DragonflyR1SeMouseSettingsCodec.BlocksEqual(currentMain, originalMain) ||
+                    !DragonflyR1SeMouseSettingsCodec.BlocksEqual(currentPerformance, originalPerformance))
+                {
+                    throw new InvalidOperationException(
+                        "The device settings changed after they were read. Read them again before applying.");
+                }
+
+                string backupPath = SaveBackup(endpoint, originalMain, originalPerformance);
+                List<int> attemptedWrites = new List<int>(2);
+                Exception operationError = null;
+                try
+                {
+                    if (mainChanged)
+                    {
+                        await WriteAndVerifyBlockAsync(
+                            endpoint,
+                            DragonflyR1SeMouseSettingsCodec.MainAddress,
+                            desiredMain,
+                            timeout,
+                            elapsed,
+                            cancellationToken,
+                            delegate
+                            {
+                                attemptedWrites.Add(DragonflyR1SeMouseSettingsCodec.MainAddress);
+                            }).ConfigureAwait(false);
+                    }
+                    if (performanceChanged)
+                    {
+                        await WriteAndVerifyBlockAsync(
+                            endpoint,
+                            DragonflyR1SeMouseSettingsCodec.PerformanceAddress,
+                            desiredPerformance,
+                            timeout,
+                            elapsed,
+                            cancellationToken,
+                            delegate
+                            {
+                                attemptedWrites.Add(DragonflyR1SeMouseSettingsCodec.PerformanceAddress);
+                            }).ConfigureAwait(false);
+                    }
+                }
+                catch (Exception error)
+                {
+                    operationError = error;
+                }
+
+                if (operationError != null)
+                {
+                    bool rollbackComplete = true;
+                    Stopwatch rollbackElapsed = Stopwatch.StartNew();
+                    for (int index = attemptedWrites.Count - 1; index >= 0; index--)
+                    {
+                        int address = attemptedWrites[index];
+                        try
+                        {
+                            byte[] original = address == DragonflyR1SeMouseSettingsCodec.MainAddress
+                                ? originalMain
+                                : originalPerformance;
+                            await WriteAndVerifyBlockAsync(
+                                endpoint,
+                                address,
+                                original,
+                                RollbackTimeout,
+                                rollbackElapsed,
+                                CancellationToken.None,
+                                null).ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                            rollbackComplete = false;
+                        }
+                    }
+
+                    throw new MouseSettingsApplyException(
+                        operationError,
+                        rollbackComplete,
+                        backupPath);
+                }
+
+                DragonflyR1SeMouseSettings verifiedSettings;
+                if (!DragonflyR1SeMouseSettingsCodec.TryCreateSettings(
+                    desiredMain,
+                    desiredPerformance,
+                    out verifiedSettings))
+                {
+                    throw new InvalidDataException(
+                        "The requested mouse settings could not be validated after writing.");
+                }
+
+                return new MouseSettingsApplyResult(verifiedSettings, backupPath, true);
+            }
+        }
+
+        private async Task<DragonflyR1SeDeviceIdentity> ReadIdentityWithoutLockAsync(
+            HidEndpoint endpoint,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            if (timeout <= TimeSpan.Zero)
+            {
+                throw new TimeoutException("The mouse identity query timed out.");
+            }
+
+            byte[] response = await _transport.ExchangeAsync(
+                endpoint,
+                DragonflyR1SeIdentityCodec.CreateReadRequest(),
+                timeout,
+                cancellationToken).ConfigureAwait(false);
+            DragonflyR1SeDeviceIdentity identity;
+            if (!DragonflyR1SeIdentityCodec.TryParseReadResponse(response, out identity))
+            {
+                throw new InvalidDataException(
+                    "The mouse identity response failed report ID, command, or checksum validation.");
+            }
+            return identity;
+        }
+
+        private async Task WriteAndVerifyBlockAsync(
+            HidEndpoint endpoint,
+            int address,
+            byte[] data,
+            TimeSpan timeout,
+            Stopwatch elapsed,
+            CancellationToken cancellationToken,
+            Action writeStarting)
+        {
+            TimeSpan remaining = Remaining(timeout, elapsed);
+            if (writeStarting != null)
+            {
+                writeStarting();
+            }
+            byte[] response = await _transport.ExchangeAsync(
+                endpoint,
+                DragonflyR1SeMouseSettingsCodec.CreateWriteRequest(address, data),
+                remaining,
+                cancellationToken).ConfigureAwait(false);
+            if (!DragonflyR1SeMouseSettingsCodec.IsSuccessfulWriteResponse(
+                response,
+                address,
+                data.Length))
+            {
+                throw new InvalidDataException("The mouse rejected or corrupted a settings write response.");
+            }
+
+            byte[] readback = await ReadBlockAsync(
+                endpoint,
+                address,
+                data.Length,
+                Remaining(timeout, elapsed),
+                cancellationToken).ConfigureAwait(false);
+            if (!DragonflyR1SeMouseSettingsCodec.BlocksEqual(readback, data))
+            {
+                throw new IOException("Mouse settings readback did not match the requested block.");
+            }
+        }
+
+        private async Task<byte[]> ReadBlockAsync(
+            HidEndpoint endpoint,
+            int address,
+            int length,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            if (timeout <= TimeSpan.Zero)
+            {
+                throw new TimeoutException("The mouse settings transaction timed out.");
+            }
+
+            byte[] response = await _transport.ExchangeAsync(
+                endpoint,
+                DragonflyR1SeMouseSettingsCodec.CreateReadRequest(address, length),
+                timeout,
+                cancellationToken).ConfigureAwait(false);
+            byte[] data;
+            if (!DragonflyR1SeMouseSettingsCodec.TryParseReadResponse(
+                response,
+                address,
+                length,
+                out data))
+            {
+                throw new InvalidDataException(
+                    String.Format("Mouse settings block at address {0} failed validation.", address));
+            }
+            return data;
+        }
+
+        private string SaveBackup(
+            HidEndpoint endpoint,
+            byte[] mainBlock,
+            byte[] performanceBlock)
+        {
+            Directory.CreateDirectory(_backupDirectory);
+            string fileName = String.Format(
+                "atk-r1se-{0:yyyyMMdd-HHmmssfff}-{1}.pdbak",
+                DateTime.Now,
+                Guid.NewGuid().ToString("N").Substring(0, 8));
+            string path = Path.Combine(_backupDirectory, fileName);
+            StringBuilder contents = new StringBuilder();
+            contents.AppendLine("PulseDrive mouse settings backup v1");
+            contents.AppendLine(String.Format(
+                "device={0:X4}:{1:X4}:{2:X4}:{3:X4}",
+                endpoint.VendorId,
+                endpoint.ProductId,
+                endpoint.UsagePage,
+                endpoint.Usage));
+            contents.AppendLine(String.Format(
+                "{0}:{1}",
+                DragonflyR1SeMouseSettingsCodec.MainAddress,
+                BitConverter.ToString(mainBlock).Replace("-", String.Empty)));
+            contents.AppendLine(String.Format(
+                "{0}:{1}",
+                DragonflyR1SeMouseSettingsCodec.PerformanceAddress,
+                BitConverter.ToString(performanceBlock).Replace("-", String.Empty)));
+            File.WriteAllText(path, contents.ToString(), Encoding.ASCII);
+            return path;
+        }
+
+        private static TimeSpan Remaining(TimeSpan timeout, Stopwatch elapsed)
+        {
+            TimeSpan remaining = timeout - elapsed.Elapsed;
+            if (remaining <= TimeSpan.Zero)
+            {
+                throw new TimeoutException("The mouse settings transaction timed out.");
+            }
+            return remaining;
+        }
+
+        private static void ValidateEndpoint(HidEndpoint endpoint)
+        {
+            if (endpoint == null)
+            {
+                throw new ArgumentNullException("endpoint");
+            }
+            if (endpoint.VendorId != VendorId ||
+                (endpoint.ProductId != WiredProductId && endpoint.ProductId != WirelessProductId) ||
+                endpoint.UsagePage != 0xFF02 ||
+                endpoint.Usage != Usage ||
+                endpoint.InputReportLength != ReportLength ||
+                endpoint.OutputReportLength != ReportLength)
+            {
+                throw new ArgumentException(
+                    "The selected interface does not match an observed ATK R1 mouse settings endpoint.",
+                    "endpoint");
+            }
+        }
+    }
+}

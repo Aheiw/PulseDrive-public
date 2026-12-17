@@ -1,0 +1,109 @@
+using System;
+using System.Globalization;
+
+namespace PulseDrive.Core.Protocols.Atk
+{
+    public sealed class DragonflyR1SeDeviceInfo
+    {
+        internal DragonflyR1SeDeviceInfo(byte firmwareMajor, byte firmwareMinor, byte currentConfigIndex)
+        {
+            FirmwareMajor = firmwareMajor;
+            FirmwareMinor = firmwareMinor;
+            CurrentConfigIndex = currentConfigIndex;
+            FirmwareVersion = firmwareMajor.ToString("x", CultureInfo.InvariantCulture) + "." +
+                              firmwareMinor.ToString("x2", CultureInfo.InvariantCulture);
+        }
+
+        public byte FirmwareMajor { get; private set; }
+        public byte FirmwareMinor { get; private set; }
+        public string FirmwareVersion { get; private set; }
+        public byte CurrentConfigIndex { get; private set; }
+    }
+
+    public static class DragonflyR1SeDeviceInfoCodec
+    {
+        public const int ReportLength = 17;
+        public const byte ReportId = 0x08;
+        public const byte GetCurrentConfigCommand = 0x0E;
+        public const byte GetMouseVersionCommand = 0x12;
+
+        private const int ChecksumTarget = 0x55;
+
+        public static byte[] CreateFirmwareVersionRequest()
+        {
+            return CreateReadRequest(GetMouseVersionCommand);
+        }
+
+        public static byte[] CreateCurrentConfigIndexRequest()
+        {
+            return CreateReadRequest(GetCurrentConfigCommand);
+        }
+
+        public static bool TryParseFirmwareVersionResponse(
+            byte[] report,
+            out byte firmwareMajor,
+            out byte firmwareMinor)
+        {
+            firmwareMajor = 0;
+            firmwareMinor = 0;
+            if (!IsValidResponse(report, GetMouseVersionCommand))
+            {
+                return false;
+            }
+
+            firmwareMajor = report[6];
+            firmwareMinor = report[7];
+            return true;
+        }
+
+        public static bool TryParseCurrentConfigIndexResponse(byte[] report, out byte configIndex)
+        {
+            configIndex = 0;
+            if (!IsValidResponse(report, GetCurrentConfigCommand))
+            {
+                return false;
+            }
+
+            configIndex = report[6];
+            return true;
+        }
+
+        private static byte[] CreateReadRequest(byte command)
+        {
+            byte[] report = new byte[ReportLength];
+            report[0] = ReportId;
+            report[1] = command;
+            SetChecksum(report);
+            return report;
+        }
+
+        private static bool IsValidResponse(byte[] report, byte command)
+        {
+            return report != null &&
+                   report.Length == ReportLength &&
+                   report[0] == ReportId &&
+                   report[1] == command &&
+                   HasValidChecksum(report);
+        }
+
+        private static bool HasValidChecksum(byte[] report)
+        {
+            int sum = 0;
+            for (int index = 0; index < report.Length; index++)
+            {
+                sum += report[index];
+            }
+            return (sum & 0xFF) == ChecksumTarget;
+        }
+
+        private static void SetChecksum(byte[] report)
+        {
+            int sum = 0;
+            for (int index = 0; index < report.Length - 1; index++)
+            {
+                sum += report[index];
+            }
+            report[report.Length - 1] = unchecked((byte)(ChecksumTarget - sum));
+        }
+    }
+}

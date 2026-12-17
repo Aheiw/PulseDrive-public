@@ -4,7 +4,7 @@ pushd "%~dp0"
 
 set "FRAMEWORK=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319"
 set "CSC=%FRAMEWORK%\csc.exe"
-set "OUT=artifacts\tests\Release"
+if not defined OUT set "OUT=artifacts\tests\Release"
 
 if not exist "%CSC%" (
   set "FRAMEWORK=%WINDIR%\Microsoft.NET\Framework\v4.0.30319"
@@ -25,25 +25,25 @@ if errorlevel 1 (
   exit /b 2
 )
 
-"%CSC%" /nologo /target:library /out:"%OUT%\PulseDrive.Core.dll" /reference:System.Core.dll src\PulseDrive.Core\Devices\DeviceFamily.cs src\PulseDrive.Core\Devices\ConnectionMode.cs src\PulseDrive.Core\Devices\BatteryObservation.cs src\PulseDrive.Core\Devices\Aula\F87ProWirelessBatteryReader.cs src\PulseDrive.Core\Transport\HidEndpoint.cs src\PulseDrive.Core\Transport\IHidTransport.cs src\PulseDrive.Core\Protocols\Aula\F87ProWirelessCodec.cs
+"%CSC%" /nologo /target:library /out:"%OUT%\PulseDrive.Core.dll" /reference:System.Core.dll /reference:System.Runtime.Serialization.dll src\PulseDrive.Core\Devices\DeviceFamily.cs src\PulseDrive.Core\Devices\ConnectionMode.cs src\PulseDrive.Core\Devices\BatteryObservation.cs src\PulseDrive.Core\Devices\Aula\F87ProKeyboardLayout.cs src\PulseDrive.Core\Devices\Aula\F87ProPerKeyColorMap.cs src\PulseDrive.Core\Devices\Aula\F87ProOfficialLightingCatalog.cs src\PulseDrive.Core\Devices\Aula\F87ProWirelessBatteryReader.cs src\PulseDrive.Core\Devices\Aula\F87ProWirelessControlService.cs src\PulseDrive.Core\Devices\Atk\DragonflyR1SeBatteryReader.cs src\PulseDrive.Core\Devices\Atk\DragonflyR1SeDeviceInfoReader.cs src\PulseDrive.Core\Devices\Atk\DragonflyR1SeMouseMacroReader.cs src\PulseDrive.Core\Devices\Atk\DragonflyR1SeMouseSettingsService.cs src\PulseDrive.Core\Profiles\F87Profile.cs src\PulseDrive.Core\Profiles\F87ProfileCodec.cs src\PulseDrive.Core\Profiles\F87ProfileLibrary.cs src\PulseDrive.Core\Profiles\F87Macro.cs src\PulseDrive.Core\Profiles\F87MacroCodec.cs src\PulseDrive.Core\Profiles\F87MacroLibrary.cs src\PulseDrive.Core\Profiles\F87MacroRecordingBuffer.cs src\PulseDrive.Core\Profiles\F87MacroRecordingKeyState.cs src\PulseDrive.Core\Transport\DeviceTransactionGate.cs src\PulseDrive.Core\Transport\HidEndpoint.cs src\PulseDrive.Core\Transport\IHidTransport.cs src\PulseDrive.Core\Transport\IHidFeatureReportTransport.cs src\PulseDrive.Core\Protocols\Aula\F87ProWirelessCodec.cs src\PulseDrive.Core\Protocols\Aula\F87ProWirelessControlCodec.cs src\PulseDrive.Core\Protocols\Atk\DragonflyR1SeBatteryCodec.cs src\PulseDrive.Core\Protocols\Atk\DragonflyR1SeDeviceInfoCodec.cs src\PulseDrive.Core\Protocols\Atk\DragonflyR1SeIdentityCodec.cs src\PulseDrive.Core\Protocols\Atk\DragonflyR1SeMouseMacroCodec.cs src\PulseDrive.Core\Protocols\Atk\DragonflyR1SeMouseSettingsCodec.cs
 if errorlevel 1 (
   popd
   exit /b 1
 )
 
-"%CSC%" /nologo /target:library /out:"%OUT%\PulseDrive.Windows.dll" /reference:System.Core.dll /reference:"%OUT%\PulseDrive.Core.dll" src\PulseDrive.Windows\WindowsHidEnumerator.cs src\PulseDrive.Windows\WindowsHidTransport.cs
+"%CSC%" /nologo /target:library /out:"%OUT%\PulseDrive.Windows.dll" /reference:System.Core.dll /reference:"%OUT%\PulseDrive.Core.dll" src\PulseDrive.Windows\AssemblyInfo.cs src\PulseDrive.Windows\IWindowsHidFeatureReportNative.cs src\PulseDrive.Windows\StartupRegistration.cs src\PulseDrive.Windows\WindowsHidEnumerator.cs src\PulseDrive.Windows\WindowsHidFeatureReportNative.cs src\PulseDrive.Windows\WindowsHidTransport.cs
 if errorlevel 1 (
   popd
   exit /b 1
 )
 
-"%CSC%" /nologo /target:exe /out:"%OUT%\PulseDrive.Core.Tests.exe" /reference:System.Core.dll /reference:"%OUT%\PulseDrive.Core.dll" /reference:"%OUT%\PulseDrive.Windows.dll" tests\PulseDrive.Core.Tests\Program.cs
+"%CSC%" /nologo /target:exe /out:"%OUT%\PulseDrive.Core.Tests.exe" /reference:System.Core.dll /reference:"%OUT%\PulseDrive.Core.dll" /reference:"%OUT%\PulseDrive.Windows.dll" tests\PulseDrive.Core.Tests\AtkDeviceInfoTests.cs tests\PulseDrive.Core.Tests\AtkMouseMacroCodecTests.cs tests\PulseDrive.Core.Tests\AtkMouseMacroReaderTests.cs tests\PulseDrive.Core.Tests\F87MacroTests.cs tests\PulseDrive.Core.Tests\F87MacroRecordingTests.cs tests\PulseDrive.Core.Tests\F87MacroLibraryTests.cs tests\PulseDrive.Core.Tests\F87ProfileTests.cs tests\PulseDrive.Core.Tests\F87ProfileApplyTests.cs tests\PulseDrive.Core.Tests\F87ProfileLibraryTests.cs tests\PulseDrive.Core.Tests\F87ProKeyboardLayoutTests.cs tests\PulseDrive.Core.Tests\F87ProOfficialLightingCatalogTests.cs tests\PulseDrive.Core.Tests\WindowsHidFeatureReportTransportTests.cs tests\PulseDrive.Core.Tests\Program.cs
 if errorlevel 1 (
   popd
   exit /b 1
 )
 
-"%CSC%" /nologo /target:winexe /out:"%OUT%\PulseDrive.exe" /reference:System.dll /reference:System.Core.dll /reference:"%WPF%\PresentationFramework.dll" /reference:"%WPF%\PresentationCore.dll" /reference:"%WPF%\WindowsBase.dll" /reference:"%FRAMEWORK%\System.Xaml.dll" /reference:"%OUT%\PulseDrive.Core.dll" /reference:"%OUT%\PulseDrive.Windows.dll" app\PulseDrive.App\Program.cs app\PulseDrive.App\MainWindow.cs
+"%CSC%" /nologo /target:winexe /out:"%OUT%\PulseDrive.exe" /reference:System.dll /reference:System.Core.dll /reference:"%WPF%\PresentationFramework.dll" /reference:"%WPF%\PresentationCore.dll" /reference:"%WPF%\WindowsBase.dll" /reference:"%FRAMEWORK%\System.Xaml.dll" /reference:"%OUT%\PulseDrive.Core.dll" /reference:"%OUT%\PulseDrive.Windows.dll" app\PulseDrive.App\AtkMouseMacroWindow.cs app\PulseDrive.App\Program.cs app\PulseDrive.App\DesktopShellController.cs app\PulseDrive.App\F87ProKeyboardLayoutWindow.cs app\PulseDrive.App\F87ProLightingCatalogWindow.cs app\PulseDrive.App\F87ProPerKeyLightingWindow.cs app\PulseDrive.App\GlobalKeyboardRecorder.cs app\PulseDrive.App\F87ProMacroLibraryWindow.cs app\PulseDrive.App\F87ProMacroWindow.cs app\PulseDrive.App\MainWindow.cs
 if errorlevel 1 (
   popd
   exit /b 1

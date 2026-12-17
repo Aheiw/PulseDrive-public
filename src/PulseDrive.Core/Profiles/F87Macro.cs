@@ -1,0 +1,368 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace PulseDrive.Core.Profiles
+{
+    public enum F87MacroLoopMode
+    {
+        Once,
+        FixedCount,
+        UntilTriggerKeyReleased,
+        UntilAnyKeyPressed
+    }
+
+    public enum F87MacroAction
+    {
+        KeyDown,
+        KeyUp,
+        HorizontalMove,
+        VerticalMove,
+        Wait
+    }
+
+    public sealed class F87MacroEvent
+    {
+        public const int MaximumTimeMilliseconds = 600000;
+
+        public F87MacroEvent(int timeMilliseconds, F87MacroAction action, string key)
+        {
+            if (action != F87MacroAction.KeyDown && action != F87MacroAction.KeyUp)
+            {
+                throw new ArgumentOutOfRangeException("action");
+            }
+            ValidateTime(timeMilliseconds);
+            if (!F87MacroKeyCatalog.IsSupported(key))
+            {
+                throw new ArgumentException("宏包含不支持的按键名称。", "key");
+            }
+
+            TimeMilliseconds = timeMilliseconds;
+            Action = action;
+            Key = key;
+            Value = 0;
+        }
+
+        public F87MacroEvent(int timeMilliseconds, F87MacroAction action, int value)
+        {
+            if (action != F87MacroAction.HorizontalMove &&
+                action != F87MacroAction.VerticalMove &&
+                action != F87MacroAction.Wait)
+            {
+                throw new ArgumentOutOfRangeException("action");
+            }
+            ValidateTime(timeMilliseconds);
+            if (action == F87MacroAction.Wait &&
+                (value < 1 || value > MaximumTimeMilliseconds))
+            {
+                throw new ArgumentOutOfRangeException(
+                    "value",
+                    "本机等待草稿必须为 1 至 600000 毫秒。");
+            }
+
+            TimeMilliseconds = timeMilliseconds;
+            Action = action;
+            Key = null;
+            Value = value;
+        }
+
+        public int TimeMilliseconds { get; private set; }
+        public F87MacroAction Action { get; private set; }
+        public string Key { get; private set; }
+        public int Value { get; private set; }
+
+        private static void ValidateTime(int timeMilliseconds)
+        {
+            if (timeMilliseconds < 0 || timeMilliseconds > MaximumTimeMilliseconds)
+            {
+                throw new ArgumentOutOfRangeException(
+                    "timeMilliseconds",
+                    "宏事件时间必须在 0 至 600000 毫秒之间。");
+            }
+        }
+    }
+
+    public static class F87MacroKeyCatalog
+    {
+        private static readonly HashSet<string> SupportedKeys = CreateSupportedKeys();
+
+        public static IList<string> All
+        {
+            get
+            {
+                List<string> keys = new List<string>(SupportedKeys);
+                keys.Sort(StringComparer.Ordinal);
+                return keys.AsReadOnly();
+            }
+        }
+
+        public static bool IsSupported(string key)
+        {
+            return key != null && SupportedKeys.Contains(key);
+        }
+
+        private static HashSet<string> CreateSupportedKeys()
+        {
+            HashSet<string> keys = new HashSet<string>(StringComparer.Ordinal);
+            for (char value = 'A'; value <= 'Z'; value++)
+            {
+                keys.Add(value.ToString());
+            }
+            for (char value = '0'; value <= '9'; value++)
+            {
+                keys.Add(value.ToString());
+            }
+            for (int value = 1; value <= 12; value++)
+            {
+                keys.Add("F" + value.ToString(CultureInfo.InvariantCulture));
+            }
+
+            string[] named = new string[] {
+                "Backspace", "CapsLock", "Ctrl", "Delete", "Down", "End", "Enter",
+                "Escape", "Home", "Insert", "Left", "Alt", "PageDown", "PageUp",
+                "Right", "Shift", "Space", "Tab", "Up"
+            };
+            foreach (string key in named)
+            {
+                keys.Add(key);
+            }
+            return keys;
+        }
+    }
+
+    public sealed class F87Macro
+    {
+        public const int MaximumNameLength = 64;
+        public const int MaximumEventCount = 1024;
+        public const int MaximumDurationMilliseconds = 600000;
+        public const int MaximumExecutionCount = 999;
+
+        private readonly IList<F87MacroEvent> _events;
+
+        public F87Macro(
+            string name,
+            int durationMilliseconds,
+            F87MacroLoopMode loopMode,
+            int executionCount,
+            IList<F87MacroEvent> events)
+            : this(name, durationMilliseconds, loopMode, executionCount, null, events)
+        {
+        }
+
+        public F87Macro(
+            string name,
+            int durationMilliseconds,
+            F87MacroLoopMode loopMode,
+            int executionCount,
+            string triggerKey,
+            IList<F87MacroEvent> events)
+        {
+            if (String.IsNullOrWhiteSpace(name) ||
+                name.Length > MaximumNameLength ||
+                !String.Equals(name, name.Trim(), StringComparison.Ordinal))
+            {
+                throw new ArgumentException("宏名称必须为 1 至 64 个字符且不能带首尾空格。", "name");
+            }
+            for (int index = 0; index < name.Length; index++)
+            {
+                if (Char.IsControl(name[index]) ||
+                    (Char.IsSurrogate(name[index]) &&
+                    (!Char.IsHighSurrogate(name[index]) ||
+                        index + 1 >= name.Length ||
+                        !Char.IsLowSurrogate(name[index + 1]))))
+                {
+                    throw new ArgumentException("宏名称包含无效字符。", "name");
+                }
+                if (Char.IsHighSurrogate(name[index]))
+                {
+                    index++;
+                }
+            }
+            if (durationMilliseconds < 1 || durationMilliseconds > MaximumDurationMilliseconds)
+            {
+                throw new ArgumentOutOfRangeException(
+                    "durationMilliseconds",
+                    "宏时长必须在 1 至 600000 毫秒之间。");
+            }
+            if (loopMode < F87MacroLoopMode.Once ||
+                loopMode > F87MacroLoopMode.UntilAnyKeyPressed)
+            {
+                throw new ArgumentOutOfRangeException("loopMode");
+            }
+            if (loopMode == F87MacroLoopMode.Once)
+            {
+                if (executionCount != 1)
+                {
+                    throw new ArgumentOutOfRangeException(
+                        "executionCount",
+                        "单次宏的执行轮数必须为 1。");
+                }
+            }
+            else if (loopMode == F87MacroLoopMode.FixedCount)
+            {
+                if (executionCount < 1 || executionCount > MaximumExecutionCount)
+                {
+                    throw new ArgumentOutOfRangeException(
+                        "executionCount",
+                        "执行轮数必须在 1 至 999 之间。");
+                }
+            }
+            else if (executionCount != 0)
+            {
+                throw new ArgumentOutOfRangeException(
+                    "executionCount",
+                    "按键触发循环不使用固定执行轮数。");
+            }
+            bool requiresTriggerKey = loopMode == F87MacroLoopMode.UntilTriggerKeyReleased;
+            if (requiresTriggerKey)
+            {
+                if (!F87MacroKeyCatalog.IsSupported(triggerKey))
+                {
+                    throw new ArgumentException(
+                        "按键触发循环必须指定受支持的触发键。",
+                        "triggerKey");
+                }
+            }
+            else if (triggerKey != null)
+            {
+                throw new ArgumentException(
+                    "单次或固定轮数宏不能包含触发键。",
+                    "triggerKey");
+            }
+            if (events == null)
+            {
+                throw new ArgumentNullException("events");
+            }
+            if (events.Count > MaximumEventCount)
+            {
+                throw new ArgumentOutOfRangeException(
+                    "events",
+                    "宏最多支持 1024 个事件。");
+            }
+
+            List<F87MacroEvent> copy = new List<F87MacroEvent>(events.Count);
+            int previousTime = -1;
+            foreach (F87MacroEvent macroEvent in events)
+            {
+                if (macroEvent == null)
+                {
+                    throw new ArgumentException("宏事件不能为 null。", "events");
+                }
+                if (macroEvent.TimeMilliseconds < previousTime)
+                {
+                    throw new ArgumentException("宏事件必须按时间顺序排列。", "events");
+                }
+                if (macroEvent.TimeMilliseconds > durationMilliseconds)
+                {
+                    throw new ArgumentException("宏事件时间不能超过宏总时长。", "events");
+                }
+                if (macroEvent.Action == F87MacroAction.Wait &&
+                    (long)macroEvent.TimeMilliseconds + macroEvent.Value > durationMilliseconds)
+                {
+                    throw new ArgumentException("本机等待草稿不能超出宏总时长。", "events");
+                }
+                previousTime = macroEvent.TimeMilliseconds;
+                copy.Add(macroEvent);
+            }
+
+            Name = name;
+            DurationMilliseconds = durationMilliseconds;
+            LoopMode = loopMode;
+            ExecutionCount = executionCount;
+            TriggerKey = triggerKey;
+            _events = copy.AsReadOnly();
+        }
+
+        public string Name { get; private set; }
+        public int DurationMilliseconds { get; private set; }
+        public F87MacroLoopMode LoopMode { get; private set; }
+        public int ExecutionCount { get; private set; }
+        public string TriggerKey { get; private set; }
+        public IList<F87MacroEvent> Events
+        {
+            get { return _events; }
+        }
+    }
+
+    public sealed class F87MacroPreviewRow
+    {
+        internal F87MacroPreviewRow(
+            int iteration,
+            long absoluteTimeMilliseconds,
+            F87MacroEvent macroEvent)
+        {
+            Iteration = iteration;
+            AbsoluteTimeMilliseconds = absoluteTimeMilliseconds;
+            Event = macroEvent;
+        }
+
+        public int Iteration { get; private set; }
+        public long AbsoluteTimeMilliseconds { get; private set; }
+        public F87MacroEvent Event { get; private set; }
+    }
+
+    public sealed class F87MacroPreview
+    {
+        internal F87MacroPreview(IList<F87MacroPreviewRow> rows, bool isPartial)
+        {
+            Rows = rows;
+            IsPartial = isPartial;
+        }
+
+        public IList<F87MacroPreviewRow> Rows { get; private set; }
+        public bool IsPartial { get; private set; }
+    }
+
+    public static class F87MacroTimeline
+    {
+        public const int MaximumPreviewRows = 10000;
+        private const int InfiniteLoopPreviewIterations = 3;
+
+        public static F87MacroPreview Expand(F87Macro macro, int maximumRows)
+        {
+            if (macro == null)
+            {
+                throw new ArgumentNullException("macro");
+            }
+            if (maximumRows < 1 || maximumRows > MaximumPreviewRows)
+            {
+                throw new ArgumentOutOfRangeException("maximumRows");
+            }
+
+            int iterations;
+            bool infinite = macro.LoopMode == F87MacroLoopMode.UntilTriggerKeyReleased ||
+                macro.LoopMode == F87MacroLoopMode.UntilAnyKeyPressed;
+            if (infinite)
+            {
+                iterations = InfiniteLoopPreviewIterations;
+            }
+            else if (macro.LoopMode == F87MacroLoopMode.FixedCount)
+            {
+                iterations = macro.ExecutionCount;
+            }
+            else
+            {
+                iterations = 1;
+            }
+
+            List<F87MacroPreviewRow> rows = new List<F87MacroPreviewRow>();
+            bool partial = infinite && macro.Events.Count > 0;
+            for (int iteration = 0; iteration < iterations; iteration++)
+            {
+                foreach (F87MacroEvent macroEvent in macro.Events)
+                {
+                    if (rows.Count == maximumRows)
+                    {
+                        partial = true;
+                        return new F87MacroPreview(rows.AsReadOnly(), partial);
+                    }
+                    long absoluteTime = (long)iteration * macro.DurationMilliseconds +
+                        macroEvent.TimeMilliseconds;
+                    rows.Add(new F87MacroPreviewRow(iteration + 1, absoluteTime, macroEvent));
+                }
+            }
+
+            return new F87MacroPreview(rows.AsReadOnly(), partial);
+        }
+    }
+}

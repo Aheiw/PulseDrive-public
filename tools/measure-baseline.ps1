@@ -2,13 +2,19 @@ param(
     [ValidateRange(1, 100)]
     [int]$BuildRuns = 5,
     [ValidateRange(1, 100)]
-    [int]$EnumerationRuns = 10
+    [int]$EnumerationRuns = 10,
+    [string]$OutputDirectory = "artifacts\tests\Release"
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $buildPath = Join-Path $root "build.cmd"
-$testPath = Join-Path $root "artifacts\tests\Release\PulseDrive.Core.Tests.exe"
+$outputPath = if ([IO.Path]::IsPathRooted($OutputDirectory)) {
+    $OutputDirectory
+} else {
+    Join-Path $root $OutputDirectory
+}
+$testPath = Join-Path $outputPath "PulseDrive.Core.Tests.exe"
 
 function Invoke-CapturedProcess {
     param(
@@ -74,8 +80,18 @@ function Measure-Series {
     }
 }
 
-$build = Measure-Series -Name "Build + offline tests" -Runs $BuildRuns -Action {
-    Invoke-CapturedProcess -FileName $env:ComSpec -Arguments "/d /c call `"$buildPath`"" -WorkingDirectory $root
+$previousOutput = $env:OUT
+try {
+    $env:OUT = $outputPath
+    $build = Measure-Series -Name "Build + offline tests" -Runs $BuildRuns -Action {
+        Invoke-CapturedProcess -FileName $env:ComSpec -Arguments "/d /c call `"$buildPath`"" -WorkingDirectory $root
+    }
+} finally {
+    if ($null -eq $previousOutput) {
+        Remove-Item Env:OUT -ErrorAction SilentlyContinue
+    } else {
+        $env:OUT = $previousOutput
+    }
 }
 
 if (-not (Test-Path -LiteralPath $testPath)) {

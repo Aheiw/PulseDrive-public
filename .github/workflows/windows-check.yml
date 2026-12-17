@@ -1,0 +1,55 @@
+name: Windows checks
+
+on:
+  push:
+    branches:
+      - clean-optimization
+      - experimental-features
+  pull_request:
+    branches:
+      - clean-optimization
+      - experimental-features
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check repository whitespace
+        shell: pwsh
+        run: |
+          git diff --check
+      - name: Compile and run offline tests
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "PulseDrive-tests"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $env:OUT = $out
+          Write-Host "Using OUT=$env:OUT"
+          & cmd.exe /d /c build.cmd
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+      - name: Verify build artifacts
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "PulseDrive-tests"
+          $required = @(
+            (Join-Path $out "PulseDrive.Core.dll"),
+            (Join-Path $out "PulseDrive.Windows.dll"),
+            (Join-Path $out "PulseDrive.Core.Tests.exe"),
+            (Join-Path $out "PulseDrive.exe")
+          )
+          $missing = @($required | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
+          if ($missing.Count -gt 0) {
+            Write-Error ("Missing build artifacts:`n" + ($missing -join "`n"))
+            exit 1
+          }
+          $required | ForEach-Object {
+            Write-Host ("Verified artifact: " + $_)
+          }
