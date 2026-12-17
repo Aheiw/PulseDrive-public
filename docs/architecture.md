@@ -1,19 +1,19 @@
 # 架构边界
 
 ```text
-WPF Shell / Views (not yet implemented)
+WPF Shell / Views (device status panel implemented)
         |
 Application services and operation state (not yet implemented)
         |
-Device adapters (one per supported model and transport; not yet implemented)
+Device adapters (F87 Pro wireless battery reader implemented; other capabilities pending)
         |
-Protocol codecs <---- deterministic packet fixtures (not yet implemented)
+Protocol codecs <---- deterministic packet fixtures (battery and snapshot framing implemented)
         |
 IHidTransport contract
         |
-Windows HID enumeration (read-only; implemented)
+Windows HID enumeration and overlapped exchange (implemented; battery query only)
         |
-Windows HID exchange (not yet implemented)
+Device setting writes (not implemented)
 ```
 
 - Views 只呈现可观察状态和提交用户意图，不构造报文、不持有 HID handle。

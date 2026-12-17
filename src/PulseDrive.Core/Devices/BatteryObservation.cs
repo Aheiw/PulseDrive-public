@@ -51,13 +51,23 @@ namespace PulseDrive.Core.Devices
             bool? isCharging,
             DateTimeOffset observedAtUtc)
         {
+            return Fresh(device, percent, isCharging, observedAtUtc, String.Empty);
+        }
+
+        public static BatteryObservation Fresh(
+            DeviceFamily device,
+            int percent,
+            bool? isCharging,
+            DateTimeOffset observedAtUtc,
+            string detail)
+        {
             return new BatteryObservation(
                 device,
                 BatteryFreshness.Fresh,
                 percent,
                 isCharging,
                 observedAtUtc,
-                String.Empty);
+                detail);
         }
 
         public static BatteryObservation Stale(

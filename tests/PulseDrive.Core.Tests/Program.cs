@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
+using PulseDrive.Core.Devices.Aula;
 using PulseDrive.Core.Devices;
 using PulseDrive.Core.Protocols.Aula;
 using PulseDrive.Core.Transport;
@@ -21,6 +25,10 @@ namespace PulseDrive.Core.Tests
                     EnumerateTargetHardware();
                     return 0;
                 }
+                if (Environment.CommandLine.IndexOf("--read-f87-battery", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return ReadF87BatteryOnce();
+                }
 
                 FreshBatteryValuesAreBounded();
                 UnknownBatteryDoesNotInventAValue();
@@ -28,8 +36,10 @@ namespace PulseDrive.Core.Tests
                 HidEndpointRejectsInvalidLengths();
                 HidEndpointFormatsDescriptorIdentity();
                 WindowsEnumeratorHonorsPreCanceledToken();
+                WindowsHidTransportRejectsInvalidExchangesBeforeOpeningHandles();
                 F87BatteryReplyIsValidatedWithoutGuessingStatus();
                 F87SettingsSnapshotRequiresTenConsistentFrames();
+                F87BatteryReaderUsesOnlyTheObservedWirelessEndpoint();
 
                 Console.WriteLine("PASS: {0} assertions", _assertions);
                 return 0;
@@ -70,6 +80,57 @@ namespace PulseDrive.Core.Tests
             }
 
             Console.WriteLine("Target-vendor endpoints: {0}", matches);
+        }
+
+        private static int ReadF87BatteryOnce()
+        {
+            WindowsHidTransport transport = new WindowsHidTransport();
+            var endpoints = transport.EnumerateAsync(CancellationToken.None)
+                .GetAwaiter()
+                .GetResult();
+            List<HidEndpoint> candidates = new List<HidEndpoint>();
+            foreach (HidEndpoint endpoint in endpoints)
+            {
+                if (endpoint.VendorId == 0x3554 &&
+                    endpoint.ProductId == 0xFA09 &&
+                    endpoint.UsagePage == 0xFF02 &&
+                    endpoint.Usage == 0x0002 &&
+                    endpoint.InputReportLength == 20 &&
+                    endpoint.OutputReportLength == 20)
+                {
+                    candidates.Add(endpoint);
+                }
+            }
+
+            if (candidates.Count != 1)
+            {
+                Console.Error.WriteLine(
+                    "Read skipped: expected exactly one F87-compatible candidate interface, found {0}.",
+                    candidates.Count);
+                return 2;
+            }
+
+            BatteryObservation observation = new F87ProWirelessBatteryReader(transport)
+                .ReadAsync(
+                    candidates[0],
+                    TimeSpan.FromMilliseconds(1800),
+                    CancellationToken.None)
+                .GetAwaiter()
+                .GetResult();
+
+            if (observation.Freshness != BatteryFreshness.Fresh)
+            {
+                Console.Error.WriteLine("Read completed without a valid battery value: {0}", observation.Detail);
+                return 3;
+            }
+
+            Console.WriteLine(
+                "Fresh battery: {0}%, charging={1}, observed={2:O}, detail={3}",
+                observation.Percent.Value,
+                observation.IsCharging.HasValue ? observation.IsCharging.Value.ToString() : "unknown",
+                observation.ObservedAtUtc,
+                observation.Detail);
+            return 0;
         }
 
         private static void FreshBatteryValuesAreBounded()
@@ -157,6 +218,58 @@ namespace PulseDrive.Core.Tests
             source.Dispose();
         }
 
+        private static void WindowsHidTransportRejectsInvalidExchangesBeforeOpeningHandles()
+        {
+            WindowsHidTransport transport = new WindowsHidTransport();
+            HidEndpoint endpoint = new HidEndpoint(
+                @"\\?\hid#test",
+                0x3554,
+                0xFA09,
+                0xFF02,
+                0x0002,
+                20,
+                20,
+                0);
+
+            Throws<ArgumentException>(
+                delegate
+                {
+                    transport.ExchangeAsync(
+                        endpoint,
+                        new byte[19],
+                        TimeSpan.FromSeconds(1),
+                        CancellationToken.None);
+                },
+                "wrong output report length is rejected before opening the device");
+
+            Throws<ArgumentOutOfRangeException>(
+                delegate
+                {
+                    transport.ExchangeAsync(
+                        endpoint,
+                        new byte[20],
+                        TimeSpan.Zero,
+                        CancellationToken.None);
+                },
+                "non-positive HID exchange timeout is rejected");
+
+            CancellationTokenSource canceled = new CancellationTokenSource();
+            canceled.Cancel();
+            Throws<OperationCanceledException>(
+                delegate
+                {
+                    transport.ExchangeAsync(
+                            endpoint,
+                            new byte[20],
+                            TimeSpan.FromSeconds(1),
+                            canceled.Token)
+                        .GetAwaiter()
+                        .GetResult();
+                },
+                "canceled exchange does not open the device");
+            canceled.Dispose();
+        }
+
         private static void F87BatteryReplyIsValidatedWithoutGuessingStatus()
         {
             byte[] query = F87ProWirelessCodec.CreateBatteryQuery();
@@ -179,6 +292,7 @@ namespace PulseDrive.Core.Tests
                 "valid keyboard battery reply is accepted");
             Equal(100, reply.Percent, "keyboard battery percentage is parsed");
             Equal((byte)0x11, reply.RawStatusCode, "unverified status code is preserved");
+            True(!reply.IsCharging.HasValue, "unverified status does not imply charging");
             True(!reply.ResponseFlag, "response header flag is retained as raw metadata");
 
             response[1] |= 0x80;
@@ -201,6 +315,13 @@ namespace PulseDrive.Core.Tests
                 F87ProWirelessCodec.TryParseBatteryReply(response, out reply),
                 "uninterpreted keyboard status codes do not invalidate the battery reading");
             Equal((byte)0x12, reply.RawStatusCode, "uninterpreted keyboard status is preserved");
+
+            response[6] = 0x10;
+            SetKeyboardChecksum(response);
+            True(
+                F87ProWirelessCodec.TryParseBatteryReply(response, out reply),
+                "observed charging reply is accepted");
+            True(reply.IsCharging == true, "observed 0x10 status is identified as charging");
 
             response[6] = 0x10;
             SetKeyboardChecksum(response);
@@ -269,6 +390,145 @@ namespace PulseDrive.Core.Tests
             True(
                 !F87ProWirelessCodec.TryAssembleSettingsSnapshot(truncated, out snapshot),
                 "truncated settings frame is rejected");
+        }
+
+        private static void F87BatteryReaderUsesOnlyTheObservedWirelessEndpoint()
+        {
+            FakeHidTransport transport = new FakeHidTransport();
+            transport.Response = new byte[20];
+            transport.Response[0] = 0x13;
+            transport.Response[1] = 0x4A;
+            transport.Response[2] = 0x01;
+            transport.Response[5] = 73;
+            transport.Response[6] = 0x12;
+            SetKeyboardChecksum(transport.Response);
+
+            HidEndpoint candidate = new HidEndpoint(
+                @"\\?\hid#candidate",
+                0x3554,
+                0xFA09,
+                0xFF02,
+                0x0002,
+                20,
+                20,
+                0);
+            F87ProWirelessBatteryReader reader = new F87ProWirelessBatteryReader(transport);
+            BatteryObservation observation = reader.ReadAsync(
+                candidate,
+                TimeSpan.FromSeconds(1),
+                CancellationToken.None).GetAwaiter().GetResult();
+
+            Equal(BatteryFreshness.Fresh, observation.Freshness, "valid wireless reply becomes fresh observation");
+            Equal(73, observation.Percent.Value, "wireless battery percentage reaches the domain model");
+            True(!observation.IsCharging.HasValue, "unverified status is not mapped to charging");
+            True(observation.Detail.IndexOf("0x12", StringComparison.Ordinal) >= 0, "raw status is retained for diagnosis");
+            Equal(1, transport.ExchangeCount, "candidate endpoint is queried once");
+            True(
+                transport.LastRequest.Length == 20 &&
+                transport.LastRequest[0] == 0x13 &&
+                transport.LastRequest[1] == 0x4A,
+                "reader sends only the observed battery query");
+
+            transport.Response[6] = 0x10;
+            SetKeyboardChecksum(transport.Response);
+            BatteryObservation charging = reader.ReadAsync(
+                candidate,
+                TimeSpan.FromSeconds(1),
+                CancellationToken.None).GetAwaiter().GetResult();
+            True(charging.IsCharging == true, "observed charging status reaches the domain model");
+
+            HidEndpoint wrongCollection = new HidEndpoint(
+                @"\\?\hid#other",
+                0x3554,
+                0xFA09,
+                0xFF04,
+                0x0002,
+                0,
+                0,
+                8);
+            BatteryObservation rejected = reader.ReadAsync(
+                wrongCollection,
+                TimeSpan.FromSeconds(1),
+                CancellationToken.None).GetAwaiter().GetResult();
+            Equal(BatteryFreshness.Unknown, rejected.Freshness, "unverified collection is rejected");
+            Equal(2, transport.ExchangeCount, "rejected collection sends no request");
+
+            transport.Exception = new TimeoutException("simulated timeout");
+            BatteryObservation timedOut = reader.ReadAsync(
+                candidate,
+                TimeSpan.FromMilliseconds(1),
+                CancellationToken.None).GetAwaiter().GetResult();
+            Equal(BatteryFreshness.Unknown, timedOut.Freshness, "timeout remains an unknown reading");
+
+            transport.Exception = new Win32Exception(5, "access denied");
+            BatteryObservation denied = reader.ReadAsync(
+                candidate,
+                TimeSpan.FromMilliseconds(1),
+                CancellationToken.None).GetAwaiter().GetResult();
+            Equal(BatteryFreshness.Unknown, denied.Freshness, "Windows access errors remain unknown readings");
+            True(
+                denied.Detail.IndexOf("access denied", StringComparison.OrdinalIgnoreCase) >= 0,
+                "Windows access error detail is retained");
+
+            transport.Exception = new OperationCanceledException("simulated cancellation");
+            Throws<OperationCanceledException>(
+                delegate
+                {
+                    reader.ReadAsync(
+                        candidate,
+                        TimeSpan.FromMilliseconds(1),
+                        CancellationToken.None).GetAwaiter().GetResult();
+                },
+                "caller cancellation is not converted into an unknown reading");
+            transport.Exception = null;
+            CancellationTokenSource canceledSource = new CancellationTokenSource();
+            canceledSource.Cancel();
+            Throws<OperationCanceledException>(
+                delegate
+                {
+                    reader.ReadAsync(candidate, TimeSpan.FromSeconds(1), canceledSource.Token)
+                        .GetAwaiter()
+                        .GetResult();
+                },
+                "pre-canceled requests do not reach the transport");
+            canceledSource.Dispose();
+            Throws<ArgumentOutOfRangeException>(
+                delegate
+                {
+                    reader.ReadAsync(candidate, TimeSpan.Zero, CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                },
+                "non-positive query timeouts are rejected");
+        }
+
+        private sealed class FakeHidTransport : IHidTransport
+        {
+            public byte[] Response;
+            public Exception Exception;
+            public byte[] LastRequest;
+            public int ExchangeCount;
+
+            public Task<IList<HidEndpoint>> EnumerateAsync(CancellationToken cancellationToken)
+            {
+                throw new NotSupportedException();
+            }
+
+            public Task<byte[]> ExchangeAsync(
+                HidEndpoint endpoint,
+                byte[] request,
+                TimeSpan timeout,
+                CancellationToken cancellationToken)
+            {
+                ExchangeCount++;
+                LastRequest = (byte[])request.Clone();
+                if (Exception != null)
+                {
+                    return Task.FromException<byte[]>(Exception);
+                }
+
+                return Task.FromResult((byte[])Response.Clone());
+            }
         }
 
         private static List<byte[]> CreateSettingsFrames()

@@ -5,16 +5,22 @@ namespace PulseDrive.Core.Protocols.Aula
 {
     public sealed class BatteryReply
     {
-        internal BatteryReply(int percent, byte rawStatusCode, bool responseFlag)
+        internal BatteryReply(
+            int percent,
+            byte rawStatusCode,
+            bool responseFlag,
+            bool? isCharging)
         {
             Percent = percent;
             RawStatusCode = rawStatusCode;
             ResponseFlag = responseFlag;
+            IsCharging = isCharging;
         }
 
         public int Percent { get; private set; }
         public byte RawStatusCode { get; private set; }
         public bool ResponseFlag { get; private set; }
+        public bool? IsCharging { get; private set; }
     }
 
     public static class F87ProWirelessCodec
@@ -49,7 +55,8 @@ namespace PulseDrive.Core.Protocols.Aula
             reply = new BatteryReply(
                 report[5],
                 report[6],
-                (report[1] & 0x80) != 0);
+                (report[1] & 0x80) != 0,
+                report[6] == 0x10 ? (bool?)true : null);
             return true;
         }
 
