@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using PulseDrive.Core.Devices.Atk;
+using PulseDrive.Core.Devices.Aula;
 
 namespace PulseDrive.Core.Devices.Atk
 {
@@ -168,6 +170,179 @@ namespace PulseDrive.Core.Devices.Atk
                     }
                 }
             }
+        }
+    }
+}
+
+namespace PulseDrive.Core.Diagnostics
+{
+    /// <summary>
+    /// A conservative summary of the official capability catalogs. It measures
+    /// implementation evidence, not device compatibility.
+    /// </summary>
+    public sealed class OfficialCatalogCoverage
+    {
+        internal OfficialCatalogCoverage(
+            string family,
+            int total,
+            int implemented,
+            int awaitingHardware,
+            int awaitingProtocol,
+            int highRisk,
+            int awaitingReview)
+        {
+            Family = family;
+            Total = total;
+            Implemented = implemented;
+            AwaitingHardware = awaitingHardware;
+            AwaitingProtocol = awaitingProtocol;
+            HighRisk = highRisk;
+            AwaitingReview = awaitingReview;
+        }
+
+        public string Family { get; private set; }
+        public int Total { get; private set; }
+        public int Implemented { get; private set; }
+        public int AwaitingHardware { get; private set; }
+        public int AwaitingProtocol { get; private set; }
+        public int HighRisk { get; private set; }
+        public int AwaitingReview { get; private set; }
+
+        public decimal ImplementedPercent
+        {
+            get
+            {
+                return Total == 0
+                    ? 0m
+                    : Decimal.Round(
+                        (Decimal)Implemented * 100m / Total,
+                        1,
+                        MidpointRounding.AwayFromZero);
+            }
+        }
+    }
+
+    public static class OfficialCatalogCoverageCatalog
+    {
+        private static readonly IList<OfficialCatalogCoverage> AllCoverage =
+            CreateCoverage();
+
+        public static IList<OfficialCatalogCoverage> All
+        {
+            get { return AllCoverage; }
+        }
+
+        public static OfficialCatalogCoverage Atk
+        {
+            get { return AllCoverage[0]; }
+        }
+
+        public static OfficialCatalogCoverage F87
+        {
+            get { return AllCoverage[1]; }
+        }
+
+        private static IList<OfficialCatalogCoverage> CreateCoverage()
+        {
+            List<OfficialCatalogCoverage> coverage =
+                new List<OfficialCatalogCoverage>
+                {
+                    Summarize(
+                        "ATK R1 SE",
+                        DragonflyR1SeOfficialFeatureCatalog.All),
+                    Summarize(
+                        "AULA F87 Pro",
+                        F87ProOfficialFeatureCatalog.All)
+                };
+            return new ReadOnlyCollection<OfficialCatalogCoverage>(coverage);
+        }
+
+        private static OfficialCatalogCoverage Summarize(
+            string family,
+            IList<DragonflyR1SeOfficialFeature> features)
+        {
+            return SummarizeStatuses(family, features.Count, GetStatuses(features));
+        }
+
+        private static OfficialCatalogCoverage Summarize(
+            string family,
+            IList<F87ProOfficialFeature> features)
+        {
+            return SummarizeStatuses(family, features.Count, GetStatuses(features));
+        }
+
+        private static IList<string> GetStatuses(
+            IList<DragonflyR1SeOfficialFeature> features)
+        {
+            List<string> statuses = new List<string>(features.Count);
+            foreach (DragonflyR1SeOfficialFeature feature in features)
+            {
+                statuses.Add(feature.Status);
+            }
+            return statuses;
+        }
+
+        private static IList<string> GetStatuses(
+            IList<F87ProOfficialFeature> features)
+        {
+            List<string> statuses = new List<string>(features.Count);
+            foreach (F87ProOfficialFeature feature in features)
+            {
+                statuses.Add(feature.Status);
+            }
+            return statuses;
+        }
+
+        private static OfficialCatalogCoverage SummarizeStatuses(
+            string family,
+            int total,
+            IList<string> statuses)
+        {
+            int implemented = 0;
+            int awaitingHardware = 0;
+            int awaitingProtocol = 0;
+            int highRisk = 0;
+            int awaitingReview = 0;
+            foreach (string status in statuses)
+            {
+                if (String.IsNullOrWhiteSpace(status))
+                {
+                    throw new FormatException(
+                        "An official feature status cannot be empty.");
+                }
+
+                if (status.IndexOf("高风险", StringComparison.Ordinal) >= 0)
+                {
+                    highRisk++;
+                }
+                if (status.IndexOf("待真机", StringComparison.Ordinal) >= 0)
+                {
+                    awaitingHardware++;
+                }
+                if (status.IndexOf("待协议", StringComparison.Ordinal) >= 0 ||
+                    status.IndexOf("待型号协议", StringComparison.Ordinal) >= 0)
+                {
+                    awaitingProtocol++;
+                }
+                if (status.IndexOf("待核对", StringComparison.Ordinal) >= 0)
+                {
+                    awaitingReview++;
+                }
+                if (status.IndexOf("已实现", StringComparison.Ordinal) >= 0 ||
+                    status.IndexOf("主机功能", StringComparison.Ordinal) >= 0)
+                {
+                    implemented++;
+                }
+            }
+
+            return new OfficialCatalogCoverage(
+                family,
+                total,
+                implemented,
+                awaitingHardware,
+                awaitingProtocol,
+                highRisk,
+                awaitingReview);
         }
     }
 }
