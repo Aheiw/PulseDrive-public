@@ -24,6 +24,10 @@ jobs:
         shell: pwsh
         run: |
           git diff --check
+      - name: Verify C# build manifest
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File tools/verify-build-manifest.ps1
       - name: Compile and run offline tests
         shell: pwsh
         run: |
