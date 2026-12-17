@@ -88,7 +88,10 @@ namespace PulseDrive.Core.Devices.Aula
                     "官方 UI 要求 USB 重插；升级前置条件和回滚尚未证实"),
                 Feature(15, "连接", "蓝牙模式驱动能力",
                     "蓝牙", "待核对",
-                    "当前官方资料没有证明目标型号的驱动行为")
+                    "当前官方资料没有证明目标型号的驱动行为"),
+                Feature(16, "键位指派", "官方指派类别与素材目录",
+                    "本机离线", "只读证据已实现",
+                    "Text.xml 确认指派类别，skins 清单保留原始素材名；不执行映射")
             };
 
             Validate(features);
@@ -115,10 +118,10 @@ namespace PulseDrive.Core.Devices.Aula
         private static void Validate(
             IList<F87ProOfficialFeature> features)
         {
-            if (features == null || features.Count != 15)
+            if (features == null || features.Count != 16)
             {
                 throw new FormatException(
-                    "The F87 official feature catalog must contain 15 entries.");
+                    "The F87 official feature catalog must contain 16 entries.");
             }
 
             for (int index = 0; index < features.Count; index++)

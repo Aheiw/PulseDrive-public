@@ -10,7 +10,7 @@ namespace PulseDrive.Core.Tests
         {
             IList<F87ProOfficialFeature> features =
                 F87ProOfficialFeatureCatalog.All;
-            assert(features.Count == 15,
+            assert(features.Count == 16,
                 "F87 official feature catalog contains the documented entries.");
             assert(features[0].Name == "默认层 / FN1 离线布局查看" &&
                 features[0].Status == "主机只读已实现",
@@ -21,6 +21,9 @@ namespace PulseDrive.Core.Tests
             assert(features[13].Name == "固件信息与升级" &&
                 features[13].Status == "高风险待协议",
                 "F87 feature catalog keeps firmware work behind a risk gate.");
+            assert(features[15].Name == "官方指派类别与素材目录" &&
+                features[15].Status == "只读证据已实现",
+                "F87 feature catalog records the read-only assignment catalog.");
 
             bool immutable = false;
             try
