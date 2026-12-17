@@ -45,7 +45,15 @@ namespace PulseDrive.App
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Content = root;
 
-            StackPanel heading = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            Grid headingRow = new Grid
+            {
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            headingRow.ColumnDefinitions.Add(
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headingRow.ColumnDefinitions.Add(
+                new ColumnDefinition { Width = GridLength.Auto });
+            StackPanel heading = new StackPanel();
             heading.Children.Add(new TextBlock
             {
                 Text = "ATK R1 SE 官方能力目录",
@@ -60,8 +68,35 @@ namespace PulseDrive.App
                 Foreground = MutedBrush,
                 Margin = new Thickness(0, 3, 0, 0)
             });
-            Grid.SetRow(heading, 0);
-            root.Children.Add(heading);
+            Grid.SetColumn(heading, 0);
+            headingRow.Children.Add(heading);
+
+            Button commandEvidenceButton = new Button
+            {
+                Content = "命令证据目录",
+                Height = 32,
+                Padding = new Thickness(12, 4, 12, 4),
+                Margin = new Thickness(12, 2, 0, 0),
+                Background = Brushes.White,
+                Foreground = Brush("#16845B"),
+                BorderBrush = CatalogBorderBrush,
+                BorderThickness = new Thickness(1),
+                ToolTip = "查看官方命令和候选帧边界；只读，不发送 HID"
+            };
+            AutomationProperties.SetName(commandEvidenceButton, "打开 ATK 命令证据目录");
+            commandEvidenceButton.Click += delegate
+            {
+                AtkCommandEvidenceCatalogWindow window =
+                    new AtkCommandEvidenceCatalogWindow
+                    {
+                        Owner = this
+                    };
+                window.ShowDialog();
+            };
+            Grid.SetColumn(commandEvidenceButton, 1);
+            headingRow.Children.Add(commandEvidenceButton);
+            Grid.SetRow(headingRow, 0);
+            root.Children.Add(headingRow);
 
             Grid filters = new Grid
             {

@@ -14,9 +14,12 @@ PulseDrive 的“官方能力目录”是一个只读审计视图，将 ATK HUB 
 
 窗口支持按关键词、分组和当前状态筛选，并显示命中数量；清除筛选只恢复目录视图，不会改变设备状态或开放新的 HID 操作。
 
+窗口中的“命令证据目录”进一步列出 `0x04`、`0x06`、`0x07`、`0x0E`、`0x0F`、`0x12` 和 `0xA6` 的来源、帧边界、读写方向与风险状态；它只展示审计元数据，不发送命令。
+
 实现位置：
 
 - `src/PulseDrive.Core/Devices/Atk/DragonflyR1SeOfficialFeatureCatalog.cs`
 - `app/PulseDrive.App/AtkOfficialFeatureCatalogWindow.cs`
+- `app/PulseDrive.App/AtkCommandEvidenceCatalogWindow.cs`
 
-目录条目的原始协议证据见 [ATK 官方脚本静态证据](atk-official-static-evidence.md)；设备验证结论见 [协议证据](protocol-evidence.md)。
+目录条目的原始协议证据见 [ATK 官方脚本静态证据](atk-official-static-evidence.md)；命令级边界见 [ATK 命令证据目录](atk-command-evidence-catalog.md)；设备验证结论见 [协议证据](protocol-evidence.md)。
