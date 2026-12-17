@@ -123,7 +123,28 @@ namespace PulseDrive.Core.Devices.Aula
                 Asset(37, "高级素材", "adv_wakeup",
                     "skins\\fun55x55\\adv_wakeup.png", assetEvidence),
                 Asset(38, "高级素材", "adv_lockall",
-                    "skins\\fun55x55\\adv_lockall.png", assetEvidence)
+                    "skins\\fun55x55\\adv_lockall.png", assetEvidence),
+
+                Asset(39, "宏编辑素材", "macico",
+                    "skins\\other\\macico.png", assetEvidence),
+                Asset(40, "宏编辑素材", "mac_keyup",
+                    "skins\\other\\mac_keyup.png", assetEvidence),
+                Asset(41, "宏编辑素材", "mac_keydn",
+                    "skins\\other\\mac_keydn.png", assetEvidence),
+                Asset(42, "宏编辑素材", "time",
+                    "skins\\other\\time.png", assetEvidence),
+                Asset(43, "宏编辑素材", "action1",
+                    "skins\\other\\action1.png", assetEvidence),
+                Asset(44, "宏编辑素材", "action2",
+                    "skins\\other\\action2.png", assetEvidence),
+                Asset(45, "录制控件", "record_nr",
+                    "skins\\other\\record_nr.png", assetEvidence),
+                Asset(46, "录制控件", "record_ov",
+                    "skins\\other\\record_ov.png", assetEvidence),
+                Asset(47, "录制控件", "stop_nr",
+                    "skins\\other\\stop_nr.png", assetEvidence),
+                Asset(48, "录制控件", "stop_ov",
+                    "skins\\other\\stop_ov.png", assetEvidence)
             };
 
             Validate(entries);
@@ -162,10 +183,10 @@ namespace PulseDrive.Core.Devices.Aula
         private static void Validate(
             IList<F87ProOfficialAssignment> entries)
         {
-            if (entries == null || entries.Count != 38)
+            if (entries == null || entries.Count != 48)
             {
                 throw new FormatException(
-                    "The official F87 assignment catalog must contain 38 entries.");
+                    "The official F87 assignment catalog must contain 48 entries.");
             }
 
             HashSet<string> assetPaths = new HashSet<string>(

@@ -11,7 +11,7 @@ namespace PulseDrive.Core.Tests
             IList<F87ProOfficialAssignment> entries =
                 F87ProOfficialAssignmentCatalog.All;
 
-            assert(entries.Count == 38,
+            assert(entries.Count == 48,
                 "F87 official assignment catalog contains categories and assets.");
             assert(entries[0].IsCategory &&
                 entries[0].Name == "键盘键" &&
@@ -33,6 +33,16 @@ namespace PulseDrive.Core.Tests
                 entries[37].AssetPath ==
                     "skins\\fun55x55\\adv_lockall.png",
                 "F87 assignment catalog preserves the final advanced asset.");
+            assert(entries[38].Name == "macico" &&
+                entries[38].Group == "宏编辑素材" &&
+                entries[38].AssetPath ==
+                    "skins\\other\\macico.png",
+                "F87 assignment catalog preserves macro editor assets.");
+            assert(entries[47].Name == "stop_ov" &&
+                entries[47].Group == "录制控件" &&
+                entries[47].AssetPath ==
+                    "skins\\other\\stop_ov.png",
+                "F87 assignment catalog preserves recording control assets.");
 
             for (int index = 0; index < entries.Count; index++)
             {

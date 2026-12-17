@@ -16,7 +16,7 @@
 build.cmd
 ```
 
-脚本构建桌面程序并运行核心测试。默认测试使用纯内存数据；最近一次隔离构建通过 **5,716 条断言**；`artifacts/tests/Release-catalog-final/PulseDrive.exe` 可启动 WPF 面板。测试程序显式传入 `--enumerate-hid` 可只读枚举本机候选接口；`--read-f87-battery`、`--read-f87-settings` 和 `--read-atk-identity`、`--read-atk-device-info` 分别执行一次电量、设置快照、型号识别或设备信息读取；新增 `--read-atk-macros` 只针对恰好一个 F58F/FF02 候选端点读取七个宏槽，只输出动作数、不显示或保存宏内容，所有读取均不重试、不写配置/固件。桌面查看器默认只在内存中显示宏动作，用户再次确认后可导出不可导入/不可写回的 PulseDrive 只读证据快照。F87 设置读取只输出已解码字段，不导出原始键位/宏数据。构建产物放在 `artifacts/`。完整构建/测试与只读 HID 枚举的重复测量可运行 `tools/measure-baseline.ps1`；用 `-OutputDirectory artifacts\baseline` 可避免覆盖已打开的桌面程序。
+脚本构建桌面程序并运行核心测试。默认测试使用纯内存数据；最近一次隔离构建通过 **5,738 条断言**；`artifacts/tests/Release-catalog-final/PulseDrive.exe` 可启动 WPF 面板。测试程序显式传入 `--enumerate-hid` 可只读枚举本机候选接口；`--read-f87-battery`、`--read-f87-settings` 和 `--read-atk-identity`、`--read-atk-device-info` 分别执行一次电量、设置快照、型号识别或设备信息读取；新增 `--read-atk-macros` 只针对恰好一个 F58F/FF02 候选端点读取七个宏槽，只输出动作数、不显示或保存宏内容，所有读取均不重试、不写配置/固件。桌面查看器默认只在内存中显示宏动作，用户再次确认后可导出不可导入/不可写回的 PulseDrive 只读证据快照。F87 设置读取只输出已解码字段，不导出原始键位/宏数据。构建产物放在 `artifacts/`。完整构建/测试与只读 HID 枚举的重复测量可运行 `tools/measure-baseline.ps1`；用 `-OutputDirectory artifacts\baseline` 可避免覆盖已打开的桌面程序。
 
 ## 分支约定
 
