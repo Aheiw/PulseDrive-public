@@ -1,0 +1,25 @@
+# 架构边界
+
+```text
+WPF Shell / Views
+        |
+Application services and operation state
+        |
+Device adapters (one per supported model and transport)
+        |
+Protocol codecs <---- deterministic packet fixtures
+        |
+IHidTransport
+        |
+Windows SetupAPI + HID / overlapped I/O
+```
+
+- Views 只呈现可观察状态和提交用户意图，不构造报文、不持有 HID handle。
+- 每台设备适配器拥有型号/连接方式/固件能力表；协议字段不跨设备猜测共用。
+- HID transport 负责枚举、句柄生命周期、并发仲裁、超时和取消，不解释业务 payload。
+- 协议 codec 是纯函数，输入/输出 byte 数组；离线测试覆盖正常、损坏、截断、乱序和边界。
+- Application service 管理单设备事务、备份和重读验证，并把明确结果返回 UI。
+- 高风险写入不得与电量轮询并发；连接消失时取消所有待处理操作并释放句柄。
+
+新代码目标是明确的组件边界，不为尚未测出的协议预造泛化框架。
+
