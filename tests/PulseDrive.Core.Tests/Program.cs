@@ -54,6 +54,7 @@ namespace PulseDrive.Core.Tests
                 AtkDeviceInfoTests.Run(True);
                 AtkMouseMacroCodecTests.Run(True);
                 AtkMouseMacroReaderTests.Run(True);
+                AtkMouseMacroSnapshotTests.Run(True);
                 F87ProKeyboardLayoutTests.Run(True);
                 F87ProOfficialLightingCatalogTests.Run(True);
                 F87ProOfficialFeatureCatalogTests.Run(True);

@@ -1,12 +1,17 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
+using Microsoft.Win32;
+using PulseDrive.Core.Devices.Atk;
 using PulseDrive.Core.Protocols.Atk;
+using PulseDrive.Core.Transport;
 
 namespace PulseDrive.App
 {
@@ -19,11 +24,18 @@ namespace PulseDrive.App
         private static readonly Brush WhiteBrush = Brushes.White;
 
         private readonly IList<DragonflyR1SeMouseMacro> _macros;
+        private readonly HidEndpoint _endpoint;
+        private readonly DragonflyR1SeDeviceIdentity _identity;
+        private readonly DateTimeOffset _observedAtUtc;
         private readonly ListView _slots;
         private readonly ListView _actions;
         private readonly TextBlock _selectionSummary;
 
-        public AtkMouseMacroWindow(IList<DragonflyR1SeMouseMacro> macros)
+        public AtkMouseMacroWindow(
+            IList<DragonflyR1SeMouseMacro> macros,
+            HidEndpoint endpoint,
+            DragonflyR1SeDeviceIdentity identity,
+            DateTimeOffset observedAtUtc)
         {
             if (macros == null)
             {
@@ -35,8 +47,21 @@ namespace PulseDrive.App
                     "The official getter exposes exactly seven readable macro slots.",
                     "macros");
             }
+            if (endpoint == null)
+            {
+                throw new ArgumentNullException("endpoint");
+            }
+            if (observedAtUtc == default(DateTimeOffset))
+            {
+                throw new ArgumentException(
+                    "A macro observation time is required.",
+                    "observedAtUtc");
+            }
 
             _macros = macros;
+            _endpoint = endpoint;
+            _identity = identity;
+            _observedAtUtc = observedAtUtc;
             Title = "ATK 宏槽只读候选";
             Width = 1040;
             Height = 560;
@@ -54,7 +79,15 @@ namespace PulseDrive.App
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Content = root;
 
-            StackPanel heading = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            Grid headingRow = new Grid
+            {
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            headingRow.ColumnDefinitions.Add(
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headingRow.ColumnDefinitions.Add(
+                new ColumnDefinition { Width = GridLength.Auto });
+            StackPanel heading = new StackPanel();
             heading.Children.Add(new TextBlock
             {
                 Text = "宏槽",
@@ -64,13 +97,30 @@ namespace PulseDrive.App
             });
             heading.Children.Add(new TextBlock
             {
-                Text = "读取结果仅显示在此窗口，不保存、不导出、不写入设备。",
+                Text = "默认只显示在此窗口；显式确认后可导出本机只读证据快照，不可导入或写回设备。",
                 FontSize = 12,
                 Foreground = MutedBrush,
                 Margin = new Thickness(0, 3, 0, 0)
             });
-            Grid.SetRow(heading, 0);
-            root.Children.Add(heading);
+            Grid.SetColumn(heading, 0);
+            headingRow.Children.Add(heading);
+
+            Button exportButton = new Button
+            {
+                Content = "导出只读快照",
+                Padding = new Thickness(14, 7, 14, 7),
+                Margin = new Thickness(12, 2, 0, 0),
+                Background = Brush("#E1F1E9"),
+                Foreground = Brush("#16845B"),
+                BorderBrush = PanelBorderBrush,
+                BorderThickness = new Thickness(1),
+                ToolTip = "导出七个宏槽的原始只读证据；不支持导入或写回"
+            };
+            exportButton.Click += delegate { ExportSnapshot(); };
+            Grid.SetColumn(exportButton, 1);
+            headingRow.Children.Add(exportButton);
+            Grid.SetRow(headingRow, 0);
+            root.Children.Add(headingRow);
 
             TextBlock evidence = new TextBlock
             {
@@ -136,7 +186,7 @@ namespace PulseDrive.App
 
             TextBlock footer = new TextBlock
             {
-                Text = "关闭窗口后内容释放；本查看器不包含宏编辑、绑定或恢复操作。",
+                Text = "导出文件是 PulseDrive 证据格式，不是官方宏格式；关闭窗口后未导出的内容释放，不包含宏编辑、绑定或恢复操作。",
                 FontSize = 11,
                 Foreground = MutedBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -157,6 +207,66 @@ namespace PulseDrive.App
             if (_slots.Items.Count > 0)
             {
                 _slots.SelectedIndex = 0;
+            }
+        }
+
+        private void ExportSnapshot()
+        {
+            MessageBoxResult confirmation = MessageBox.Show(
+                this,
+                "快照会保存当前七个宏槽的原始动作字节、端点描述、CID/MID 候选和读取时间，可能包含个人按键配置。文件仅用于本机审计，不是官方宏格式，不支持导入、执行或写回设备。继续导出？",
+                "确认导出 ATK 只读快照",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (confirmation != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            SaveFileDialog dialog = new SaveFileDialog
+            {
+                Title = "导出 ATK 只读宏快照",
+                Filter = "PulseDrive ATK 只读快照 (*.json)|*.json|所有文件 (*.*)|*.*",
+                DefaultExt = ".json",
+                AddExtension = true,
+                FileName = "atk-macro-snapshot-" +
+                    _observedAtUtc.ToLocalTime().ToString(
+                        "yyyyMMdd-HHmmss",
+                        CultureInfo.InvariantCulture) +
+                    ".json"
+            };
+            if (dialog.ShowDialog(this) != true)
+            {
+                return;
+            }
+
+            try
+            {
+                string json = DragonflyR1SeMouseMacroSnapshotCodec.Serialize(
+                    _macros,
+                    _endpoint,
+                    _identity,
+                    _observedAtUtc);
+                File.WriteAllText(
+                    dialog.FileName,
+                    json,
+                    new UTF8Encoding(false));
+                MessageBox.Show(
+                    this,
+                    "只读快照已导出：\n" + dialog.FileName +
+                    "\n\n该文件不能导入、执行或写回设备。",
+                    "导出完成",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(
+                    this,
+                    "快照导出失败：" + error.Message,
+                    "导出失败",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
             }
         }
 

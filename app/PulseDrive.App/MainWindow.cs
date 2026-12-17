@@ -1270,7 +1270,7 @@ namespace PulseDrive.App
                             ? "当前官方 getter 仅映射到 F58F 有线候选接口；无线映射待确认"
                             : !mouseIdentityMatches
                                 ? "请先读取设备参数并确认 R1 SE 型号候选"
-                                : "读取七个宏槽的原始动作；仅显示在屏幕，不保存、不写入";
+                                : "读取七个宏槽的原始动作；默认仅显示，导出需在查看器中再次确认，不写入";
             bool mouseSettingsEditable = mouseBaselineMatches && mouseIdentityMatches;
             _mouseReportRate.IsEnabled = mouseSettingsEditable && !_busy;
             _mouseDpiStage.IsEnabled = mouseSettingsEditable && !_busy;
@@ -2565,7 +2565,7 @@ namespace PulseDrive.App
 
             MessageBoxResult confirmation = MessageBox.Show(
                 this,
-                "读取会查看当前鼠标七个宏槽中的原始动作数据，可能包含个人按键配置。数据只在内存中显示，不保存、不导出，也不会修改设备。该读取路径尚未在目标鼠标真机验证。继续读取？",
+                "读取会查看当前鼠标七个宏槽中的原始动作数据，可能包含个人按键配置。默认只在内存中显示；查看器提供需再次确认的本机只读快照导出，不支持导入、执行或写回设备。该读取路径尚未在目标鼠标真机验证。继续读取？",
                 "确认只读宏槽",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
@@ -2603,7 +2603,11 @@ namespace PulseDrive.App
                 UpdateSelectedDevice();
             }
 
-            AtkMouseMacroWindow window = new AtkMouseMacroWindow(macros)
+            AtkMouseMacroWindow window = new AtkMouseMacroWindow(
+                macros,
+                endpoint,
+                _mouseIdentity,
+                DateTimeOffset.UtcNow)
             {
                 Owner = this
             };
