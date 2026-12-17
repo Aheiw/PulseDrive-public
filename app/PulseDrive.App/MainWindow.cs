@@ -524,39 +524,24 @@ namespace PulseDrive.App
             }
 
             _keyboardEffect = new ComboBox { MinWidth = 320, Height = 32 };
-            string[] officialEffectNames = new string[]
-            {
-                "常亮模式",
-                "呼吸模式",
-                "梦幻彩虹",
-                "一触即发",
-                "雨中漫步",
-                "彩虹轮盘",
-                "涟漪扩散",
-                "繁星点点",
-                "踏雪无痕",
-                "川流不息",
-                "随波逐流",
-                "如影随形",
-                "正弦光波",
-                "左右扫描",
-                "旋转风车",
-                "七彩瀑布",
-                "花开富贵",
-                "旋转风暴"
-            };
+            IList<F87ProOfficialLightingOption> officialLighting =
+                F87ProOfficialLightingCatalog.All;
             for (int effectId = 0; effectId <= 18; effectId++)
             {
                 bool supported = effectId == 0 ||
                     F87ProWirelessControlCodec.IsSupportedEffect(effectId);
+                F87ProOfficialLightingOption officialOption =
+                    effectId == 0
+                        ? officialLighting[19]
+                        : officialLighting[effectId - 1];
                 _keyboardEffect.Items.Add(new ComboBoxItem
                 {
                     Content = String.Format(
                         CultureInfo.InvariantCulture,
                         "候选值 {0} · 官方目录参考第 {1} 项：{2}{3}",
                         effectId,
-                        effectId == 0 ? 20 : effectId,
-                        effectId == 0 ? "关闭" : officialEffectNames[effectId - 1],
+                        officialOption.Index,
+                        officialOption.Name,
                         supported ? String.Empty : "（协议待核对）"),
                     Tag = effectId,
                     IsEnabled = supported,
