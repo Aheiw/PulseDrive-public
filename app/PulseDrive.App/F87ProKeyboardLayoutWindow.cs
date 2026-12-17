@@ -88,6 +88,12 @@ namespace PulseDrive.App
             };
             layers.Items.Add(CreateLayerTab("KEY 默认层", false));
             layers.Items.Add(CreateLayerTab("FN1 层", true));
+            layers.Items.Add(CreateUnavailableLayerTab(
+                "FN2 层",
+                "官方简体界面包含 FN2 入口，但 F87PRO 的官方 KB.ini 没有 FN2 映射数据。当前只展示证据边界，不猜测按键含义，也不向设备写入。"));
+            layers.Items.Add(CreateUnavailableLayerTab(
+                "Tap 层",
+                "官方简体界面包含 Tap 入口，但 F87PRO 的官方 KB.ini 没有 Tap 映射数据。当前只展示证据边界，不猜测按键含义，也不向设备写入。"));
             Grid.SetRow(layers, 1);
             root.Children.Add(layers);
 
@@ -175,6 +181,58 @@ namespace PulseDrive.App
             {
                 Header = header,
                 Content = boardHost,
+                Background = Brushes.White,
+                Padding = new Thickness(14, 7, 14, 7)
+            };
+        }
+
+        private TabItem CreateUnavailableLayerTab(string header, string explanation)
+        {
+            Border panel = new Border
+            {
+                Background = Brushes.White,
+                BorderBrush = KeyBorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(24),
+                Margin = new Thickness(12)
+            };
+
+            StackPanel content = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            content.Children.Add(new TextBlock
+            {
+                Text = header + " · 只读证据",
+                FontSize = 16,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = TextBrush,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+            content.Children.Add(new TextBlock
+            {
+                Text = explanation,
+                FontSize = 13,
+                Foreground = TextBrush,
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 680
+            });
+            content.Children.Add(new TextBlock
+            {
+                Text = "证据来源：AULA 官方 Text\\sc\\text.xml 与 Dev\\kb\\F87PRO\\KB.ini；未发现可安全复刻的层数据。",
+                FontSize = 11,
+                Foreground = MutedBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 14, 0, 0),
+                MaxWidth = 680
+            });
+            panel.Child = content;
+
+            return new TabItem
+            {
+                Header = header,
+                Content = panel,
                 Background = Brushes.White,
                 Padding = new Thickness(14, 7, 14, 7)
             };
