@@ -631,6 +631,38 @@ namespace PulseDrive.App
                 window.ShowDialog();
             };
             keyboardLightActions.Children.Add(lightingCatalogButton);
+
+            Button musicCatalogButton = CreateActionButton("官方音乐目录", WhiteBrush, AccentBrush);
+            musicCatalogButton.Margin = new Thickness(8, 0, 0, 0);
+            musicCatalogButton.BorderBrush = BorderColorBrush;
+            musicCatalogButton.BorderThickness = new Thickness(1);
+            musicCatalogButton.ToolTip = "只读查看官方音乐灯效模式；不采集音频或写入设备";
+            musicCatalogButton.Click += delegate
+            {
+                F87ProMusicCatalogWindow window =
+                    new F87ProMusicCatalogWindow
+                    {
+                        Owner = this
+                    };
+                window.ShowDialog();
+            };
+            keyboardLightActions.Children.Add(musicCatalogButton);
+
+            Button featureCatalogButton = CreateActionButton("官方能力目录", WhiteBrush, AccentBrush);
+            featureCatalogButton.Margin = new Thickness(8, 0, 0, 0);
+            featureCatalogButton.BorderBrush = BorderColorBrush;
+            featureCatalogButton.BorderThickness = new Thickness(1);
+            featureCatalogButton.ToolTip = "只读查看官方 UI 能力与当前复刻边界";
+            featureCatalogButton.Click += delegate
+            {
+                F87ProOfficialFeatureCatalogWindow window =
+                    new F87ProOfficialFeatureCatalogWindow
+                    {
+                        Owner = this
+                    };
+                window.ShowDialog();
+            };
+            keyboardLightActions.Children.Add(featureCatalogButton);
             _keyboardSettingsPanel.Children.Add(keyboardLightActions);
 
             StackPanel keyboardParameterActions = new StackPanel
