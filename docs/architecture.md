@@ -1,17 +1,19 @@
 # 架构边界
 
 ```text
-WPF Shell / Views
+WPF Shell / Views (not yet implemented)
         |
-Application services and operation state
+Application services and operation state (not yet implemented)
         |
-Device adapters (one per supported model and transport)
+Device adapters (one per supported model and transport; not yet implemented)
         |
-Protocol codecs <---- deterministic packet fixtures
+Protocol codecs <---- deterministic packet fixtures (not yet implemented)
         |
-IHidTransport
+IHidTransport contract
         |
-Windows SetupAPI + HID / overlapped I/O
+Windows HID enumeration (read-only; implemented)
+        |
+Windows HID exchange (not yet implemented)
 ```
 
 - Views 只呈现可观察状态和提交用户意图，不构造报文、不持有 HID handle。

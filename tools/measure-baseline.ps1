@@ -1,0 +1,93 @@
+param(
+    [ValidateRange(1, 100)]
+    [int]$BuildRuns = 5,
+    [ValidateRange(1, 100)]
+    [int]$EnumerationRuns = 10
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$buildPath = Join-Path $root "build.cmd"
+$testPath = Join-Path $root "artifacts\tests\Release\PulseDrive.Core.Tests.exe"
+
+function Invoke-CapturedProcess {
+    param(
+        [string]$FileName,
+        [string]$Arguments,
+        [string]$WorkingDirectory
+    )
+
+    $startInfo = New-Object Diagnostics.ProcessStartInfo
+    $startInfo.FileName = $FileName
+    $startInfo.Arguments = $Arguments
+    $startInfo.WorkingDirectory = $WorkingDirectory
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+
+    $process = New-Object Diagnostics.Process
+    $process.StartInfo = $startInfo
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    [void]$process.Start()
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
+    $process.WaitForExit()
+    $timer.Stop()
+
+    $result = [pscustomobject]@{
+        ExitCode = $process.ExitCode
+        ElapsedMs = [math]::Round($timer.Elapsed.TotalMilliseconds, 2)
+        Stdout = $stdoutTask.Result
+        Stderr = $stderrTask.Result
+    }
+    $process.Dispose()
+    return $result
+}
+
+function Measure-Series {
+    param(
+        [string]$Name,
+        [int]$Runs,
+        [scriptblock]$Action
+    )
+
+    $samples = @()
+    for ($i = 0; $i -lt $Runs; $i++) {
+        $result = & $Action
+        if ($result.ExitCode -ne 0) {
+            throw "$Name failed (exit $($result.ExitCode)): $($result.Stderr)$($result.Stdout)"
+        }
+        $samples += $result.ElapsedMs
+    }
+
+    $sorted = @($samples | Sort-Object)
+    $p95Index = [math]::Min($sorted.Count - 1, [int][math]::Ceiling($sorted.Count * 0.95) - 1)
+    $lowerMiddle = [int][math]::Floor(($sorted.Count - 1) / 2)
+    $upperMiddle = [int][math]::Ceiling(($sorted.Count - 1) / 2)
+    [pscustomobject]@{
+        Name = $Name
+        Runs = $Runs
+        SamplesMs = $samples -join ", "
+        MedianMs = ($sorted[$lowerMiddle] + $sorted[$upperMiddle]) / 2
+        P95Ms = $sorted[$p95Index]
+        MaxMs = $sorted[-1]
+    }
+}
+
+$build = Measure-Series -Name "Build + offline tests" -Runs $BuildRuns -Action {
+    Invoke-CapturedProcess -FileName $env:ComSpec -Arguments "/d /c call `"$buildPath`"" -WorkingDirectory $root
+}
+
+if (-not (Test-Path -LiteralPath $testPath)) {
+    throw "Test executable not found after build: $testPath"
+}
+
+$enumeration = Measure-Series -Name "Process start + HID enumeration" -Runs $EnumerationRuns -Action {
+    Invoke-CapturedProcess -FileName $testPath -Arguments "--enumerate-hid" -WorkingDirectory $root
+}
+
+[pscustomobject]@{
+    StartedAt = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
+    BuildAndTests = $build
+    Enumeration = $enumeration
+} | ConvertTo-Json -Depth 4

@@ -1,6 +1,8 @@
 using System;
 using PulseDrive.Core.Devices;
 using PulseDrive.Core.Transport;
+using PulseDrive.Windows;
+using System.Threading;
 
 namespace PulseDrive.Core.Tests
 {
@@ -12,10 +14,17 @@ namespace PulseDrive.Core.Tests
         {
             try
             {
+                if (Environment.CommandLine.IndexOf("--enumerate-hid", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    EnumerateTargetHardware();
+                    return 0;
+                }
+
                 FreshBatteryValuesAreBounded();
                 UnknownBatteryDoesNotInventAValue();
                 StaleBatteryKeepsTheOriginalTimestamp();
                 HidEndpointRejectsInvalidLengths();
+                HidEndpointFormatsStableIdentity();
 
                 Console.WriteLine("PASS: {0} assertions", _assertions);
                 return 0;
@@ -25,6 +34,33 @@ namespace PulseDrive.Core.Tests
                 Console.Error.WriteLine(error);
                 return 1;
             }
+        }
+
+        private static void EnumerateTargetHardware()
+        {
+            WindowsHidEnumerator enumerator = new WindowsHidEnumerator();
+            var endpoints = enumerator.EnumerateAsync(CancellationToken.None).GetAwaiter().GetResult();
+            int matches = 0;
+
+            foreach (HidEndpoint endpoint in endpoints)
+            {
+                if (endpoint.VendorId != 0x3554 && endpoint.VendorId != 0x258A)
+                {
+                    continue;
+                }
+
+                matches++;
+                Console.WriteLine(
+                    "{0} page={1:X4} usage={2:X4} in={3} out={4} feature={5}",
+                    endpoint.StableIdentity,
+                    endpoint.UsagePage,
+                    endpoint.Usage,
+                    endpoint.InputReportLength,
+                    endpoint.OutputReportLength,
+                    endpoint.FeatureReportLength);
+            }
+
+            Console.WriteLine("Target-vendor endpoints: {0}", matches);
         }
 
         private static void FreshBatteryValuesAreBounded()
@@ -75,6 +111,21 @@ namespace PulseDrive.Core.Tests
                     new HidEndpoint(@"\\?\hid#test", 1, 2, 3, 4, -1, 1, 0);
                 },
                 "negative report lengths are rejected");
+        }
+
+        private static void HidEndpointFormatsStableIdentity()
+        {
+            HidEndpoint endpoint = new HidEndpoint(
+                @"\\?\hid#sample",
+                0x3554,
+                0xFA09,
+                0xFF02,
+                0x0002,
+                20,
+                20,
+                0);
+
+            Equal("3554:FA09:FF02:0002", endpoint.StableIdentity, "endpoint identity is deterministic");
         }
 
         private static void True(bool condition, string message)

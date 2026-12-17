@@ -23,7 +23,13 @@ if errorlevel 1 (
   exit /b 1
 )
 
-"%CSC%" /nologo /target:exe /out:"%OUT%\PulseDrive.Core.Tests.exe" /reference:System.Core.dll /reference:"%OUT%\PulseDrive.Core.dll" tests\PulseDrive.Core.Tests\Program.cs
+"%CSC%" /nologo /target:library /out:"%OUT%\PulseDrive.Windows.dll" /reference:System.Core.dll /reference:"%OUT%\PulseDrive.Core.dll" src\PulseDrive.Windows\WindowsHidEnumerator.cs
+if errorlevel 1 (
+  popd
+  exit /b 1
+)
+
+"%CSC%" /nologo /target:exe /out:"%OUT%\PulseDrive.Core.Tests.exe" /reference:System.Core.dll /reference:"%OUT%\PulseDrive.Core.dll" /reference:"%OUT%\PulseDrive.Windows.dll" tests\PulseDrive.Core.Tests\Program.cs
 if errorlevel 1 (
   popd
   exit /b 1
