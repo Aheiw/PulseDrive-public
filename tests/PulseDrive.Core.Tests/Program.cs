@@ -58,6 +58,7 @@ namespace PulseDrive.Core.Tests
                 F87ProOfficialLightingCatalogTests.Run(True);
                 F87ProOfficialFeatureCatalogTests.Run(True);
                 F87ProOfficialMusicCatalogTests.Run(True);
+                F87ProOfficialAssignmentCatalogTests.Run(True);
                 F87MacroTests.Run(True);
                 F87MacroRecordingTests.Run(True);
                 F87MacroLibraryTests.Run(True);

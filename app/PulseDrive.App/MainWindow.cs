@@ -470,6 +470,26 @@ namespace PulseDrive.App
                 window.ShowDialog();
             };
             _keyboardSettingsPanel.Children.Add(_keyboardLayoutButton);
+            Button assignmentCatalogButton = CreateActionButton(
+                "官方指派目录",
+                WhiteBrush,
+                AccentBrush);
+            assignmentCatalogButton.BorderBrush = BorderColorBrush;
+            assignmentCatalogButton.BorderThickness = new Thickness(1);
+            assignmentCatalogButton.HorizontalAlignment = HorizontalAlignment.Left;
+            assignmentCatalogButton.Margin = new Thickness(0, 0, 0, 8);
+            assignmentCatalogButton.ToolTip =
+                "只读查看官方键位指派类别和素材文件名；不执行映射";
+            assignmentCatalogButton.Click += delegate
+            {
+                F87ProAssignmentCatalogWindow window =
+                    new F87ProAssignmentCatalogWindow
+                    {
+                        Owner = this
+                    };
+                window.ShowDialog();
+            };
+            _keyboardSettingsPanel.Children.Add(assignmentCatalogButton);
             Button keyboardMacroButton = CreateActionButton("本地宏库", WhiteBrush, AccentBrush);
             keyboardMacroButton.BorderBrush = BorderColorBrush;
             keyboardMacroButton.BorderThickness = new Thickness(1);

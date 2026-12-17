@@ -1,0 +1,61 @@
+using System;
+using System.Collections.Generic;
+using PulseDrive.Core.Devices.Aula;
+
+namespace PulseDrive.Core.Tests
+{
+    internal static class F87ProOfficialAssignmentCatalogTests
+    {
+        public static void Run(Action<bool, string> assert)
+        {
+            IList<F87ProOfficialAssignment> entries =
+                F87ProOfficialAssignmentCatalog.All;
+
+            assert(entries.Count == 38,
+                "F87 official assignment catalog contains categories and assets.");
+            assert(entries[0].IsCategory &&
+                entries[0].Name == "键盘键" &&
+                entries[0].AssetPath == String.Empty,
+                "F87 assignment catalog keeps the official keyboard category.");
+            assert(entries[5].IsCategory &&
+                entries[5].Name == "无功能",
+                "F87 assignment catalog keeps the official no-function category.");
+
+            assert(!entries[6].IsCategory &&
+                entries[6].Name == "ms_backward" &&
+                entries[6].AssetPath ==
+                    "skins\\fun55x55\\ms_backward.png",
+                "F87 assignment catalog preserves the first mouse asset path.");
+            assert(entries[11].Name == "media_play" &&
+                entries[11].Group == "多媒体素材",
+                "F87 assignment catalog preserves the media asset group.");
+            assert(entries[37].Name == "adv_lockall" &&
+                entries[37].AssetPath ==
+                    "skins\\fun55x55\\adv_lockall.png",
+                "F87 assignment catalog preserves the final advanced asset.");
+
+            for (int index = 0; index < entries.Count; index++)
+            {
+                assert(entries[index].Index == index + 1,
+                    "F87 assignment catalog preserves official resource order.");
+                assert(entries[index].Evidence.IndexOf(
+                    "报文",
+                    StringComparison.Ordinal) >= 0,
+                    "F87 assignment catalog labels protocol evidence boundaries.");
+            }
+
+            bool immutable = false;
+            try
+            {
+                entries[0] = entries[1];
+            }
+            catch (NotSupportedException)
+            {
+                immutable = true;
+            }
+
+            assert(immutable,
+                "F87 official assignment catalog cannot be mutated by callers.");
+        }
+    }
+}
