@@ -3,7 +3,7 @@
 `DragonflyR1SeMouseCapabilitySnapshotCodec` 将已经通过 PulseDrive 编解码器验证的只读结果合并为一个本机审计 JSON：
 
 - HID 端点描述符身份；
-- CID/MID 与型号候选；
+- CID/MID、未经解释的原始状态字节与型号候选；
 - 固件两个原始字节、格式化版本和当前配置档索引；
 - 电量、充电标志、观察时间和诊断详情；
 - 回报率、DPI 档位数量、当前档位和按键防抖；

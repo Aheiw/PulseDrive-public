@@ -67,6 +67,7 @@ namespace PulseDrive.Core.Tests
             assert(snapshot.Endpoint == endpoint.DescriptorIdentity &&
                    snapshot.Cid == 0x02 &&
                    snapshot.Mid == 0x1D &&
+                   snapshot.IdentityRawStatusCode == 0x7F &&
                    snapshot.Model == "R1Se",
                 "capability snapshot keeps endpoint and validated identity");
             assert(snapshot.FirmwareVersion == "2.04" &&
@@ -97,6 +98,8 @@ namespace PulseDrive.Core.Tests
             assert(json.IndexOf("PulseDrive.AtkCapabilitySnapshot",
                 StringComparison.Ordinal) >= 0 &&
                    json.IndexOf("015403520154",
+                       StringComparison.Ordinal) >= 0 &&
+                   json.IndexOf("IdentityRawStatusCode",
                        StringComparison.Ordinal) >= 0 &&
                    json.IndexOf("CurrentConfigIndex",
                        StringComparison.Ordinal) >= 0,
@@ -171,6 +174,7 @@ namespace PulseDrive.Core.Tests
             byte[] response = new byte[DragonflyR1SeIdentityCodec.ReportLength];
             response[0] = 0x08;
             response[1] = 0x10;
+            response[2] = 0x7F;
             response[6] = cid;
             response[7] = mid;
             SetChecksum(response);

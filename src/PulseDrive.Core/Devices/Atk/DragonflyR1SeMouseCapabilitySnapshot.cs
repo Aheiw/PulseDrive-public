@@ -27,6 +27,9 @@ namespace PulseDrive.Core.Devices.Atk
             Endpoint = endpoint;
             Cid = identity == null ? (byte?)null : identity.Cid;
             Mid = identity == null ? (byte?)null : identity.Mid;
+            IdentityRawStatusCode = identity == null
+                ? (byte?)null
+                : identity.RawStatusCode;
             Model = identity == null ? null : identity.Model.ToString();
 
             if (deviceInfo != null)
@@ -78,51 +81,54 @@ namespace PulseDrive.Core.Devices.Atk
         public byte? Mid { get; private set; }
 
         [DataMember(Order = 7)]
-        public string Model { get; private set; }
+        public byte? IdentityRawStatusCode { get; private set; }
 
         [DataMember(Order = 8)]
-        public byte? FirmwareMajor { get; private set; }
+        public string Model { get; private set; }
 
         [DataMember(Order = 9)]
-        public byte? FirmwareMinor { get; private set; }
+        public byte? FirmwareMajor { get; private set; }
 
         [DataMember(Order = 10)]
-        public string FirmwareVersion { get; private set; }
+        public byte? FirmwareMinor { get; private set; }
 
         [DataMember(Order = 11)]
-        public byte? CurrentConfigIndex { get; private set; }
+        public string FirmwareVersion { get; private set; }
 
         [DataMember(Order = 12)]
-        public string BatteryFreshness { get; private set; }
+        public byte? CurrentConfigIndex { get; private set; }
 
         [DataMember(Order = 13)]
-        public int? BatteryPercent { get; private set; }
+        public string BatteryFreshness { get; private set; }
 
         [DataMember(Order = 14)]
-        public bool? BatteryIsCharging { get; private set; }
+        public int? BatteryPercent { get; private set; }
 
         [DataMember(Order = 15)]
-        public string BatteryObservedAtUtc { get; private set; }
+        public bool? BatteryIsCharging { get; private set; }
 
         [DataMember(Order = 16)]
-        public string BatteryDetail { get; private set; }
+        public string BatteryObservedAtUtc { get; private set; }
 
         [DataMember(Order = 17)]
-        public int? ReportRateHertz { get; private set; }
+        public string BatteryDetail { get; private set; }
 
         [DataMember(Order = 18)]
-        public int? DpiStageCount { get; private set; }
+        public int? ReportRateHertz { get; private set; }
 
         [DataMember(Order = 19)]
-        public int? CurrentDpiStage { get; private set; }
+        public int? DpiStageCount { get; private set; }
 
         [DataMember(Order = 20)]
-        public int? DebounceMilliseconds { get; private set; }
+        public int? CurrentDpiStage { get; private set; }
 
         [DataMember(Order = 21)]
-        public string MainSettingsBlock { get; private set; }
+        public int? DebounceMilliseconds { get; private set; }
 
         [DataMember(Order = 22)]
+        public string MainSettingsBlock { get; private set; }
+
+        [DataMember(Order = 23)]
         public string PerformanceSettingsBlock { get; private set; }
 
         private static string ToHex(byte[] bytes)

@@ -55,7 +55,10 @@ namespace PulseDrive.Core.Tests
                 AtkMouseMacroCodecTests.Run(True);
                 AtkMouseMacroReaderTests.Run(True);
                 AtkMouseMacroSnapshotTests.Run(True);
+                AtkMouseCapabilitySnapshotTests.Run(True);
+                AtkOfficialFeatureCatalogTests.Run(True);
                 F87ProKeyboardLayoutTests.Run(True);
+                F87ProConnectionClassifierTests.Run(True);
                 F87ProOfficialLightingCatalogTests.Run(True);
                 F87ProOfficialFeatureCatalogTests.Run(True);
                 F87ProOfficialMusicCatalogTests.Run(True);
@@ -1751,6 +1754,7 @@ namespace PulseDrive.Core.Tests
                 "identity response accepts the protocol's uninterpreted status byte");
             Equal((byte)0x02, identity.Cid, "mouse identity CID is parsed");
             Equal((byte)0x1D, identity.Mid, "mouse identity MID is parsed");
+            Equal((byte)0x7F, identity.RawStatusCode, "mouse identity status byte is preserved");
             Equal(DragonflyR1SeModel.R1Se, identity.Model, "R1 SE candidate identity is mapped");
 
             response[1] = 0x11;
@@ -1919,6 +1923,7 @@ namespace PulseDrive.Core.Tests
 
                 Equal(DragonflyR1SeModel.R1Se, identity.Model, "identity service returns the candidate model");
                 Equal((byte)0x1D, identity.Mid, "identity service retains the raw MID");
+                Equal((byte)0x00, identity.RawStatusCode, "identity service retains the raw status byte");
                 Equal((byte)0x10, transport.LastRequest[1], "identity service sends only the read-only identity command");
                 Equal(0, transport.WriteCount, "identity service does not write device configuration");
 

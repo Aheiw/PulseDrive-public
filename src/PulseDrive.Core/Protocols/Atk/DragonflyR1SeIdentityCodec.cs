@@ -11,15 +11,20 @@ namespace PulseDrive.Core.Protocols.Atk
 
     public sealed class DragonflyR1SeDeviceIdentity
     {
-        internal DragonflyR1SeDeviceIdentity(byte cid, byte mid)
+        internal DragonflyR1SeDeviceIdentity(
+            byte cid,
+            byte mid,
+            byte rawStatusCode)
         {
             Cid = cid;
             Mid = mid;
+            RawStatusCode = rawStatusCode;
             Model = MapModel(cid, mid);
         }
 
         public byte Cid { get; private set; }
         public byte Mid { get; private set; }
+        public byte RawStatusCode { get; private set; }
         public DragonflyR1SeModel Model { get; private set; }
 
         private static DragonflyR1SeModel MapModel(byte cid, byte mid)
@@ -69,7 +74,10 @@ namespace PulseDrive.Core.Protocols.Atk
 
             // CID and MID occupy the first two response-data bytes. The status byte
             // is intentionally retained as uninterpreted protocol metadata.
-            identity = new DragonflyR1SeDeviceIdentity(report[6], report[7]);
+            identity = new DragonflyR1SeDeviceIdentity(
+                report[6],
+                report[7],
+                report[2]);
             return true;
         }
 

@@ -19,6 +19,7 @@ namespace PulseDrive.Core.Devices.Atk
             string endpoint,
             byte? cid,
             byte? mid,
+            byte? identityRawStatusCode,
             string model,
             IList<DragonflyR1SeMouseMacroSnapshotSlot> slots)
         {
@@ -28,6 +29,7 @@ namespace PulseDrive.Core.Devices.Atk
             Endpoint = endpoint;
             Cid = cid;
             Mid = mid;
+            IdentityRawStatusCode = identityRawStatusCode;
             Model = model;
             Slots = new ReadOnlyCollection<DragonflyR1SeMouseMacroSnapshotSlot>(
                 new List<DragonflyR1SeMouseMacroSnapshotSlot>(slots));
@@ -52,9 +54,12 @@ namespace PulseDrive.Core.Devices.Atk
         public byte? Mid { get; private set; }
 
         [DataMember(Order = 7)]
-        public string Model { get; private set; }
+        public byte? IdentityRawStatusCode { get; private set; }
 
         [DataMember(Order = 8)]
+        public string Model { get; private set; }
+
+        [DataMember(Order = 9)]
         public IList<DragonflyR1SeMouseMacroSnapshotSlot> Slots { get; private set; }
     }
 
@@ -118,6 +123,7 @@ namespace PulseDrive.Core.Devices.Atk
                 endpoint.DescriptorIdentity,
                 identity == null ? (byte?)null : identity.Cid,
                 identity == null ? (byte?)null : identity.Mid,
+                identity == null ? (byte?)null : identity.RawStatusCode,
                 identity == null ? null : identity.Model.ToString(),
                 slots);
         }

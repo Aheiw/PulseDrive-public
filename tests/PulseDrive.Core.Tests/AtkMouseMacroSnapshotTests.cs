@@ -52,6 +52,7 @@ namespace PulseDrive.Core.Tests
             assert(snapshot.Endpoint == endpoint.DescriptorIdentity,
                 "snapshot keeps the endpoint descriptor identity");
             assert(snapshot.Cid == 0x02 && snapshot.Mid == 0x1D &&
+                snapshot.IdentityRawStatusCode == 0x7F &&
                 snapshot.Model == "R1Se",
                 "snapshot keeps the validated identity candidate");
             assert(snapshot.Slots.Count == 7 &&
@@ -70,6 +71,9 @@ namespace PulseDrive.Core.Tests
             assert(json.IndexOf("8001020304",
                 StringComparison.Ordinal) >= 0,
                 "snapshot serialization emits raw action bytes");
+            assert(json.IndexOf("IdentityRawStatusCode",
+                StringComparison.Ordinal) >= 0,
+                "snapshot serialization emits the uninterpreted identity status");
 
             bool rejected = false;
             try
@@ -129,6 +133,7 @@ namespace PulseDrive.Core.Tests
             byte[] response = new byte[DragonflyR1SeIdentityCodec.ReportLength];
             response[0] = 0x08;
             response[1] = 0x10;
+            response[2] = 0x7F;
             response[6] = cid;
             response[7] = mid;
             int sum = 0;
