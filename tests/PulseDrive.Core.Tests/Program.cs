@@ -290,9 +290,11 @@ namespace PulseDrive.Core.Tests
                     .GetResult();
 
                 Console.WriteLine(
-                    "Read-only ATK info: firmware={0}, raw-config-index=0x{1:X2}, endpoint={2}",
+                    "Read-only ATK info: firmware={0} (status=0x{1:X2}), raw-config-index=0x{2:X2} (status=0x{3:X2}), endpoint={4}",
                     info.FirmwareVersion,
+                    info.FirmwareRawStatusCode,
                     info.CurrentConfigIndex,
+                    info.CurrentConfigRawStatusCode,
                     candidates[0].DescriptorIdentity);
                 return 0;
             }

@@ -73,8 +73,11 @@ namespace PulseDrive.Core.Tests
             assert(snapshot.FirmwareVersion == "2.04" &&
                    snapshot.FirmwareMajor == 0x02 &&
                    snapshot.FirmwareMinor == 0x04 &&
+                   snapshot.FirmwareRawStatusCode == 0x6A &&
                    snapshot.CurrentConfigIndex == 0xFF,
                 "capability snapshot keeps raw firmware and profile values");
+            assert(snapshot.CurrentConfigRawStatusCode == 0x6B,
+                "capability snapshot keeps the raw config status value");
             assert(snapshot.BatteryFreshness == "Fresh" &&
                    snapshot.BatteryPercent == 82 &&
                    snapshot.BatteryIsCharging == true &&
@@ -100,6 +103,10 @@ namespace PulseDrive.Core.Tests
                    json.IndexOf("015403520154",
                        StringComparison.Ordinal) >= 0 &&
                    json.IndexOf("IdentityRawStatusCode",
+                       StringComparison.Ordinal) >= 0 &&
+                   json.IndexOf("FirmwareRawStatusCode",
+                       StringComparison.Ordinal) >= 0 &&
+                   json.IndexOf("CurrentConfigRawStatusCode",
                        StringComparison.Ordinal) >= 0 &&
                    json.IndexOf("CurrentConfigIndex",
                        StringComparison.Ordinal) >= 0,
@@ -188,6 +195,10 @@ namespace PulseDrive.Core.Tests
             byte[] response = new byte[DragonflyR1SeDeviceInfoCodec.ReportLength];
             response[0] = DragonflyR1SeDeviceInfoCodec.ReportId;
             response[1] = command;
+            response[2] = command ==
+                DragonflyR1SeDeviceInfoCodec.GetMouseVersionCommand
+                ? (byte)0x6A
+                : (byte)0x6B;
             if (fields != null)
             {
                 Buffer.BlockCopy(fields, 0, response, 6, Math.Min(fields.Length, 10));

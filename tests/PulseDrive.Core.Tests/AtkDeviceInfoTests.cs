@@ -52,10 +52,17 @@ namespace PulseDrive.Core.Tests
 
             byte major;
             byte minor;
+            byte rawStatus;
             assert(
-                DragonflyR1SeDeviceInfoCodec.TryParseFirmwareVersionResponse(response, out major, out minor) &&
+                DragonflyR1SeDeviceInfoCodec.TryParseFirmwareVersionResponse(
+                    response,
+                    out major,
+                    out minor,
+                    out rawStatus) &&
                 major == 0xA3 && minor == 0x0C,
                 "ATK firmware parser preserves both raw version bytes");
+            assert(rawStatus == 0x00,
+                "ATK firmware parser preserves the uninterpreted status byte");
 
             assert(!DragonflyR1SeDeviceInfoCodec.TryParseFirmwareVersionResponse(null, out major, out minor),
                 "ATK firmware parser rejects null");
@@ -88,6 +95,13 @@ namespace PulseDrive.Core.Tests
                 out major,
                 out minor),
                 "ATK firmware parser does not invent command-status semantics");
+            assert(DragonflyR1SeDeviceInfoCodec.TryParseFirmwareVersionResponse(
+                unknownStatus,
+                out major,
+                out minor,
+                out rawStatus) &&
+                rawStatus == 0x7F,
+                "ATK firmware parser retains an unknown status value");
 
             byte[] badChecksum = (byte[])response.Clone();
             badChecksum[16] ^= 0x01;
@@ -105,10 +119,16 @@ namespace PulseDrive.Core.Tests
             SetChecksum(response);
 
             byte index;
+            byte rawStatus;
             assert(
-                DragonflyR1SeDeviceInfoCodec.TryParseCurrentConfigIndexResponse(response, out index) &&
+                DragonflyR1SeDeviceInfoCodec.TryParseCurrentConfigIndexResponse(
+                    response,
+                    out index,
+                    out rawStatus) &&
                 index == 0xFF,
                 "ATK config parser preserves the raw index without inventing a range");
+            assert(rawStatus == 0x00,
+                "ATK config parser preserves the uninterpreted status byte");
             assert(!DragonflyR1SeDeviceInfoCodec.TryParseCurrentConfigIndexResponse(null, out index),
                 "ATK config parser rejects null");
             assert(!DragonflyR1SeDeviceInfoCodec.TryParseCurrentConfigIndexResponse(
@@ -133,6 +153,12 @@ namespace PulseDrive.Core.Tests
             SetChecksum(unknownStatus);
             assert(DragonflyR1SeDeviceInfoCodec.TryParseCurrentConfigIndexResponse(unknownStatus, out index),
                 "ATK config parser does not invent command-status semantics");
+            assert(DragonflyR1SeDeviceInfoCodec.TryParseCurrentConfigIndexResponse(
+                unknownStatus,
+                out index,
+                out rawStatus) &&
+                rawStatus == 0x7F,
+                "ATK config parser retains an unknown status value");
 
             byte[] badChecksum = (byte[])response.Clone();
             badChecksum[16] ^= 0x01;
@@ -143,8 +169,19 @@ namespace PulseDrive.Core.Tests
         private static void ReaderUsesOnlyObservedInputOutputEndpoint(Action<bool, string> assert)
         {
             FakeHidTransport transport = new FakeHidTransport();
-            transport.EnqueueResponse(CreateResponse(DragonflyR1SeDeviceInfoCodec.GetMouseVersionCommand, 0x02, 0x04));
-            transport.EnqueueResponse(CreateResponse(DragonflyR1SeDeviceInfoCodec.GetCurrentConfigCommand, 0x00));
+            byte[] firmwareResponse = CreateResponse(
+                DragonflyR1SeDeviceInfoCodec.GetMouseVersionCommand,
+                0x02,
+                0x04);
+            firmwareResponse[2] = 0x6A;
+            SetChecksum(firmwareResponse);
+            transport.EnqueueResponse(firmwareResponse);
+            byte[] configResponse = CreateResponse(
+                DragonflyR1SeDeviceInfoCodec.GetCurrentConfigCommand,
+                0x00);
+            configResponse[2] = 0x6B;
+            SetChecksum(configResponse);
+            transport.EnqueueResponse(configResponse);
             DragonflyR1SeDeviceInfo info = new DragonflyR1SeDeviceInfoReader(transport)
                 .ReadAsync(CreateEndpoint(), TimeSpan.FromSeconds(2), CancellationToken.None)
                 .GetAwaiter()
@@ -152,10 +189,14 @@ namespace PulseDrive.Core.Tests
 
             assert(info.FirmwareMajor == 0x02 && info.FirmwareMinor == 0x04,
                 "ATK info reader returns original firmware bytes");
+            assert(info.FirmwareRawStatusCode == 0x6A,
+                "ATK info reader returns the raw firmware status byte");
             assert(info.FirmwareVersion == "2.04",
                 "ATK info reader formats firmware using the official hexadecimal convention");
             assert(info.CurrentConfigIndex == 0,
                 "ATK info reader preserves the raw current-config index");
+            assert(info.CurrentConfigRawStatusCode == 0x6B,
+                "ATK info reader returns the raw config status byte");
             assert(transport.Requests.Count == 2 &&
                    transport.Requests[0][1] == DragonflyR1SeDeviceInfoCodec.GetMouseVersionCommand &&
                    transport.Requests[1][1] == DragonflyR1SeDeviceInfoCodec.GetCurrentConfigCommand,

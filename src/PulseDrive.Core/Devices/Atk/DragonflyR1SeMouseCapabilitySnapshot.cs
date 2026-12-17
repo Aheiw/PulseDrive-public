@@ -36,8 +36,10 @@ namespace PulseDrive.Core.Devices.Atk
             {
                 FirmwareMajor = deviceInfo.FirmwareMajor;
                 FirmwareMinor = deviceInfo.FirmwareMinor;
+                FirmwareRawStatusCode = deviceInfo.FirmwareRawStatusCode;
                 FirmwareVersion = deviceInfo.FirmwareVersion;
                 CurrentConfigIndex = deviceInfo.CurrentConfigIndex;
+                CurrentConfigRawStatusCode = deviceInfo.CurrentConfigRawStatusCode;
             }
 
             if (battery != null)
@@ -130,6 +132,12 @@ namespace PulseDrive.Core.Devices.Atk
 
         [DataMember(Order = 23)]
         public string PerformanceSettingsBlock { get; private set; }
+
+        [DataMember(Order = 24)]
+        public byte? FirmwareRawStatusCode { get; private set; }
+
+        [DataMember(Order = 25)]
+        public byte? CurrentConfigRawStatusCode { get; private set; }
 
         private static string ToHex(byte[] bytes)
         {

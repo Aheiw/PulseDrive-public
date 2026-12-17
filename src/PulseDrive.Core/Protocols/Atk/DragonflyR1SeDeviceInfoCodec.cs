@@ -5,19 +5,28 @@ namespace PulseDrive.Core.Protocols.Atk
 {
     public sealed class DragonflyR1SeDeviceInfo
     {
-        internal DragonflyR1SeDeviceInfo(byte firmwareMajor, byte firmwareMinor, byte currentConfigIndex)
+        internal DragonflyR1SeDeviceInfo(
+            byte firmwareMajor,
+            byte firmwareMinor,
+            byte firmwareRawStatusCode,
+            byte currentConfigIndex,
+            byte currentConfigRawStatusCode)
         {
             FirmwareMajor = firmwareMajor;
             FirmwareMinor = firmwareMinor;
+            FirmwareRawStatusCode = firmwareRawStatusCode;
             CurrentConfigIndex = currentConfigIndex;
+            CurrentConfigRawStatusCode = currentConfigRawStatusCode;
             FirmwareVersion = firmwareMajor.ToString("x", CultureInfo.InvariantCulture) + "." +
                               firmwareMinor.ToString("x2", CultureInfo.InvariantCulture);
         }
 
         public byte FirmwareMajor { get; private set; }
         public byte FirmwareMinor { get; private set; }
+        public byte FirmwareRawStatusCode { get; private set; }
         public string FirmwareVersion { get; private set; }
         public byte CurrentConfigIndex { get; private set; }
+        public byte CurrentConfigRawStatusCode { get; private set; }
     }
 
     public static class DragonflyR1SeDeviceInfoCodec
@@ -44,26 +53,58 @@ namespace PulseDrive.Core.Protocols.Atk
             out byte firmwareMajor,
             out byte firmwareMinor)
         {
+            byte ignoredStatusCode;
+            return TryParseFirmwareVersionResponse(
+                report,
+                out firmwareMajor,
+                out firmwareMinor,
+                out ignoredStatusCode);
+        }
+
+        public static bool TryParseFirmwareVersionResponse(
+            byte[] report,
+            out byte firmwareMajor,
+            out byte firmwareMinor,
+            out byte rawStatusCode)
+        {
             firmwareMajor = 0;
             firmwareMinor = 0;
+            rawStatusCode = 0;
             if (!IsValidResponse(report, GetMouseVersionCommand))
             {
                 return false;
             }
 
+            rawStatusCode = report[2];
             firmwareMajor = report[6];
             firmwareMinor = report[7];
             return true;
         }
 
-        public static bool TryParseCurrentConfigIndexResponse(byte[] report, out byte configIndex)
+        public static bool TryParseCurrentConfigIndexResponse(
+            byte[] report,
+            out byte configIndex)
+        {
+            byte ignoredStatusCode;
+            return TryParseCurrentConfigIndexResponse(
+                report,
+                out configIndex,
+                out ignoredStatusCode);
+        }
+
+        public static bool TryParseCurrentConfigIndexResponse(
+            byte[] report,
+            out byte configIndex,
+            out byte rawStatusCode)
         {
             configIndex = 0;
+            rawStatusCode = 0;
             if (!IsValidResponse(report, GetCurrentConfigCommand))
             {
                 return false;
             }
 
+            rawStatusCode = report[2];
             configIndex = report[6];
             return true;
         }

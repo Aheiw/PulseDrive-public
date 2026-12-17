@@ -54,10 +54,12 @@ namespace PulseDrive.Core.Devices.Atk
 
                 byte firmwareMajor;
                 byte firmwareMinor;
+                byte firmwareRawStatusCode;
                 if (!DragonflyR1SeDeviceInfoCodec.TryParseFirmwareVersionResponse(
                     firmwareResponse,
                     out firmwareMajor,
-                    out firmwareMinor))
+                    out firmwareMinor,
+                    out firmwareRawStatusCode))
                 {
                     throw new InvalidDataException("The ATK firmware-version response failed validation.");
                 }
@@ -69,14 +71,21 @@ namespace PulseDrive.Core.Devices.Atk
                     cancellationToken).ConfigureAwait(false);
 
                 byte configIndex;
+                byte configRawStatusCode;
                 if (!DragonflyR1SeDeviceInfoCodec.TryParseCurrentConfigIndexResponse(
                     configResponse,
-                    out configIndex))
+                    out configIndex,
+                    out configRawStatusCode))
                 {
                     throw new InvalidDataException("The ATK current-config response failed validation.");
                 }
 
-                return new DragonflyR1SeDeviceInfo(firmwareMajor, firmwareMinor, configIndex);
+                return new DragonflyR1SeDeviceInfo(
+                    firmwareMajor,
+                    firmwareMinor,
+                    firmwareRawStatusCode,
+                    configIndex,
+                    configRawStatusCode);
             }
         }
 
