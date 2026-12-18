@@ -240,7 +240,7 @@ namespace PulseDrive.App
             description.Children.Add(_official);
             TextBlock boundary = new TextBlock
             {
-                Text = "有线 KEY 层发送会把草稿里所有可编码的普通键值合成一份 520 字节整层报文；同一有线描述符若有 PulseDrive 最近的候选镜像，会在其上继续合并，否则沿用社区工厂模板。镜像只代表上次 Windows 调用成功后保存的待发送报文，不是设备备份。整层会覆盖键盘当前映射，未读取设备现状，也没有设备 ACK、读回或回滚；无法编码的宏、组合键、鼠标、多媒体或非基线原始值会阻止发送。仅 KEY 有线候选开放；目标键盘尚未连接验证。",
+                Text = "有线 KEY 层发送会把草稿里所有可编码的键盘、鼠标和多媒体值合成一份 520 字节整层报文；同一有线描述符若有 PulseDrive 最近的候选镜像，会在其上继续合并，否则沿用社区工厂模板。镜像只代表上次 Windows 调用成功后保存的待发送报文，不是设备备份。整层会覆盖键盘当前映射，未读取设备现状，也没有设备 ACK、读回或回滚；无法编码的组合键、宏、未知鼠标/多媒体值或非基线原始值会阻止发送。仅 KEY 有线候选开放；目标键盘尚未连接验证。",
                 FontSize = 12,
                 Foreground = WarningBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -915,10 +915,14 @@ namespace PulseDrive.App
                 isMacro ? Visibility.Visible : Visibility.Collapsed;
             _value.IsEnabled = kind.Kind != F87KeyAssignmentKind.Unassigned;
             _value.ToolTip = kind.Kind == F87KeyAssignmentKind.KeyboardKey
-                ? "使用本机键名，例如 Escape、A、F1"
-                : kind.Kind == F87KeyAssignmentKind.Chord
-                    ? "使用 + 连接本机键名，例如 Ctrl+Alt+Delete"
-                    : "只保存为本机草稿文本，不推导设备报文";
+                ? "使用本机键名，例如 Escape、A、F1、F13"
+                : kind.Kind == F87KeyAssignmentKind.MouseButton
+                    ? "使用 Left、Right、Middle、Back、Forward、WheelUp 或 WheelDown"
+                    : kind.Kind == F87KeyAssignmentKind.Media
+                        ? "使用 PlayPause、Mute、Stop、Previous、Next、VolumeUp 等已观察名称"
+                        : kind.Kind == F87KeyAssignmentKind.Chord
+                            ? "使用 + 连接本机键名，例如 Ctrl+Alt+Delete"
+                            : "只保存为本机草稿文本，不推导设备报文";
             if (!_value.IsEnabled)
             {
                 _value.Text = String.Empty;
@@ -989,8 +993,8 @@ namespace PulseDrive.App
                 : layer != null && layer.Layer != F87KeyAssignmentLayer.Key
                     ? "FN1 没有匹配的可靠模板，设备写入保持禁用"
                     : supported
-                        ? "发送当前草稿中的所有可编码普通键值；整层报文仍以工厂模板为基线，设备应用未验证"
-                        : "仅支持普通键值或清空；F1–F12、Fn 以及宏/鼠标/多媒体不开放";
+                        ? "发送当前草稿中的所有可编码键盘、鼠标和多媒体值；设备应用未验证"
+                        : "仅支持已观察的键盘、鼠标、多媒体值或清空；组合键、宏和非基线原始值不开放";
         }
 
         private void RefreshMacroChoices(string selectedName)

@@ -23,8 +23,16 @@ namespace PulseDrive.Core.Profiles
                 return false;
             }
 
-            byte usage;
-            return TryEncode(assignment, out usage);
+            byte type;
+            byte first;
+            byte second;
+            byte third;
+            return TryEncode(
+                assignment,
+                out type,
+                out first,
+                out second,
+                out third);
         }
 
         public static byte[] CreateFactoryBaseReport()
@@ -126,11 +134,19 @@ namespace PulseDrive.Core.Profiles
                     "This physical key is locked or has no validated keybind slot.");
             }
 
-            byte usage;
-            if (!TryEncode(assignment, out usage))
+            byte type;
+            byte first;
+            byte second;
+            byte third;
+            if (!TryEncode(
+                    assignment,
+                    out type,
+                    out first,
+                    out second,
+                    out third))
             {
                 throw new NotSupportedException(
-                    "Only a basic keyboard key or an unassigned value can be written.");
+                    "Only an observed keyboard, mouse, media, or unassigned value can be written.");
             }
 
             int offset = SlotOffset + GetMatrixSlot(keyNumber) * 4;
@@ -141,10 +157,10 @@ namespace PulseDrive.Core.Profiles
             }
 
             byte[] next = (byte[])currentReport.Clone();
-            next[offset] = 0x00;
-            next[offset + 1] = 0x00;
-            next[offset + 2] = 0x00;
-            next[offset + 3] = usage;
+            next[offset] = type;
+            next[offset + 1] = first;
+            next[offset + 2] = second;
+            next[offset + 3] = third;
             return next;
         }
 
@@ -225,13 +241,72 @@ namespace PulseDrive.Core.Profiles
 
         private static bool TryEncode(
             F87KeyAssignment assignment,
-            out byte usage)
+            out byte type,
+            out byte first,
+            out byte second,
+            out byte third)
         {
-            usage = 0;
+            type = 0;
+            first = 0;
+            second = 0;
+            third = 0;
             if (assignment.Kind == F87KeyAssignmentKind.Unassigned)
             {
                 return true;
             }
+
+            if (assignment.Kind == F87KeyAssignmentKind.MouseButton)
+            {
+                type = 0x01;
+                switch (assignment.Value)
+                {
+                    case "Left": first = 1; return true;
+                    case "Right": first = 2; return true;
+                    case "Middle": first = 3; return true;
+                    case "Back": first = 4; return true;
+                    case "Forward": first = 5; return true;
+                    case "WheelUp": first = 8; return true;
+                    case "WheelDown": first = 9; return true;
+                    default:
+                        return false;
+                }
+            }
+
+            if (assignment.Kind == F87KeyAssignmentKind.Media)
+            {
+                int mediaUsage;
+                switch (assignment.Value)
+                {
+                    case "PlayPause": mediaUsage = 0x0CD; break;
+                    case "Mute": mediaUsage = 0x0E2; break;
+                    case "Stop": mediaUsage = 0x0B7; break;
+                    case "Previous": mediaUsage = 0x0B6; break;
+                    case "Next": mediaUsage = 0x0B5; break;
+                    case "VolumeUp": mediaUsage = 0x0E9; break;
+                    case "VolumeDown": mediaUsage = 0x0EA; break;
+                    case "BrowserHome": mediaUsage = 0x223; break;
+                    case "Calculator": mediaUsage = 0x192; break;
+                    case "Mail": mediaUsage = 0x18A; break;
+                    case "MyComputer": mediaUsage = 0x194; break;
+                    case "Favorites": mediaUsage = 0x22A; break;
+                    case "BrightnessUp": mediaUsage = 0x06F; break;
+                    case "BrightnessDown": mediaUsage = 0x070; break;
+                    case "Player": mediaUsage = 0x183; break;
+                    case "Search": mediaUsage = 0x221; break;
+                    case "BrowserBack": mediaUsage = 0x224; break;
+                    case "BrowserForward": mediaUsage = 0x225; break;
+                    case "BrowserStop": mediaUsage = 0x226; break;
+                    case "BrowserRefresh": mediaUsage = 0x227; break;
+                    default:
+                        return false;
+                }
+
+                type = 0x02;
+                second = (byte)(mediaUsage >> 8);
+                third = (byte)mediaUsage;
+                return true;
+            }
+
             if (assignment.Kind != F87KeyAssignmentKind.KeyboardKey)
             {
                 return false;
@@ -243,17 +318,17 @@ namespace PulseDrive.Core.Profiles
                 char value = name[0];
                 if (value >= 'A' && value <= 'Z')
                 {
-                    usage = (byte)(0x04 + value - 'A');
+                    third = (byte)(0x04 + value - 'A');
                     return true;
                 }
                 if (value >= '1' && value <= '9')
                 {
-                    usage = (byte)(0x1E + value - '1');
+                    third = (byte)(0x1E + value - '1');
                     return true;
                 }
                 if (value == '0')
                 {
-                    usage = 0x27;
+                    third = 0x27;
                     return true;
                 }
             }
@@ -271,75 +346,75 @@ namespace PulseDrive.Core.Profiles
                     functionNumber >= 1 &&
                     functionNumber <= 12)
                 {
-                    usage = (byte)(0x39 + functionNumber);
+                    third = (byte)(0x39 + functionNumber);
                     return true;
                 }
             }
 
             switch (name)
             {
-                case "Ctrl": usage = 0xE0; return true;
-                case "Shift": usage = 0xE1; return true;
-                case "Alt": usage = 0xE2; return true;
-                case "Enter": usage = 0x28; return true;
-                case "Escape": usage = 0x29; return true;
-                case "Backspace": usage = 0x2A; return true;
-                case "Tab": usage = 0x2B; return true;
-                case "Space": usage = 0x2C; return true;
-                case "CapsLock": usage = 0x39; return true;
-                case "Insert": usage = 0x49; return true;
-                case "Home": usage = 0x4A; return true;
-                case "PageUp": usage = 0x4B; return true;
-                case "Delete": usage = 0x4C; return true;
-                case "End": usage = 0x4D; return true;
-                case "PageDown": usage = 0x4E; return true;
-                case "Right": usage = 0x4F; return true;
-                case "Left": usage = 0x50; return true;
-                case "Down": usage = 0x51; return true;
-                case "Up": usage = 0x52; return true;
-                case "Minus": usage = 0x2D; return true;
-                case "Equal": usage = 0x2E; return true;
-                case "LeftBracket": usage = 0x2F; return true;
-                case "RightBracket": usage = 0x30; return true;
-                case "Backslash": usage = 0x31; return true;
-                case "Hash": usage = 0x32; return true;
-                case "Semicolon": usage = 0x33; return true;
-                case "Quote": usage = 0x34; return true;
-                case "Grave": usage = 0x35; return true;
-                case "Comma": usage = 0x36; return true;
-                case "Period": usage = 0x37; return true;
-                case "Slash": usage = 0x38; return true;
-                case "PrintScreen": usage = 0x46; return true;
-                case "ScrollLock": usage = 0x47; return true;
-                case "Pause": usage = 0x48; return true;
-                case "NumLock": usage = 0x53; return true;
-                case "NumDivide": usage = 0x54; return true;
-                case "NumMultiply": usage = 0x55; return true;
-                case "NumMinus": usage = 0x56; return true;
-                case "NumPlus": usage = 0x57; return true;
-                case "NumEnter": usage = 0x58; return true;
-                case "Num1": usage = 0x59; return true;
-                case "Num2": usage = 0x5A; return true;
-                case "Num3": usage = 0x5B; return true;
-                case "Num4": usage = 0x5C; return true;
-                case "Num5": usage = 0x5D; return true;
-                case "Num6": usage = 0x5E; return true;
-                case "Num7": usage = 0x5F; return true;
-                case "Num8": usage = 0x60; return true;
-                case "Num9": usage = 0x61; return true;
-                case "Num0": usage = 0x62; return true;
-                case "NumDecimal": usage = 0x63; return true;
-                case "BackslashIso": usage = 0x64; return true;
-                case "Application": usage = 0x65; return true;
-                case "NumComma": usage = 0x85; return true;
-                case "F13": usage = 0x68; return true;
-                case "Ro": usage = 0x87; return true;
-                case "Kana": usage = 0x88; return true;
-                case "Yen": usage = 0x89; return true;
-                case "Convert": usage = 0x8A; return true;
-                case "NonConvert": usage = 0x8B; return true;
-                case "Hangul": usage = 0x90; return true;
-                case "Hanja": usage = 0x91; return true;
+                case "Ctrl": third = 0xE0; return true;
+                case "Shift": third = 0xE1; return true;
+                case "Alt": third = 0xE2; return true;
+                case "Enter": third = 0x28; return true;
+                case "Escape": third = 0x29; return true;
+                case "Backspace": third = 0x2A; return true;
+                case "Tab": third = 0x2B; return true;
+                case "Space": third = 0x2C; return true;
+                case "CapsLock": third = 0x39; return true;
+                case "Insert": third = 0x49; return true;
+                case "Home": third = 0x4A; return true;
+                case "PageUp": third = 0x4B; return true;
+                case "Delete": third = 0x4C; return true;
+                case "End": third = 0x4D; return true;
+                case "PageDown": third = 0x4E; return true;
+                case "Right": third = 0x4F; return true;
+                case "Left": third = 0x50; return true;
+                case "Down": third = 0x51; return true;
+                case "Up": third = 0x52; return true;
+                case "Minus": third = 0x2D; return true;
+                case "Equal": third = 0x2E; return true;
+                case "LeftBracket": third = 0x2F; return true;
+                case "RightBracket": third = 0x30; return true;
+                case "Backslash": third = 0x31; return true;
+                case "Hash": third = 0x32; return true;
+                case "Semicolon": third = 0x33; return true;
+                case "Quote": third = 0x34; return true;
+                case "Grave": third = 0x35; return true;
+                case "Comma": third = 0x36; return true;
+                case "Period": third = 0x37; return true;
+                case "Slash": third = 0x38; return true;
+                case "PrintScreen": third = 0x46; return true;
+                case "ScrollLock": third = 0x47; return true;
+                case "Pause": third = 0x48; return true;
+                case "NumLock": third = 0x53; return true;
+                case "NumDivide": third = 0x54; return true;
+                case "NumMultiply": third = 0x55; return true;
+                case "NumMinus": third = 0x56; return true;
+                case "NumPlus": third = 0x57; return true;
+                case "NumEnter": third = 0x58; return true;
+                case "Num1": third = 0x59; return true;
+                case "Num2": third = 0x5A; return true;
+                case "Num3": third = 0x5B; return true;
+                case "Num4": third = 0x5C; return true;
+                case "Num5": third = 0x5D; return true;
+                case "Num6": third = 0x5E; return true;
+                case "Num7": third = 0x5F; return true;
+                case "Num8": third = 0x60; return true;
+                case "Num9": third = 0x61; return true;
+                case "Num0": third = 0x62; return true;
+                case "NumDecimal": third = 0x63; return true;
+                case "BackslashIso": third = 0x64; return true;
+                case "Application": third = 0x65; return true;
+                case "NumComma": third = 0x85; return true;
+                case "F13": third = 0x68; return true;
+                case "Ro": third = 0x87; return true;
+                case "Kana": third = 0x88; return true;
+                case "Yen": third = 0x89; return true;
+                case "Convert": third = 0x8A; return true;
+                case "NonConvert": third = 0x8B; return true;
+                case "Hangul": third = 0x90; return true;
+                case "Hanja": third = 0x91; return true;
                 default:
                     return assignment.Kind == F87KeyAssignmentKind.Unassigned;
             }

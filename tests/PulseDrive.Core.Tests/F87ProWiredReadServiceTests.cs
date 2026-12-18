@@ -35,6 +35,7 @@ namespace PulseDrive.Core.Tests
             WiredSingleKeyAssignmentUsesKeyboardUsageForModifiers();
             WiredSingleKeyAssignmentEncodesStandardPunctuationAndKeypad();
             WiredSingleKeyAssignmentEncodesExtendedStandardUsages();
+            WiredSingleKeyAssignmentEncodesMouseAndMedia();
             return _assertions;
         }
 
@@ -842,6 +843,56 @@ namespace PulseDrive.Core.Tests
                 F87MacroKeyCatalog.IsSupported("NonConvert") &&
                 F87MacroKeyCatalog.IsSupported("Hangul"),
                 "the editor catalog exposes the observed extended standard keys");
+        }
+
+        private static void WiredSingleKeyAssignmentEncodesMouseAndMedia()
+        {
+            byte[] template =
+                F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+            byte[] mouse = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                50,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.MouseButton,
+                    "Left"));
+            byte[] media = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                51,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Media,
+                    "PlayPause"));
+            int mouseOffset =
+                8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4;
+            int mediaOffset =
+                8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4;
+            Equal((byte)0x01, mouse[mouseOffset],
+                "mouse assignments use the observed mouse value type");
+            Equal((byte)0x01, mouse[mouseOffset + 1],
+                "left mouse assignments use button one");
+            Equal((byte)0x02, media[mediaOffset],
+                "media assignments use the observed media value type");
+            Equal((byte)0x00, media[mediaOffset + 1],
+                "media assignments keep the reserved byte zero");
+            Equal((byte)0xCD, media[mediaOffset + 3],
+                "play/pause uses the observed consumer usage");
+            True(F87ProWiredKeyAssignmentCodec.CanApply(
+                    50,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.MouseButton,
+                        "WheelDown")) &&
+                F87ProWiredKeyAssignmentCodec.CanApply(
+                    51,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.Media,
+                        "BrowserRefresh")) &&
+                !F87ProWiredKeyAssignmentCodec.CanApply(
+                    52,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.Media,
+                        "UnknownMedia")),
+                "only observed mouse and media names are writable");
         }
 
         private static HidEndpoint CreateWiredEndpoint()
