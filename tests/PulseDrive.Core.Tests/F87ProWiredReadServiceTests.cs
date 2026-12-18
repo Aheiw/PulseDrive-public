@@ -30,6 +30,7 @@ namespace PulseDrive.Core.Tests
             ReadStopsAfterDeadlineBeforeNextBlock();
             WiredFactoryTemplateMatchesPinnedCapture();
             WiredDraftAssignmentBuildsCompleteLayerReport();
+            WiredDraftAssignmentUsesLocalMirrorForSubsequentEdits();
             WiredDraftAssignmentRejectsUnsupportedValuesBeforeTransport();
             WiredSingleKeyAssignmentUsesKeyboardUsageForModifiers();
             WiredSingleKeyAssignmentEncodesStandardPunctuationAndKeypad();
@@ -461,6 +462,8 @@ namespace PulseDrive.Core.Tests
                     F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4;
                 Equal(2, result.AppliedKeyCount,
                     "all supported KEY draft assignments are included");
+                True(!result.UsedLocalMirror,
+                    "the first candidate starts from the factory template");
                 Equal(520, report.Length,
                     "the candidate is one complete Windows Feature Report");
                 Equal((byte)0x06, report[0],
@@ -504,6 +507,111 @@ namespace PulseDrive.Core.Tests
                     "one remap emits exactly one complete SET_REPORT");
                 Equal(0, transport.GetCount,
                     "the candidate does not claim an unreliable GET as a backup");
+            }
+            finally
+            {
+                if (Directory.Exists(candidateDirectory))
+                {
+                    Directory.Delete(candidateDirectory, true);
+                }
+            }
+        }
+
+        private static void WiredDraftAssignmentUsesLocalMirrorForSubsequentEdits()
+        {
+            string candidateDirectory = Path.Combine(
+                Path.GetTempPath(),
+                "pulsedrive-f87-wired-mirror-test-" +
+                Guid.NewGuid().ToString("N"));
+            FakeFeatureTransport transport = new FakeFeatureTransport();
+            try
+            {
+                F87ProWiredKeyAssignmentService service =
+                    new F87ProWiredKeyAssignmentService(
+                        transport,
+                        candidateDirectory);
+                F87KeyAssignmentDraft first =
+                    F87KeyAssignmentDraft.CreateOfficialBaseline();
+                first.Set(
+                    F87KeyAssignmentLayer.Key,
+                    50,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "B"));
+                service.ApplyDraftAsync(
+                        CreateWiredEndpoint(),
+                        first,
+                        TimeSpan.FromSeconds(3),
+                        CancellationToken.None)
+                    .GetAwaiter()
+                    .GetResult();
+
+                F87KeyAssignmentDraft second =
+                    F87KeyAssignmentDraft.CreateOfficialBaseline();
+                second.Set(
+                    F87KeyAssignmentLayer.Key,
+                    51,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "C"));
+                F87ProWiredKeyAssignmentResult secondResult =
+                    service.ApplyDraftAsync(
+                            CreateWiredEndpoint(),
+                            second,
+                            TimeSpan.FromSeconds(3),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+
+                True(secondResult.UsedLocalMirror,
+                    "a later candidate starts from the last local report");
+                byte[] secondReport = transport.Requests[1];
+                Equal((byte)0x05,
+                    secondReport[
+                        8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4 + 3],
+                    "a later single-key edit retains the prior local mapping");
+                Equal((byte)0x06,
+                    secondReport[
+                        8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4 + 3],
+                    "a later single-key edit applies its new mapping");
+
+                string[] mirrors = Directory.GetFiles(
+                    candidateDirectory,
+                    "*mirror*.bin");
+                Equal(1, mirrors.Length,
+                    "the local mirror is isolated to one descriptor identity");
+                File.WriteAllBytes(mirrors[0], new byte[] { 0x00 });
+
+                F87KeyAssignmentDraft afterCorruption =
+                    F87KeyAssignmentDraft.CreateOfficialBaseline();
+                afterCorruption.Set(
+                    F87KeyAssignmentLayer.Key,
+                    52,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "D"));
+                F87ProWiredKeyAssignmentResult fallbackResult =
+                    new F87ProWiredKeyAssignmentService(
+                            transport,
+                            candidateDirectory)
+                        .ApplyDraftAsync(
+                            CreateWiredEndpoint(),
+                            afterCorruption,
+                            TimeSpan.FromSeconds(3),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                True(!fallbackResult.UsedLocalMirror,
+                    "a malformed local mirror falls back to the factory template");
+                byte[] factory =
+                    F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+                byte[] fallbackReport = transport.Requests[2];
+                Equal(
+                    factory[
+                        8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4 + 3],
+                    fallbackReport[
+                        8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4 + 3],
+                    "a malformed mirror cannot carry stale mappings forward");
             }
             finally
             {

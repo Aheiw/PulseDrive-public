@@ -12,14 +12,17 @@ namespace PulseDrive.Core.Devices.Aula
     {
         internal F87ProWiredKeyAssignmentResult(
             int appliedKeyCount,
-            string candidateReportPath)
+            string candidateReportPath,
+            bool usedLocalMirror)
         {
             AppliedKeyCount = appliedKeyCount;
             CandidateReportPath = candidateReportPath;
+            UsedLocalMirror = usedLocalMirror;
         }
 
         public int AppliedKeyCount { get; private set; }
         public string CandidateReportPath { get; private set; }
+        public bool UsedLocalMirror { get; private set; }
     }
 
     public sealed class F87ProWiredKeyAssignmentException : IOException
@@ -73,8 +76,16 @@ namespace PulseDrive.Core.Devices.Aula
                 throw new ArgumentOutOfRangeException("timeout");
             }
             int appliedKeyCount;
+            byte[] baseReport = LoadLocalMirror(endpoint);
+            bool usedLocalMirror = baseReport != null;
+            if (baseReport == null)
+            {
+                baseReport =
+                    F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+            }
             byte[] report = F87ProWiredKeyAssignmentCodec.CreateDraftReport(
                 draft,
+                baseReport,
                 out appliedKeyCount);
             string candidatePath = SaveCandidateReport(report);
             try
@@ -90,6 +101,8 @@ namespace PulseDrive.Core.Devices.Aula
                         timeout,
                         cancellationToken).ConfigureAwait(false);
                 }
+
+                TrySaveLocalMirror(endpoint, report);
             }
             catch (OperationCanceledException)
             {
@@ -104,7 +117,8 @@ namespace PulseDrive.Core.Devices.Aula
 
             return new F87ProWiredKeyAssignmentResult(
                 appliedKeyCount,
-                candidatePath);
+                candidatePath,
+                usedLocalMirror);
         }
 
         private string SaveCandidateReport(byte[] report)
@@ -119,6 +133,99 @@ namespace PulseDrive.Core.Devices.Aula
                     Guid.NewGuid().ToString("N").Substring(0, 8)));
             File.WriteAllBytes(path, report);
             return path;
+        }
+
+        private byte[] LoadLocalMirror(HidEndpoint endpoint)
+        {
+            string path = GetLocalMirrorPath(endpoint);
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            try
+            {
+                byte[] report = File.ReadAllBytes(path);
+                return F87ProWiredKeyAssignmentCodec.IsValidReport(
+                    report,
+                    F87KeyAssignmentLayer.Key)
+                    ? report
+                    : null;
+            }
+            catch (IOException)
+            {
+                return null;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        private void TrySaveLocalMirror(
+            HidEndpoint endpoint,
+            byte[] report)
+        {
+            string destination = GetLocalMirrorPath(endpoint);
+            string temporary = destination + "." +
+                Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                Directory.CreateDirectory(_candidateDirectory);
+                using (FileStream stream = new FileStream(
+                    temporary,
+                    FileMode.CreateNew,
+                    FileAccess.Write,
+                    FileShare.None))
+                {
+                    stream.Write(report, 0, report.Length);
+                    stream.Flush(true);
+                }
+
+                if (File.Exists(destination))
+                {
+                    File.Replace(temporary, destination, null);
+                }
+                else
+                {
+                    File.Move(temporary, destination);
+                }
+            }
+            catch (IOException)
+            {
+                // The candidate report is already preserved; a mirror is
+                // only a convenience for the next local edit.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // A failed local mirror must not turn a successful HID call
+                // into an ambiguous device result.
+            }
+            finally
+            {
+                if (File.Exists(temporary))
+                {
+                    try
+                    {
+                        File.Delete(temporary);
+                    }
+                    catch (IOException)
+                    {
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                    }
+                }
+            }
+        }
+
+        private string GetLocalMirrorPath(HidEndpoint endpoint)
+        {
+            return Path.Combine(
+                _candidateDirectory,
+                "aula-f87pro-wired-key-mirror-" +
+                endpoint.DescriptorIdentity.Replace(':', '-') +
+                ".bin");
         }
     }
 }

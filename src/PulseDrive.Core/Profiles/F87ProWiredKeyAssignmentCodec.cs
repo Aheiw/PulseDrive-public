@@ -38,12 +38,24 @@ namespace PulseDrive.Core.Profiles
             F87KeyAssignmentDraft draft,
             out int appliedKeyCount)
         {
+            return CreateDraftReport(
+                draft,
+                CreateFactoryBaseReport(),
+                out appliedKeyCount);
+        }
+
+        public static byte[] CreateDraftReport(
+            F87KeyAssignmentDraft draft,
+            byte[] baseReport,
+            out int appliedKeyCount)
+        {
             if (draft == null)
             {
                 throw new ArgumentNullException("draft");
             }
 
-            byte[] report = CreateFactoryBaseReport();
+            ValidateReport(baseReport, F87KeyAssignmentLayer.Key);
+            byte[] report = (byte[])baseReport.Clone();
             appliedKeyCount = 0;
             foreach (F87ProKeyboardLayoutKey key in
                 F87ProKeyboardLayout.Official.Keys)
