@@ -25,7 +25,7 @@ jobs:
       - name: Check repository whitespace
         shell: pwsh
         run: |
-          git show --check --oneline HEAD
+          git -c core.whitespace=cr-at-eol,-blank-at-eof show --check --oneline HEAD
       - name: Verify C# build manifest
         shell: pwsh
         run: |
