@@ -61,6 +61,12 @@ namespace PulseDrive.Core.Tests
                 new F87KeyAssignment(
                     F87KeyAssignmentKind.Macro,
                     "Office"));
+            baseline.Set(
+                F87KeyAssignmentLayer.Key,
+                4,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Builtin,
+                    "LockWin"));
             assert(
                 baseline.Get(F87KeyAssignmentLayer.Key, 1).Value == "Escape" &&
                 baseline.Get(F87KeyAssignmentLayer.Fn1, 2).Kind ==
@@ -78,8 +84,11 @@ namespace PulseDrive.Core.Tests
                     "Ctrl+Alt+Delete" &&
                 roundTrip.Get(F87KeyAssignmentLayer.Key, 3).Kind ==
                     F87KeyAssignmentKind.Macro &&
-                roundTrip.Get(F87KeyAssignmentLayer.Key, 3).Value == "Office",
-                "F87 assignment drafts round-trip a macro reference through the private JSON format.");
+                roundTrip.Get(F87KeyAssignmentLayer.Key, 3).Value == "Office" &&
+                roundTrip.Get(F87KeyAssignmentLayer.Key, 4).Kind ==
+                    F87KeyAssignmentKind.Builtin &&
+                roundTrip.Get(F87KeyAssignmentLayer.Key, 4).Value == "LockWin",
+                "F87 assignment drafts round-trip macro and built-in references through the private JSON format.");
 
             string macroRoot = Path.Combine(
                 Path.GetTempPath(),
@@ -171,6 +180,21 @@ namespace PulseDrive.Core.Tests
             assert(
                 invalidChordRejected,
                 "F87 chord assignments reject duplicate keys.");
+
+            bool invalidBuiltinRejected = false;
+            try
+            {
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Builtin,
+                    "FnG");
+            }
+            catch (ArgumentException)
+            {
+                invalidBuiltinRejected = true;
+            }
+            assert(
+                invalidBuiltinRejected,
+                "F87 built-in assignments reject the unverified Fn+G candidate.");
 
             string root = Path.Combine(
                 Path.GetTempPath(),

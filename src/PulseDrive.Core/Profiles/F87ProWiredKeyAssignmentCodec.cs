@@ -146,7 +146,7 @@ namespace PulseDrive.Core.Profiles
                     out third))
             {
                 throw new NotSupportedException(
-                    "Only an observed keyboard, mouse, media, supported chord, or unassigned value can be written.");
+                    "Only an observed keyboard, mouse, media, built-in, supported chord, or unassigned value can be written.");
             }
 
             int offset = SlotOffset + GetMatrixSlot(keyNumber) * 4;
@@ -263,6 +263,28 @@ namespace PulseDrive.Core.Profiles
                     out first,
                     out second,
                     out third);
+            }
+
+            if (assignment.Kind == F87KeyAssignmentKind.Builtin)
+            {
+                type = 0x07;
+                switch (assignment.Value)
+                {
+                    case "LockWin": third = 0x01; return true;
+                    case "LockKeyboard": third = 0x02; return true;
+                    case "ResetKeyboard": third = 0x04; return true;
+                    case "Bluetooth1": third = 0x05; return true;
+                    case "Bluetooth2": third = 0x06; return true;
+                    case "Bluetooth3": third = 0x07; return true;
+                    case "Wireless24G": third = 0x08; return true;
+                    case "BatteryLighting": third = 0x0C; return true;
+                    case "WindowsMode": third = 0x18; return true;
+                    case "AndroidMode": third = 0x19; return true;
+                    case "MacMode": third = 0x1A; return true;
+                    case "IosMode": third = 0x1B; return true;
+                    default:
+                        return false;
+                }
             }
 
             if (assignment.Kind == F87KeyAssignmentKind.MouseButton)

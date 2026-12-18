@@ -185,6 +185,7 @@ namespace PulseDrive.App
             _kind.Items.Add(new KindOption("键盘键", F87KeyAssignmentKind.KeyboardKey));
             _kind.Items.Add(new KindOption("鼠标按键", F87KeyAssignmentKind.MouseButton));
             _kind.Items.Add(new KindOption("多媒体", F87KeyAssignmentKind.Media));
+            _kind.Items.Add(new KindOption("内置功能", F87KeyAssignmentKind.Builtin));
             _kind.Items.Add(new KindOption("组合键", F87KeyAssignmentKind.Chord));
             _kind.Items.Add(new KindOption("宏（本机名称）", F87KeyAssignmentKind.Macro));
             _kind.Items.Add(new KindOption("官方原始值", F87KeyAssignmentKind.OfficialRaw));
@@ -240,7 +241,7 @@ namespace PulseDrive.App
             description.Children.Add(_official);
             TextBlock boundary = new TextBlock
             {
-                Text = "有线 KEY 层安全事务会先读取并校验 F87 指纹与当前矩阵，只修改草稿中的可写槽，再发送 520 字节候选报文并逐字节读回核对；不匹配时尝试一次回滚。协议来自社区逆向资料，读回也不等于 AULA 官方确认。超过两个普通键、未知修饰键、宏、未知鼠标/多媒体值或非基线原始值会在访问设备前阻止发送。仅 KEY 有线候选开放；目标键盘尚未连接验证。",
+                Text = "有线 KEY 层安全事务会先读取并校验 F87 指纹与当前矩阵，只修改草稿中的可写槽，再发送 520 字节候选报文并逐字节读回核对；不匹配时尝试一次回滚。协议来自社区逆向资料，读回也不等于 AULA 官方确认。超过两个普通键、未知修饰键、未知内置功能、宏、未知鼠标/多媒体值或非基线原始值会在访问设备前阻止发送。仅 KEY 有线候选开放；目标键盘尚未连接验证。",
                 FontSize = 12,
                 Foreground = WarningBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -507,7 +508,7 @@ namespace PulseDrive.App
                 this,
                 "即将通过 USB 有线候选通道读取指纹和当前 KEY 矩阵，然后发送 " + layerName + " 草稿中的 " +
                     appliedKeyCount.ToString(CultureInfo.InvariantCulture) +
-                    " 个可编码键位。只要指纹、矩阵签名和可写槽检查通过，才会发送最小变更；写后会读回逐字节核对，失败时尝试一次恢复原矩阵。协议来自社区逆向资料，并非 AULA 厂商确认；保存的 .bin 是候选报文，不是设备备份。继续？",
+                    " 个可编码键位。只要指纹、矩阵签名和可写槽检查通过，才会发送最小变更；写后会读回逐字节核对，失败时尝试一次恢复原矩阵。内置功能可能切换连接/系统模式或锁定键盘，请确认指派位置。协议来自社区逆向资料，并非 AULA 厂商确认；保存的 .bin 是候选报文，不是设备备份。继续？",
                 "确认发送有线 KEY 层报文",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
@@ -918,6 +919,8 @@ namespace PulseDrive.App
                     ? "使用 Left、Right、Middle、Back、Forward、WheelUp 或 WheelDown"
                     : kind.Kind == F87KeyAssignmentKind.Media
                         ? "使用 PlayPause、Mute、Stop、Previous、Next、VolumeUp 等已观察名称"
+                        : kind.Kind == F87KeyAssignmentKind.Builtin
+                            ? "使用 LockWin、LockKeyboard、Bluetooth1、Wireless24G、WindowsMode 等已观察名称"
                         : kind.Kind == F87KeyAssignmentKind.Chord
                             ? "使用 + 连接本机键名，例如 Ctrl+Alt+Delete"
                             : "只保存为本机草稿文本，不推导设备报文";
@@ -992,7 +995,7 @@ namespace PulseDrive.App
                     ? "FN1 没有匹配的可靠模板，设备写入保持禁用"
                     : supported
                         ? "先读取指纹和 KEY 基线，写入后逐字节读回核对；协议仍未官方确认"
-                        : "仅支持已观察的键盘、鼠标、多媒体值、受限组合键或清空；宏和非基线原始值不开放";
+                        : "仅支持已观察的键盘、鼠标、多媒体、内置功能、受限组合键或清空；宏和非基线原始值不开放";
         }
 
         private void RefreshMacroChoices(string selectedName)

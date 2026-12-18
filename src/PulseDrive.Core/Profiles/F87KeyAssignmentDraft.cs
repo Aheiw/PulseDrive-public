@@ -16,6 +16,7 @@ namespace PulseDrive.Core.Profiles
         KeyboardKey,
         MouseButton,
         Media,
+        Builtin,
         Chord,
         Macro,
         OfficialRaw
@@ -51,6 +52,13 @@ namespace PulseDrive.Core.Profiles
                 {
                     throw new ArgumentException(
                         "键盘键必须使用本机支持的键名。",
+                        "value");
+                }
+                if (kind == F87KeyAssignmentKind.Builtin &&
+                    !F87BuiltinKeyCatalog.IsSupported(value))
+                {
+                    throw new ArgumentException(
+                        "内置键盘功能必须使用已观察的功能名称。",
                         "value");
                 }
                 if (kind == F87KeyAssignmentKind.Chord)
@@ -135,6 +143,46 @@ namespace PulseDrive.Core.Profiles
                         "value");
                 }
             }
+        }
+    }
+
+    public static class F87BuiltinKeyCatalog
+    {
+        private static readonly HashSet<string> SupportedKeys =
+            CreateSupportedKeys();
+
+        public static IList<string> All
+        {
+            get
+            {
+                List<string> keys = new List<string>(SupportedKeys);
+                keys.Sort(StringComparer.Ordinal);
+                return keys.AsReadOnly();
+            }
+        }
+
+        public static bool IsSupported(string value)
+        {
+            return value != null && SupportedKeys.Contains(value);
+        }
+
+        private static HashSet<string> CreateSupportedKeys()
+        {
+            return new HashSet<string>(StringComparer.Ordinal)
+            {
+                "LockWin",
+                "LockKeyboard",
+                "ResetKeyboard",
+                "Bluetooth1",
+                "Bluetooth2",
+                "Bluetooth3",
+                "Wireless24G",
+                "BatteryLighting",
+                "WindowsMode",
+                "AndroidMode",
+                "MacMode",
+                "IosMode"
+            };
         }
     }
 

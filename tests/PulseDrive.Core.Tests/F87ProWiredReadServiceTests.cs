@@ -39,6 +39,7 @@ namespace PulseDrive.Core.Tests
             WiredSingleKeyAssignmentEncodesExtendedStandardUsages();
             WiredSingleKeyAssignmentEncodesMouseAndMedia();
             WiredSingleKeyAssignmentEncodesObservedChords();
+            WiredSingleKeyAssignmentEncodesObservedBuiltins();
             return _assertions;
         }
 
@@ -1108,6 +1109,51 @@ namespace PulseDrive.Core.Tests
                 "observed left and right Windows modifiers use their HID mask bits");
             Equal((byte)0x04, windowsChord[windowsOffset + 3],
                 "Windows modifier chords preserve the ordinary key usage");
+        }
+
+        private static void WiredSingleKeyAssignmentEncodesObservedBuiltins()
+        {
+            byte[] template =
+                F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+            byte[] lockWin = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                50,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Builtin,
+                    "LockWin"));
+            byte[] wireless = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                51,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Builtin,
+                    "Wireless24G"));
+            byte[] windows = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                52,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Builtin,
+                    "WindowsMode"));
+            int lockWinOffset =
+                8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4;
+            int wirelessOffset =
+                8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4;
+            int windowsOffset =
+                8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(52) * 4;
+            Equal((byte)0x07, lockWin[lockWinOffset],
+                "observed built-ins use the matrix built-in type");
+            Equal((byte)0x00, lockWin[lockWinOffset + 1],
+                "observed built-ins keep the first reserved field zero");
+            Equal((byte)0x00, lockWin[lockWinOffset + 2],
+                "observed built-ins keep the second reserved field zero");
+            Equal((byte)0x01, lockWin[lockWinOffset + 3],
+                "LockWin uses the observed feature number");
+            Equal((byte)0x08, wireless[wirelessOffset + 3],
+                "Wireless24G uses the observed feature number");
+            Equal((byte)0x18, windows[windowsOffset + 3],
+                "WindowsMode uses the observed feature number");
         }
 
         private static HidEndpoint CreateWiredEndpoint()

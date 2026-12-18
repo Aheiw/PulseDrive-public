@@ -315,6 +315,11 @@ namespace PulseDrive.Core.Profiles
                 kind = F87KeyAssignmentKind.Media;
                 return true;
             }
+            if (String.Equals(value, "Builtin", StringComparison.Ordinal))
+            {
+                kind = F87KeyAssignmentKind.Builtin;
+                return true;
+            }
             if (String.Equals(value, "Chord", StringComparison.Ordinal))
             {
                 kind = F87KeyAssignmentKind.Chord;
