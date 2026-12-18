@@ -36,6 +36,19 @@ namespace PulseDrive.Core.Tests
                     return 0;
                 }
                 if (Environment.CommandLine.IndexOf(
+                    "--test-f87-macro-workflow",
+                    StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    F87MacroTests.Run(True);
+                    F87MacroRecordingTests.Run(True);
+                    F87MacroLibraryTests.Run(True);
+                    F87KeyAssignmentDraftTests.Run(True);
+                    Console.WriteLine(
+                        "PASS: {0} F87 macro workflow assertions",
+                        _assertions);
+                    return 0;
+                }
+                if (Environment.CommandLine.IndexOf(
                     "--test-f87-macro",
                     StringComparison.OrdinalIgnoreCase) >= 0)
                 {

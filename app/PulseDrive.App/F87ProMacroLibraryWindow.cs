@@ -286,6 +286,17 @@ namespace PulseDrive.App
             {
                 return;
             }
+            if (!String.Equals(
+                    entry.Macro.Name,
+                    name,
+                    StringComparison.OrdinalIgnoreCase) &&
+                !F87MacroReferenceSafety.CanModify(
+                    this,
+                    entry.Macro.Name,
+                    "重命名"))
+            {
+                return;
+            }
             try
             {
                 F87MacroLibraryEntry renamed = _library.Rename(entry.Path, name);
@@ -307,6 +318,11 @@ namespace PulseDrive.App
             }
 
             string name = entry.IsValid ? entry.Macro.Name : Path.GetFileName(entry.Path);
+            if (entry.IsValid &&
+                !F87MacroReferenceSafety.CanModify(this, entry.Macro.Name, "删除"))
+            {
+                return;
+            }
             if (MessageBox.Show(
                 this,
                 "删除本机宏“" + name + "”？此操作无法撤销。",
@@ -347,6 +363,13 @@ namespace PulseDrive.App
                         entry.Macro.Name,
                         entry.Macro.DurationMilliseconds,
                         entry.Macro.Events.Count);
+                    string references =
+                        F87MacroReferenceSafety.DescribeReferences(
+                            entry.Macro.Name);
+                    if (references != null)
+                    {
+                        label += "    被指派: " + references;
+                    }
                 }
                 else
                 {
@@ -524,6 +547,96 @@ namespace PulseDrive.App
         private static Brush Brush(string value)
         {
             return new SolidColorBrush((Color)ColorConverter.ConvertFromString(value));
+        }
+    }
+
+    internal static class F87MacroReferenceSafety
+    {
+        public static bool CanModify(
+            Window owner,
+            string macroName,
+            string operation)
+        {
+            IList<F87MacroAssignmentReference> references;
+            try
+            {
+                references = FindReferences(macroName);
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(
+                    owner,
+                    "无法读取本机键位草稿，已阻止" + operation + "以避免破坏未知宏引用。\n" +
+                        error.Message,
+                    operation + "宏",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return false;
+            }
+
+            if (references.Count == 0)
+            {
+                return true;
+            }
+
+            MessageBox.Show(
+                owner,
+                "宏“" + macroName + "”仍被本机键位草稿引用：" +
+                    FormatReferences(references) +
+                    "。\n请先在键位草稿中更换或清除这些引用；本机草稿不会同步到键盘。",
+                operation + "宏",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return false;
+        }
+
+        public static string DescribeReferences(string macroName)
+        {
+            IList<F87MacroAssignmentReference> references;
+            try
+            {
+                references = FindReferences(macroName);
+            }
+            catch (Exception)
+            {
+                return "引用状态未知";
+            }
+
+            return references.Count == 0
+                ? null
+                : FormatReferences(references);
+        }
+
+        private static IList<F87MacroAssignmentReference> FindReferences(
+            string macroName)
+        {
+            string path = Path.Combine(
+                Environment.GetFolderPath(
+                    Environment.SpecialFolder.LocalApplicationData),
+                "PulseDrive",
+                "keyboard",
+                "current.pdassign");
+            F87KeyAssignmentDraftStore store =
+                new F87KeyAssignmentDraftStore(path);
+            return store.Exists
+                ? store.Load().FindMacroReferences(macroName)
+                : new List<F87MacroAssignmentReference>().AsReadOnly();
+        }
+
+        private static string FormatReferences(
+            IList<F87MacroAssignmentReference> references)
+        {
+            List<string> locations = new List<string>(references.Count);
+            foreach (F87MacroAssignmentReference reference in references)
+            {
+                string layer = reference.Layer == F87KeyAssignmentLayer.Key
+                    ? "KEY"
+                    : "FN1";
+                locations.Add(
+                    layer + " K" +
+                    reference.KeyNumber.ToString(CultureInfo.InvariantCulture));
+            }
+            return String.Join("、", locations.ToArray());
         }
     }
 }

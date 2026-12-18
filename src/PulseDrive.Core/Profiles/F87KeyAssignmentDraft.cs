@@ -146,6 +146,20 @@ namespace PulseDrive.Core.Profiles
         }
     }
 
+    public sealed class F87MacroAssignmentReference
+    {
+        internal F87MacroAssignmentReference(
+            F87KeyAssignmentLayer layer,
+            int keyNumber)
+        {
+            Layer = layer;
+            KeyNumber = keyNumber;
+        }
+
+        public F87KeyAssignmentLayer Layer { get; private set; }
+        public int KeyNumber { get; private set; }
+    }
+
     public static class F87BuiltinKeyCatalog
     {
         private static readonly HashSet<string> SupportedKeys =
@@ -281,6 +295,29 @@ namespace PulseDrive.Core.Profiles
             return unresolved;
         }
 
+        public IList<F87MacroAssignmentReference> FindMacroReferences(
+            string macroName)
+        {
+            if (String.IsNullOrWhiteSpace(macroName))
+            {
+                throw new ArgumentException("宏名称不能为空。", "macroName");
+            }
+
+            List<F87MacroAssignmentReference> references =
+                new List<F87MacroAssignmentReference>();
+            FindMacroReferences(
+                _keyAssignments,
+                F87KeyAssignmentLayer.Key,
+                macroName,
+                references);
+            FindMacroReferences(
+                _fn1Assignments,
+                F87KeyAssignmentLayer.Fn1,
+                macroName,
+                references);
+            return references.AsReadOnly();
+        }
+
         public static F87KeyAssignmentDraft CreateOfficialBaseline()
         {
             List<F87KeyAssignment> key = new List<F87KeyAssignment>(KeyCount);
@@ -335,6 +372,28 @@ namespace PulseDrive.Core.Profiles
             }
 
             return copy;
+        }
+
+        private static void FindMacroReferences(
+            IList<F87KeyAssignment> assignments,
+            F87KeyAssignmentLayer layer,
+            string macroName,
+            IList<F87MacroAssignmentReference> references)
+        {
+            for (int index = 0; index < assignments.Count; index++)
+            {
+                F87KeyAssignment assignment = assignments[index];
+                if (assignment.Kind == F87KeyAssignmentKind.Macro &&
+                    String.Equals(
+                        assignment.Value,
+                        macroName,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    references.Add(new F87MacroAssignmentReference(
+                        layer,
+                        index + 1));
+                }
+            }
         }
 
         private static bool IsUnresolvedMacroReference(

@@ -47,6 +47,7 @@ namespace PulseDrive.App
         private Stopwatch _recordingWatch;
         private F87MacroLibrary _library;
         private string _currentPath;
+        private string _savedName;
         private int _selectedEventIndex = -1;
         private bool _dirty;
         private bool _loadingMacro;
@@ -883,9 +884,23 @@ namespace PulseDrive.App
 
             try
             {
+                if (!String.IsNullOrEmpty(_savedName) &&
+                    !String.Equals(
+                        _savedName,
+                        macro.Name,
+                        StringComparison.OrdinalIgnoreCase) &&
+                    !F87MacroReferenceSafety.CanModify(
+                        this,
+                        _savedName,
+                        "重命名"))
+                {
+                    return;
+                }
+
                 if (_library != null)
                 {
                     _library.Update(_currentPath, macro);
+                    _savedName = macro.Name;
                     _dirty = false;
                     SetStatus("已保存到本机宏库 · 不代表键盘已应用。", false);
                     return;
@@ -893,6 +908,7 @@ namespace PulseDrive.App
 
                 F87MacroCodec.WriteFile(path, macro);
                 _currentPath = path;
+                _savedName = macro.Name;
                 _dirty = false;
                 SetStatus("已保存到本机 · 不代表键盘已应用。", false);
             }
@@ -908,6 +924,7 @@ namespace PulseDrive.App
             try
             {
                 _name.Text = macro.Name;
+                _savedName = macro.Name;
                 _duration.Text = macro.DurationMilliseconds.ToString(CultureInfo.InvariantCulture);
                 foreach (ComboBoxItem item in _loopMode.Items)
                 {

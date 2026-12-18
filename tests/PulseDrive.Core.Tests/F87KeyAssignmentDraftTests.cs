@@ -89,6 +89,35 @@ namespace PulseDrive.Core.Tests
                     F87KeyAssignmentKind.Builtin &&
                 roundTrip.Get(F87KeyAssignmentLayer.Key, 4).Value == "LockWin",
                 "F87 assignment drafts round-trip macro and built-in references through the private JSON format.");
+            F87KeyAssignmentDraft referenceDraft =
+                F87KeyAssignmentDraft.CreateOfficialBaseline();
+            referenceDraft.Set(
+                F87KeyAssignmentLayer.Key,
+                3,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Macro,
+                    "Office"));
+            IList<F87MacroAssignmentReference> officeReferences =
+                referenceDraft.FindMacroReferences("oFfIcE");
+            assert(
+                officeReferences.Count == 1 &&
+                officeReferences[0].Layer == F87KeyAssignmentLayer.Key &&
+                officeReferences[0].KeyNumber == 3,
+                "F87 macro reference lookup finds a matching KEY assignment case-insensitively.");
+            referenceDraft.Set(
+                F87KeyAssignmentLayer.Fn1,
+                7,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Macro,
+                    "Office"));
+            officeReferences = referenceDraft.FindMacroReferences("Office");
+            assert(
+                officeReferences.Count == 2 &&
+                officeReferences[0].Layer == F87KeyAssignmentLayer.Key &&
+                officeReferences[0].KeyNumber == 3 &&
+                officeReferences[1].Layer == F87KeyAssignmentLayer.Fn1 &&
+                officeReferences[1].KeyNumber == 7,
+                "F87 macro reference lookup lists KEY and FN1 locations in stable order.");
 
             string macroRoot = Path.Combine(
                 Path.GetTempPath(),
