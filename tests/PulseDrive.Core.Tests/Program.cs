@@ -29,6 +29,7 @@ namespace PulseDrive.Core.Tests
                     _assertions += F87ProWiredReadServiceTests.Run();
                     _assertions +=
                         F87ProWiredKeyAssignmentServiceTests.Run();
+                    F87ProWiredMatrixDecoderTests.Run(True);
                     Console.WriteLine(
                         "PASS: {0} F87 wired keyboard assertions",
                         _assertions);

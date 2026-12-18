@@ -479,9 +479,11 @@ namespace PulseDrive.Core.Profiles
                         CultureInfo.InvariantCulture,
                         out functionNumber) &&
                     functionNumber >= 1 &&
-                    functionNumber <= 12)
+                    functionNumber <= 24)
                 {
-                    third = (byte)(0x39 + functionNumber);
+                    third = (byte)(functionNumber <= 12
+                        ? 0x39 + functionNumber
+                        : 0x5B + functionNumber);
                     return true;
                 }
             }
@@ -542,7 +544,6 @@ namespace PulseDrive.Core.Profiles
                 case "BackslashIso": third = 0x64; return true;
                 case "Application": third = 0x65; return true;
                 case "NumComma": third = 0x85; return true;
-                case "F13": third = 0x68; return true;
                 case "Ro": third = 0x87; return true;
                 case "Kana": third = 0x88; return true;
                 case "Yen": third = 0x89; return true;

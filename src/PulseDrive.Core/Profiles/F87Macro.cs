@@ -222,7 +222,7 @@ namespace PulseDrive.Core.Profiles
             {
                 keys.Add(value.ToString());
             }
-            for (int value = 1; value <= 13; value++)
+            for (int value = 1; value <= 24; value++)
             {
                 keys.Add("F" + value.ToString(CultureInfo.InvariantCulture));
             }

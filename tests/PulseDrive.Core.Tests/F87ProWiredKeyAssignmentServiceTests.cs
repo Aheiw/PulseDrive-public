@@ -17,11 +17,52 @@ namespace PulseDrive.Core.Tests
         {
             _assertions = 0;
             SuccessfulWriteIsReadBack();
+            ExtendedKeyboardUsagePassesThroughVerifiedTransaction();
             ReadbackFailureRestoresOriginalMatrix();
             AmbiguousWriteFailureRestoresOriginalMatrix();
             FailedRollbackReportsUnknownState();
             CancellationRestoresBeforePropagating();
             return _assertions;
+        }
+
+        private static void ExtendedKeyboardUsagePassesThroughVerifiedTransaction()
+        {
+            byte[] original = CreateMatrix();
+            FakeFeatureTransport transport =
+                new FakeFeatureTransport(original);
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87KeyAssignmentDraft draft = CreateDraft();
+                draft.Set(
+                    F87KeyAssignmentLayer.Key,
+                    50,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "F24"));
+                F87ProWiredKeyAssignmentResult result =
+                    CreateService(transport, directory)
+                        .ApplyDraftWithReadbackAsync(
+                            CreateEndpoint(),
+                            draft,
+                            TimeSpan.FromSeconds(3),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                int offset =
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4;
+
+                True(result.ReadbackVerified,
+                    "an extended keyboard usage uses the existing exact readback transaction");
+                Equal((byte)0x73, transport.Matrix[offset + 3],
+                    "F24 reaches the fake KEY matrix as HID usage 0x73");
+                Equal(1, transport.MatrixWriteCount,
+                    "F24 assignment uses one candidate KEY write");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
         }
 
         private static void SuccessfulWriteIsReadBack()

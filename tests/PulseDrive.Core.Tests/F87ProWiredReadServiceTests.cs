@@ -1096,6 +1096,13 @@ namespace PulseDrive.Core.Tests
         {
             byte[] template =
                 F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+            byte[] f12 = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                49,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "F12"));
             byte[] f13 = F87ProWiredKeyAssignmentCodec.Apply(
                 template,
                 F87KeyAssignmentLayer.Key,
@@ -1103,37 +1110,65 @@ namespace PulseDrive.Core.Tests
                 new F87KeyAssignment(
                     F87KeyAssignmentKind.KeyboardKey,
                     "F13"));
-            byte[] kana = F87ProWiredKeyAssignmentCodec.Apply(
+            byte[] f14 = F87ProWiredKeyAssignmentCodec.Apply(
                 template,
                 F87KeyAssignmentLayer.Key,
                 51,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "F14"));
+            byte[] f24 = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                52,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "F24"));
+            byte[] kana = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                53,
                 new F87KeyAssignment(
                     F87KeyAssignmentKind.KeyboardKey,
                     "Kana"));
             byte[] hanja = F87ProWiredKeyAssignmentCodec.Apply(
                 template,
                 F87KeyAssignmentLayer.Key,
-                52,
+                54,
                 new F87KeyAssignment(
                     F87KeyAssignmentKind.KeyboardKey,
                     "Hanja"));
+            Equal((byte)0x45,
+                f12[8 +
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(49) * 4 + 3],
+                "F12 keeps its standard HID usage");
             Equal((byte)0x68,
                 f13[8 +
                     F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4 + 3],
-                "F13 uses the observed HID usage");
+                "F13 uses its standard HID usage");
+            Equal((byte)0x69,
+                f14[8 +
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4 + 3],
+                "F14 uses the next standard HID usage");
+            Equal((byte)0x73,
+                f24[8 +
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(52) * 4 + 3],
+                "F24 uses the final standard HID usage");
             Equal((byte)0x88,
                 kana[8 +
-                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4 + 3],
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(53) * 4 + 3],
                 "Kana uses the observed HID usage");
             Equal((byte)0x91,
                 hanja[8 +
-                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(52) * 4 + 3],
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(54) * 4 + 3],
                 "Hanja uses the observed HID usage");
             True(F87MacroKeyCatalog.IsSupported("F13") &&
+                F87MacroKeyCatalog.IsSupported("F14") &&
+                F87MacroKeyCatalog.IsSupported("F24") &&
                 F87MacroKeyCatalog.IsSupported("Yen") &&
                 F87MacroKeyCatalog.IsSupported("NonConvert") &&
                 F87MacroKeyCatalog.IsSupported("Hangul"),
-                "the editor catalog exposes the observed extended standard keys");
+                "the editor catalog exposes extended standard keyboard keys");
         }
 
         private static void WiredSingleKeyAssignmentEncodesMouseAndMedia()

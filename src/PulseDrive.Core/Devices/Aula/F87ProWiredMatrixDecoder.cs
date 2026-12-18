@@ -633,6 +633,11 @@ namespace PulseDrive.Core.Devices.Aula
             usages[0x64] = "\\(ISO)";
             usages[0x65] = "App";
             usages[0x68] = "F13";
+            for (int index = 0; index < 11; index++)
+            {
+                usages[0x69 + index] =
+                    "F" + (index + 14).ToString(CultureInfo.InvariantCulture);
+            }
             usages[0x85] = "Num ,";
             usages[0x87] = "Ro";
             usages[0x88] = "Kana";
