@@ -22,6 +22,17 @@ namespace PulseDrive.Core.Tests
         {
             try
             {
+                if (Environment.CommandLine.IndexOf(
+                    "--test-f87-wired-keyboard",
+                    StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    _assertions +=
+                        F87ProWiredKeyAssignmentServiceTests.Run();
+                    Console.WriteLine(
+                        "PASS: {0} F87 wired keyboard assertions",
+                        _assertions);
+                    return 0;
+                }
                 if (Environment.CommandLine.IndexOf("--enumerate-hid", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     EnumerateTargetHardware();
@@ -77,6 +88,7 @@ namespace PulseDrive.Core.Tests
                 F87ProWiredFeatureCodecTests.Run(True);
                 F87ProWiredFeatureReaderTests.Run(True);
                 _assertions += F87ProWiredReadServiceTests.Run();
+                _assertions += F87ProWiredKeyAssignmentServiceTests.Run();
                 _assertions += F87ProWiredLightingServiceTests.Run();
                 _assertions += F87ProWiredRgbLightingServiceTests.Run();
                 F87ProWiredMatrixDecoderTests.Run(True);

@@ -1,0 +1,549 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using PulseDrive.Core.Devices.Aula;
+using PulseDrive.Core.Protocols.Aula;
+using PulseDrive.Core.Profiles;
+using PulseDrive.Core.Transport;
+
+namespace PulseDrive.Core.Tests
+{
+    internal static class F87ProWiredKeyAssignmentServiceTests
+    {
+        private static int _assertions;
+
+        public static int Run()
+        {
+            _assertions = 0;
+            SuccessfulWriteIsReadBack();
+            ReadbackFailureRestoresOriginalMatrix();
+            AmbiguousWriteFailureRestoresOriginalMatrix();
+            FailedRollbackReportsUnknownState();
+            CancellationRestoresBeforePropagating();
+            return _assertions;
+        }
+
+        private static void SuccessfulWriteIsReadBack()
+        {
+            byte[] original = CreateMatrix();
+            FakeFeatureTransport transport =
+                new FakeFeatureTransport(original);
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87ProWiredKeyAssignmentResult result =
+                    CreateService(transport, directory)
+                        .ApplyDraftWithReadbackAsync(
+                            CreateEndpoint(),
+                            CreateDraft(),
+                            TimeSpan.FromSeconds(3),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+
+                True(result.ReadbackVerified,
+                    "a successful KEY write requires an exact matrix readback");
+                Equal(1, transport.MatrixWriteCount,
+                    "a verified KEY change sends one matrix write");
+                True(!ArraysEqual(original, transport.Matrix),
+                    "the fake matrix contains the requested change");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static void ReadbackFailureRestoresOriginalMatrix()
+        {
+            byte[] original = CreateMatrix();
+            FakeFeatureTransport transport =
+                new FakeFeatureTransport(original)
+                {
+                    FailMatrixReadAfterWrite = true,
+                    ConsumeTimeoutOnMatrixReadAfterWrite = true
+                };
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87ProWiredKeyAssignmentException error =
+                    Throws<F87ProWiredKeyAssignmentException>(
+                        delegate
+                        {
+                            Apply(
+                                transport,
+                                directory,
+                                TimeSpan.FromSeconds(1),
+                                CancellationToken.None);
+                        },
+                        "a failed post-write readback is reported");
+
+                True(error.RollbackAttempted && error.RollbackComplete,
+                    "readback failure is followed by a verified rollback");
+                True(!error.DeviceStateUnknown,
+                    "verified rollback clears the unknown-device-state warning");
+                Equal(2, transport.MatrixWriteCount,
+                    "readback failure sends one candidate and one rollback");
+                True(ArraysEqual(original, transport.Matrix),
+                    "rollback restores the original matrix");
+                True(transport.RollbackWriteTimeout > TimeSpan.FromSeconds(2.5),
+                    "rollback receives a fresh deadline after the write deadline is exhausted");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static void AmbiguousWriteFailureRestoresOriginalMatrix()
+        {
+            byte[] original = CreateMatrix();
+            FakeFeatureTransport transport =
+                new FakeFeatureTransport(original)
+                {
+                    FailFirstWriteAfterApplying = true
+                };
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87ProWiredKeyAssignmentException error =
+                    Throws<F87ProWiredKeyAssignmentException>(
+                        delegate
+                        {
+                            Apply(transport, directory, CancellationToken.None);
+                        },
+                        "an ambiguous SetMatrix failure is reported");
+
+                True(error.RollbackAttempted && error.RollbackComplete,
+                    "an ambiguous write is followed by a verified rollback");
+                Equal(2, transport.MatrixWriteCount,
+                    "an ambiguous write failure sends a rollback frame");
+                True(ArraysEqual(original, transport.Matrix),
+                    "the original matrix is restored after an ambiguous write");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static void FailedRollbackReportsUnknownState()
+        {
+            byte[] original = CreateMatrix();
+            FakeFeatureTransport transport =
+                new FakeFeatureTransport(original)
+                {
+                    FailMatrixReadAfterWrite = true,
+                    FailRollbackWrite = true
+                };
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87ProWiredKeyAssignmentException error =
+                    Throws<F87ProWiredKeyAssignmentException>(
+                        delegate
+                        {
+                            Apply(transport, directory, CancellationToken.None);
+                        },
+                        "an unverified rollback is reported");
+
+                True(error.RollbackAttempted && !error.RollbackComplete,
+                    "the exception records the failed rollback attempt");
+                True(error.DeviceStateUnknown,
+                    "a failed rollback explicitly marks device state unknown");
+                True(!ArraysEqual(original, transport.Matrix),
+                    "the fake device retains the candidate after rollback failure");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static void CancellationRestoresBeforePropagating()
+        {
+            byte[] original = CreateMatrix();
+            using (CancellationTokenSource cancellation =
+                new CancellationTokenSource())
+            {
+                FakeFeatureTransport transport =
+                    new FakeFeatureTransport(original)
+                    {
+                        CancelAfterFirstWrite = cancellation
+                    };
+                string directory = CreateTempDirectory();
+                try
+                {
+                    Throws<OperationCanceledException>(
+                        delegate
+                        {
+                            Apply(
+                                transport,
+                                directory,
+                                cancellation.Token);
+                        },
+                        "cancellation is propagated after a write");
+
+                    Equal(2, transport.MatrixWriteCount,
+                        "cancellation after a write still sends rollback");
+                    True(ArraysEqual(original, transport.Matrix),
+                        "rollback restores the original matrix before cancellation returns");
+                    True(transport.RollbackUsedUncanceledToken,
+                        "rollback is not stopped by the caller cancellation token");
+                }
+                finally
+                {
+                    DeleteDirectory(directory);
+                }
+            }
+        }
+
+        private static F87ProWiredKeyAssignmentResult Apply(
+            FakeFeatureTransport transport,
+            string directory,
+            CancellationToken cancellationToken)
+        {
+            return Apply(
+                transport,
+                directory,
+                TimeSpan.FromSeconds(3),
+                cancellationToken);
+        }
+
+        private static F87ProWiredKeyAssignmentResult Apply(
+            FakeFeatureTransport transport,
+            string directory,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            return CreateService(transport, directory)
+                .ApplyDraftWithReadbackAsync(
+                    CreateEndpoint(),
+                    CreateDraft(),
+                    timeout,
+                    cancellationToken)
+                .GetAwaiter()
+                .GetResult();
+        }
+
+        private static F87ProWiredKeyAssignmentService CreateService(
+            FakeFeatureTransport transport,
+            string directory)
+        {
+            return new F87ProWiredKeyAssignmentService(
+                transport,
+                directory);
+        }
+
+        private static F87KeyAssignmentDraft CreateDraft()
+        {
+            F87KeyAssignmentDraft draft =
+                F87KeyAssignmentDraft.CreateOfficialBaseline();
+            draft.Set(
+                F87KeyAssignmentLayer.Key,
+                50,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "B"));
+            return draft;
+        }
+
+        private static HidEndpoint CreateEndpoint()
+        {
+            return new HidEndpoint(
+                "f87-wired-key-assignment-test",
+                0x258A,
+                0x010C,
+                0xFF00,
+                0x0001,
+                0,
+                0,
+                F87ProWiredFeatureCodec.FullRequestLength);
+        }
+
+        private static byte[] CreateMatrix()
+        {
+            byte[] matrix = new byte[F87ProWiredFeatureCodec.MatrixLength];
+            matrix[0x1FE] = 0x5A;
+            matrix[0x1FF] = 0xA5;
+            return matrix;
+        }
+
+        private static byte[] CreateFingerprint()
+        {
+            return new byte[] { 0x03, 0x00, 0x00, 0x00, 0x01, 0x0B };
+        }
+
+        private static string CreateTempDirectory()
+        {
+            string path = Path.Combine(
+                Path.GetTempPath(),
+                "pulsedrive-f87-wired-key-" +
+                Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(path);
+            return path;
+        }
+
+        private static void DeleteDirectory(string path)
+        {
+            try
+            {
+                if (Directory.Exists(path))
+                {
+                    Directory.Delete(path, true);
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
+        private static bool ArraysEqual(byte[] left, byte[] right)
+        {
+            if (left == null || right == null || left.Length != right.Length)
+            {
+                return false;
+            }
+            for (int index = 0; index < left.Length; index++)
+            {
+                if (left[index] != right[index])
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static void True(bool condition, string message)
+        {
+            _assertions++;
+            if (!condition)
+            {
+                throw new InvalidOperationException(
+                    "Assertion failed: " + message);
+            }
+        }
+
+        private static void Equal<T>(T expected, T actual, string message)
+        {
+            _assertions++;
+            if (!Object.Equals(expected, actual))
+            {
+                throw new InvalidOperationException(
+                    "Assertion failed: " + message +
+                    "; expected " + expected + ", actual " + actual);
+            }
+        }
+
+        private static TException Throws<TException>(
+            Action action,
+            string message)
+            where TException : Exception
+        {
+            _assertions++;
+            try
+            {
+                action();
+            }
+            catch (TException error)
+            {
+                return error;
+            }
+            throw new InvalidOperationException(
+                "Assertion failed: " + message +
+                "; expected " + typeof(TException).Name);
+        }
+
+        private sealed class FakeFeatureTransport :
+            IHidFeatureReportTransport
+        {
+            public FakeFeatureTransport(byte[] matrix)
+            {
+                Matrix = (byte[])matrix.Clone();
+            }
+
+            public byte[] Matrix;
+            public bool FailMatrixReadAfterWrite;
+            public bool ConsumeTimeoutOnMatrixReadAfterWrite;
+            public bool FailFirstWriteAfterApplying;
+            public bool FailRollbackWrite;
+            public CancellationTokenSource CancelAfterFirstWrite;
+            public int MatrixWriteCount;
+            public TimeSpan RollbackWriteTimeout;
+            public bool RollbackUsedUncanceledToken;
+
+            private byte[] _pending;
+            private F87ProWiredFeatureCommand _pendingCommand;
+
+            public async Task<byte[]> GetFeatureReportAsync(
+                HidEndpoint endpoint,
+                byte reportId,
+                TimeSpan timeout,
+                CancellationToken cancellationToken)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
+                if (reportId != F87ProWiredFeatureCodec.ReportId ||
+                    _pending == null)
+                {
+                    throw new InvalidDataException("Unexpected feature read.");
+                }
+
+                byte[] result = _pending;
+                _pending = null;
+                if (_pendingCommand == F87ProWiredFeatureCommand.GetMatrix &&
+                    FailMatrixReadAfterWrite &&
+                    MatrixWriteCount > 0)
+                {
+                    FailMatrixReadAfterWrite = false;
+                    if (ConsumeTimeoutOnMatrixReadAfterWrite)
+                    {
+                        await Task.Delay(
+                            timeout,
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    throw new TimeoutException(
+                        "Simulated matrix readback timeout.");
+                }
+                return result;
+            }
+
+            public Task SetFeatureReportAsync(
+                HidEndpoint endpoint,
+                byte[] report,
+                TimeSpan timeout,
+                CancellationToken cancellationToken)
+            {
+                if (timeout <= TimeSpan.Zero)
+                {
+                    return Task.FromException(
+                        new TimeoutException("A feature call had no time remaining."));
+                }
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return Task.FromCanceled(cancellationToken);
+                }
+                if (report == null ||
+                    report.Length != F87ProWiredFeatureCodec.FullRequestLength ||
+                    report[0] != F87ProWiredFeatureCodec.ReportId)
+                {
+                    return Task.FromException(
+                        new InvalidDataException("Invalid feature request."));
+                }
+
+                byte[] body = new byte[
+                    F87ProWiredFeatureCodec.RequestBodyLength];
+                Buffer.BlockCopy(report, 1, body, 0, body.Length);
+                F87ProWiredFeatureCommand command =
+                    (F87ProWiredFeatureCommand)body[0];
+                byte sub = body[1];
+                if (command == F87ProWiredFeatureCommand.SetMatrix)
+                {
+                    if (sub != 0 ||
+                        body[2] != 0 ||
+                        body[3] != 1 ||
+                        body[4] != 0 ||
+                        body[5] != 0 ||
+                        body[6] != 2)
+                    {
+                        return Task.FromException(
+                            new InvalidDataException(
+                                "Unexpected SetMatrix header."));
+                    }
+
+                    MatrixWriteCount++;
+                    if (MatrixWriteCount == 2)
+                    {
+                        RollbackWriteTimeout = timeout;
+                        RollbackUsedUncanceledToken =
+                            !cancellationToken.CanBeCanceled;
+                    }
+                    if (FailRollbackWrite && MatrixWriteCount == 2)
+                    {
+                        return Task.FromException(
+                            new IOException("Simulated rollback failure."));
+                    }
+
+                    Buffer.BlockCopy(
+                        body,
+                        F87ProWiredFeatureCodec.HeaderLength,
+                        Matrix,
+                        0,
+                        Matrix.Length);
+                    if (MatrixWriteCount == 1 &&
+                        FailFirstWriteAfterApplying)
+                    {
+                        return Task.FromException(
+                            new IOException("Simulated ambiguous SetMatrix failure."));
+                    }
+                    if (MatrixWriteCount == 1 &&
+                        CancelAfterFirstWrite != null)
+                    {
+                        CancelAfterFirstWrite.Cancel();
+                        return Task.FromCanceled(cancellationToken);
+                    }
+                    return Task.FromResult(0);
+                }
+
+                int length;
+                byte[] payload;
+                if (command == F87ProWiredFeatureCommand.GetFingerprint &&
+                    sub == 1)
+                {
+                    length = F87ProWiredFeatureCodec.FingerprintLength;
+                    payload = CreateFingerprint();
+                }
+                else if (command == F87ProWiredFeatureCommand.GetMatrix &&
+                    sub == 0)
+                {
+                    length = F87ProWiredFeatureCodec.MatrixLength;
+                    payload = Matrix;
+                }
+                else
+                {
+                    return Task.FromException(
+                        new InvalidDataException(
+                            "Unexpected wired keyboard command."));
+                }
+
+                byte[] expected = F87ProWiredFeatureCodec.CreateReadFrame(
+                    command,
+                    sub,
+                    length,
+                    0);
+                if (!ArraysEqual(body, expected))
+                {
+                    return Task.FromException(
+                        new InvalidDataException(
+                            "Unexpected F87 wired read frame."));
+                }
+                _pendingCommand = command;
+                _pending = CreateReply(command, sub, payload);
+                return Task.FromResult(0);
+            }
+
+            private static byte[] CreateReply(
+                F87ProWiredFeatureCommand command,
+                byte sub,
+                byte[] payload)
+            {
+                byte[] report = new byte[
+                    F87ProWiredFeatureCodec.FullRequestLength];
+                report[0] = F87ProWiredFeatureCodec.ReportId;
+                report[1] = (byte)command;
+                report[2] = sub;
+                report[4] = 1;
+                report[6] = (byte)payload.Length;
+                report[7] = (byte)(payload.Length >> 8);
+                Buffer.BlockCopy(payload, 0, report, 8, payload.Length);
+                return report;
+            }
+        }
+    }
+}

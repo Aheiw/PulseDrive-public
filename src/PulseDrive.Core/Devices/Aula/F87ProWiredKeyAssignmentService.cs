@@ -35,19 +35,50 @@ namespace PulseDrive.Core.Devices.Aula
     {
         internal F87ProWiredKeyAssignmentException(
             string candidateReportPath,
-            Exception innerException)
-            : base(
-                "Windows did not confirm the F87 keybind transaction; device state is unknown.",
+            Exception innerException,
+            bool rollbackAttempted,
+            bool rollbackComplete,
+            bool writeMayHaveChangedDevice)
+            : base(CreateMessage(
+                rollbackAttempted,
+                rollbackComplete,
+                writeMayHaveChangedDevice),
                 innerException)
         {
             CandidateReportPath = candidateReportPath;
+            RollbackAttempted = rollbackAttempted;
+            RollbackComplete = rollbackComplete;
+            DeviceStateUnknown = writeMayHaveChangedDevice &&
+                !(rollbackAttempted && rollbackComplete);
         }
 
         public string CandidateReportPath { get; private set; }
+        public bool RollbackAttempted { get; private set; }
+        public bool RollbackComplete { get; private set; }
+        public bool DeviceStateUnknown { get; private set; }
+
+        private static string CreateMessage(
+            bool rollbackAttempted,
+            bool rollbackComplete,
+            bool writeMayHaveChangedDevice)
+        {
+            if (rollbackAttempted && rollbackComplete)
+            {
+                return "The F87 keybind operation failed; the original matrix was restored and verified.";
+            }
+            if (writeMayHaveChangedDevice)
+            {
+                return "The F87 keybind operation failed; rollback could not be verified and device state is unknown.";
+            }
+            return "The F87 keybind operation failed before a device write was attempted.";
+        }
     }
 
     public sealed class F87ProWiredKeyAssignmentService
     {
+        private static readonly TimeSpan RollbackTimeout =
+            TimeSpan.FromSeconds(3);
+
         private readonly IHidFeatureReportTransport _transport;
         private readonly string _candidateDirectory;
 
@@ -118,7 +149,10 @@ namespace PulseDrive.Core.Devices.Aula
             {
                 throw new F87ProWiredKeyAssignmentException(
                     candidatePath,
-                    error);
+                    error,
+                    false,
+                    false,
+                    true);
             }
 
             return new F87ProWiredKeyAssignmentResult(
@@ -231,39 +265,82 @@ namespace PulseDrive.Core.Devices.Aula
                             currentMatrix,
                             nextMatrix);
                     candidatePath = SaveCandidateReport(report);
-
-                    foreach (byte[] frame in frames)
+                    bool writeAttempted = false;
+                    Exception writeError = null;
+                    try
                     {
-                        await SetFeatureFrameAsync(
-                            endpoint,
-                            F87ProWiredFeatureCodec.ToWindowsFeatureReport(
-                                frame),
-                            timeout,
-                            elapsed,
-                            cancellationToken).ConfigureAwait(false);
+                        foreach (byte[] frame in frames)
+                        {
+                            writeAttempted = true;
+                            await SetFeatureFrameAsync(
+                                endpoint,
+                                F87ProWiredFeatureCodec.ToWindowsFeatureReport(
+                                    frame),
+                                timeout,
+                                elapsed,
+                                cancellationToken).ConfigureAwait(false);
+                        }
+                        if (writeError == null)
+                        {
+                            byte[] observed = await reader.ReadPayloadAsync(
+                                endpoint,
+                                F87ProWiredFeatureCommand.GetMatrix,
+                                0,
+                                F87ProWiredFeatureCodec.MatrixLength,
+                                0,
+                                timeout,
+                                elapsed,
+                                cancellationToken).ConfigureAwait(false);
+                            if (!BytesEqual(observed, nextMatrix))
+                            {
+                                throw new InvalidDataException(
+                                    "The F87 Pro wired key matrix did not match after write.");
+                            }
+                        }
+                    }
+                    catch (Exception error)
+                    {
+                        writeError = error;
                     }
 
-                    byte[] observed = await reader.ReadPayloadAsync(
-                        endpoint,
-                        F87ProWiredFeatureCommand.GetMatrix,
-                        0,
-                        F87ProWiredFeatureCodec.MatrixLength,
-                        0,
-                        timeout,
-                        elapsed,
-                        cancellationToken).ConfigureAwait(false);
-                    if (!BytesEqual(observed, nextMatrix))
+                    if (writeError != null)
                     {
-                        await TryRollbackAsync(
+                        if (!writeAttempted)
+                        {
+                            throw writeError;
+                        }
+                        bool rollbackComplete = await TryRollbackAsync(
                             endpoint,
                             currentMatrix,
-                            timeout,
-                            elapsed,
-                            cancellationToken).ConfigureAwait(false);
-                        throw new InvalidDataException(
-                            "The F87 Pro wired key matrix did not match after write; a rollback was attempted.");
+                            reader).ConfigureAwait(false);
+                        if (writeError is OperationCanceledException)
+                        {
+                            if (!rollbackComplete)
+                            {
+                                throw new F87ProWiredKeyAssignmentException(
+                                    candidatePath,
+                                    writeError,
+                                    true,
+                                    false,
+                                    true);
+                            }
+                            throw new OperationCanceledException(
+                                writeError.Message,
+                                writeError,
+                                cancellationToken);
+                        }
+                        throw new F87ProWiredKeyAssignmentException(
+                            candidatePath,
+                            writeError,
+                            true,
+                            rollbackComplete,
+                            true);
                     }
                 }
+            }
+            catch (F87ProWiredKeyAssignmentException)
+            {
+                throw;
             }
             catch (OperationCanceledException)
             {
@@ -273,7 +350,10 @@ namespace PulseDrive.Core.Devices.Aula
             {
                 throw new F87ProWiredKeyAssignmentException(
                     candidatePath,
-                    error);
+                    error,
+                    false,
+                    false,
+                    false);
             }
 
             TrySaveLocalMirror(endpoint, CreateReportWithMatrix(
@@ -305,15 +385,14 @@ namespace PulseDrive.Core.Devices.Aula
                 cancellationToken).ConfigureAwait(false);
         }
 
-        private async Task TryRollbackAsync(
+        private async Task<bool> TryRollbackAsync(
             HidEndpoint endpoint,
             byte[] originalMatrix,
-            TimeSpan timeout,
-            Stopwatch elapsed,
-            CancellationToken cancellationToken)
+            F87ProWiredReadService reader)
         {
             try
             {
+                Stopwatch elapsed = Stopwatch.StartNew();
                 IList<byte[]> rollbackFrames =
                     F87ProWiredFeatureCodec.CreateWriteFrames(
                         F87ProWiredFeatureCommand.SetMatrix,
@@ -322,19 +401,33 @@ namespace PulseDrive.Core.Devices.Aula
                         originalMatrix);
                 foreach (byte[] frame in rollbackFrames)
                 {
-                    await SetFeatureFrameAsync(
+                    TimeSpan remaining = RollbackTimeout - elapsed.Elapsed;
+                    if (remaining <= TimeSpan.Zero)
+                    {
+                        return false;
+                    }
+                    await _transport.SetFeatureReportAsync(
                         endpoint,
                         F87ProWiredFeatureCodec.ToWindowsFeatureReport(
                             frame),
-                        timeout,
-                        elapsed,
-                        cancellationToken).ConfigureAwait(false);
+                        remaining,
+                        CancellationToken.None).ConfigureAwait(false);
                 }
+
+                byte[] restored = await reader.ReadPayloadAsync(
+                    endpoint,
+                    F87ProWiredFeatureCommand.GetMatrix,
+                    0,
+                    F87ProWiredFeatureCodec.MatrixLength,
+                    0,
+                    RollbackTimeout,
+                    elapsed,
+                    CancellationToken.None).ConfigureAwait(false);
+                return BytesEqual(restored, originalMatrix);
             }
             catch (Exception)
             {
-                // The original write/readback mismatch is the primary error;
-                // callers must treat device state as unknown either way.
+                return false;
             }
         }
 
