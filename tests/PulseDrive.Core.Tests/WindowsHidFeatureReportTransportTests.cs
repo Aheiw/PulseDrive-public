@@ -18,10 +18,35 @@ namespace PulseDrive.Core.Tests
             SetCopiesAFullFeatureReport();
             InvalidFeatureRequestsAreRejectedBeforeNativeCalls();
             PreCanceledFeatureRequestsDoNotReachNativeCode();
+            ExchangeTimeoutReportsStageAndWriteCompletion();
             NativeFeatureFailuresArePropagated();
             TimedOutFeatureCallsKeepTheEndpointGateUntilNativeCompletion();
             CanceledFeatureCallsKeepTheEndpointGateUntilNativeCompletion();
             return _assertions;
+        }
+
+        private static void ExchangeTimeoutReportsStageAndWriteCompletion()
+        {
+            HidEndpoint endpoint = CreateEndpoint(17, 17, 0);
+            WindowsHidTransport.ExchangeProgress progress =
+                new WindowsHidTransport.ExchangeProgress();
+
+            TimeoutException beforeWrite = progress.CreateTimeout(endpoint, 17);
+            True(beforeWrite.Message.Contains("output write not started"),
+                "exchange timeout says when output has not started");
+
+            progress.SetPhase("waiting for input response 1");
+            progress.MarkOutputWriteStarted();
+            TimeoutException pendingWrite = progress.CreateTimeout(endpoint, 17);
+            True(pendingWrite.Message.Contains("output write completion unknown"),
+                "exchange timeout does not infer a pending output write completed");
+
+            progress.MarkOutputWriteCompleted(17);
+            TimeoutException waitingForReply = progress.CreateTimeout(endpoint, 17);
+            True(waitingForReply.Message.Contains("waiting for input response 1"),
+                "exchange timeout reports the active input phase");
+            True(waitingForReply.Message.Contains("output reported 17/17 bytes"),
+                "exchange timeout reports confirmed output byte count");
         }
 
         private static void GetUsesFeatureLengthAndReportId()

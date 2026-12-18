@@ -59,6 +59,26 @@ namespace PulseDrive.Core.Devices.Aula
             get { return Options; }
         }
 
+        /// <summary>
+        /// Finds official LedOpt rows whose static <c>effect</c> column has
+        /// the requested value. This is only a static-resource lookup; it
+        /// does not assert that the value is the wireless frame field.
+        /// </summary>
+        public static IList<F87ProOfficialLightingOption> FindByEffectId(
+            int effectId)
+        {
+            List<F87ProOfficialLightingOption> matches =
+                new List<F87ProOfficialLightingOption>();
+            for (int index = 0; index < Options.Count; index++)
+            {
+                if (Options[index].EffectId == effectId)
+                {
+                    matches.Add(Options[index]);
+                }
+            }
+            return matches.AsReadOnly();
+        }
+
         private static IList<F87ProOfficialLightingOption> CreateOptions()
         {
             F87ProOfficialLightingOption[] options =

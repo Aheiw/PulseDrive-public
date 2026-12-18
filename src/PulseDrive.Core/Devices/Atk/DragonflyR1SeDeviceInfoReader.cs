@@ -110,7 +110,8 @@ namespace PulseDrive.Core.Devices.Atk
                 endpoint.UsagePage != UsagePage ||
                 endpoint.Usage != Usage ||
                 endpoint.InputReportLength != ReportLength ||
-                endpoint.OutputReportLength != ReportLength)
+                endpoint.OutputReportLength != ReportLength ||
+                endpoint.FeatureReportLength != 0)
             {
                 throw new InvalidOperationException(
                     "ATK device info is limited to the observed 17-byte FF02 input/output interface.");

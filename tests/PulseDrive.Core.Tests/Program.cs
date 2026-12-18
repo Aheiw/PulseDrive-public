@@ -31,6 +31,14 @@ namespace PulseDrive.Core.Tests
                 {
                     return ReadF87BatteryOnce();
                 }
+                if (Environment.CommandLine.IndexOf("--read-atk-battery", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return ReadAtkBatteryOnce();
+                }
+                if (Environment.CommandLine.IndexOf("--read-atk-settings", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return ReadAtkSettingsOnce();
+                }
                 if (Environment.CommandLine.IndexOf("--read-atk-identity", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     return ReadAtkIdentityOnce();
@@ -51,26 +59,36 @@ namespace PulseDrive.Core.Tests
                 FreshBatteryValuesAreBounded();
                 UnknownBatteryDoesNotInventAValue();
                 StaleBatteryKeepsTheOriginalTimestamp();
+                BatteryObservationPolicyTests.Run(True);
                 AtkDeviceInfoTests.Run(True);
+                AtkConnectionClassifierTests.Run(True);
                 AtkMouseMacroCodecTests.Run(True);
                 AtkMouseMacroReaderTests.Run(True);
                 AtkMouseMacroSnapshotTests.Run(True);
                 AtkMouseCapabilitySnapshotTests.Run(True);
+                AtkMouseDpiCodecTests.Run(True);
+                AtkMouseDpiSettingsServiceTests.Run(True);
+                AtkMousePerformanceSettingsServiceTests.Run(True);
                 AtkOfficialFeatureCatalogTests.Run(True);
+                OfficialCatalogCoverageTests.Run(True);
                 AtkCommandEvidenceCatalogTests.Run(True);
                 F87ProKeyboardLayoutTests.Run(True);
                 F87ProConnectionClassifierTests.Run(True);
+                F87ProWiredFeatureCodecTests.Run(True);
+                F87ProWiredFeatureReaderTests.Run(True);
+                _assertions += F87ProWiredReadServiceTests.Run();
+                F87ProWiredMatrixDecoderTests.Run(True);
                 F87ProOfficialLightingCatalogTests.Run(True);
                 F87ProOfficialFeatureCatalogTests.Run(True);
                 F87ProOfficialMusicCatalogTests.Run(True);
                 F87ProOfficialAssignmentCatalogTests.Run(True);
                 F87MacroTests.Run(True);
                 F87MacroRecordingTests.Run(True);
-                AtkMouseDpiCodecTests.Run(True);
-                AtkMouseDpiSettingsServiceTests.Run(True);
                 F87MacroLibraryTests.Run(True);
+                F87KeyAssignmentDraftTests.Run(True);
                 F87ProfileTests.Run(True);
                 F87ProfileLibraryTests.Run(True);
+                F87PerKeyColorDraftCodecTests.Run(True);
                 F87ProfileApplyTests.Run(True);
                 HidEndpointRejectsInvalidLengths();
                 HidEndpointFormatsDescriptorIdentity();
@@ -95,7 +113,7 @@ namespace PulseDrive.Core.Tests
                 AtkMouseIdentityRequestAndReplyAreValidated();
                 AtkMouseIdentityReaderUsesObservedEndpoint();
                 AtkMouseSettingsApplyPreservesUneditedBytesAndBacksUpFirst();
-                AtkMouseSettingsRejectsUnknownAndPlusIdentities();
+                AtkMouseSettingsRejectsUnknownAndAcceptsPlusIdentities();
                 AtkMouseSettingsRejectsStaleBaseline();
                 AtkMouseSettingsRollsBackAmbiguousWrites();
                 AtkMouseSettingsReportsIncompleteRollback();
@@ -194,6 +212,123 @@ namespace PulseDrive.Core.Tests
             return 0;
         }
 
+        private static int ReadAtkBatteryOnce()
+        {
+            WindowsHidTransport transport = new WindowsHidTransport();
+            IList<HidEndpoint> endpoints = transport.EnumerateAsync(CancellationToken.None)
+                .GetAwaiter()
+                .GetResult();
+            List<HidEndpoint> candidates = new List<HidEndpoint>();
+            foreach (HidEndpoint endpoint in endpoints)
+            {
+                if (endpoint.VendorId == 0x3554 &&
+                    (endpoint.ProductId == 0xF58E || endpoint.ProductId == 0xF58F) &&
+                    endpoint.UsagePage == 0xFF02 &&
+                    endpoint.Usage == 0x0002 &&
+                    endpoint.InputReportLength == 17 &&
+                    endpoint.OutputReportLength == 17 &&
+                    endpoint.FeatureReportLength == 0)
+                {
+                    candidates.Add(endpoint);
+                }
+            }
+
+            if (candidates.Count != 1)
+            {
+                Console.Error.WriteLine(
+                    "ATK battery read skipped: expected exactly one 17-byte FF02 candidate interface, found {0}.",
+                    candidates.Count);
+                return 2;
+            }
+
+            BatteryObservation observation = new DragonflyR1SeBatteryReader(transport)
+                .ReadAsync(
+                    candidates[0],
+                    TimeSpan.FromMilliseconds(1500),
+                    CancellationToken.None)
+                .GetAwaiter()
+                .GetResult();
+
+            if (observation.Freshness != BatteryFreshness.Fresh)
+            {
+                Console.Error.WriteLine(
+                    "Read completed without a validated ATK battery value: {0}",
+                    observation.Detail);
+                return 3;
+            }
+
+            Console.WriteLine(
+                "Fresh ATK battery: {0}%, charging={1}, observed={2:O}, endpoint={3}",
+                observation.Percent.Value,
+                observation.IsCharging.HasValue ? observation.IsCharging.Value.ToString() : "unknown",
+                observation.ObservedAtUtc,
+                candidates[0].DescriptorIdentity);
+            return 0;
+        }
+
+        private static int ReadAtkSettingsOnce()
+        {
+            WindowsHidTransport transport = new WindowsHidTransport();
+            IList<HidEndpoint> endpoints = transport.EnumerateAsync(CancellationToken.None)
+                .GetAwaiter()
+                .GetResult();
+            List<HidEndpoint> candidates = new List<HidEndpoint>();
+            foreach (HidEndpoint endpoint in endpoints)
+            {
+                if (endpoint.VendorId == 0x3554 &&
+                    (endpoint.ProductId == 0xF58E || endpoint.ProductId == 0xF58F) &&
+                    endpoint.UsagePage == 0xFF02 &&
+                    endpoint.Usage == 0x0002 &&
+                    endpoint.InputReportLength == 17 &&
+                    endpoint.OutputReportLength == 17 &&
+                    endpoint.FeatureReportLength == 0)
+                {
+                    candidates.Add(endpoint);
+                }
+            }
+
+            if (candidates.Count != 1)
+            {
+                Console.Error.WriteLine(
+                    "ATK settings read skipped: expected exactly one 17-byte FF02 candidate interface, found {0}.",
+                    candidates.Count);
+                return 2;
+            }
+
+            string backupDirectory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "PulseDrive",
+                "backups");
+            DragonflyR1SeMouseSettings settings;
+            try
+            {
+                settings = new DragonflyR1SeMouseSettingsService(transport, backupDirectory)
+                    .ReadAsync(
+                        candidates[0],
+                        TimeSpan.FromSeconds(5),
+                        CancellationToken.None)
+                    .GetAwaiter()
+                    .GetResult();
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(
+                    "ATK settings read returned no validated response: {0}: {1}. No retry or write was sent.",
+                    error.GetType().Name,
+                    error.Message.TrimEnd('.'));
+                return 3;
+            }
+
+            Console.WriteLine(
+                "ATK settings: report-rate={0} Hz, DPI-stages={1}, current-stage={2}, debounce={3} ms, endpoint={4}",
+                settings.ReportRateHertz,
+                settings.DpiStageCount,
+                settings.CurrentDpiStage,
+                settings.DebounceMilliseconds,
+                candidates[0].DescriptorIdentity);
+            return 0;
+        }
+
         private static int ReadAtkIdentityOnce()
         {
             WindowsHidTransport transport = new WindowsHidTransport();
@@ -240,8 +375,9 @@ namespace PulseDrive.Core.Tests
             catch (Exception error)
             {
                 Console.Error.WriteLine(
-                    "Identity read returned no validated response: {0}. No retry was sent.",
-                    error.GetType().Name);
+                    "Identity read returned no validated response: {0}: {1}. No retry was sent.",
+                    error.GetType().Name,
+                    error.Message.TrimEnd('.'));
                 return 3;
             }
 
@@ -1650,6 +1786,28 @@ namespace PulseDrive.Core.Tests
                 "feature-only Compx endpoint is not treated as an input/output battery channel");
             Equal(1, transport.ExchangeCount, "feature-only endpoint sends no unsupported HID request");
 
+            HidEndpoint mixedFeatureCandidate = new HidEndpoint(
+                @"\\?\hid#atk-battery-mixed-feature",
+                0x3554,
+                0xF58E,
+                0xFF02,
+                0x0002,
+                17,
+                17,
+                8);
+            BatteryObservation mixedFeatureObservation = new DragonflyR1SeBatteryReader(transport)
+                .ReadAsync(
+                    mixedFeatureCandidate,
+                    TimeSpan.FromSeconds(1),
+                    CancellationToken.None)
+                .GetAwaiter().GetResult();
+            Equal(
+                BatteryFreshness.Unknown,
+                mixedFeatureObservation.Freshness,
+                "mixed FF02 feature endpoint is not treated as an observed battery channel");
+            Equal(1, transport.ExchangeCount,
+                "mixed FF02 feature endpoint sends no unsupported HID request");
+
             transport.Response[16] ^= 0x01;
             BatteryObservation invalid = new DragonflyR1SeBatteryReader(transport)
                 .ReadAsync(candidate, TimeSpan.FromSeconds(1), CancellationToken.None)
@@ -1698,6 +1856,27 @@ namespace PulseDrive.Core.Tests
                     },
                     "mouse settings reject an unverified HID collection");
                 Equal(2, transport.ExchangeCount, "rejected mouse collection sends no command");
+
+                HidEndpoint mixedFeature = new HidEndpoint(
+                    @"\\?\hid#atk-mouse-mixed-feature",
+                    0x3554,
+                    0xF58E,
+                    0xFF02,
+                    0x0002,
+                    17,
+                    17,
+                    8);
+                Throws<ArgumentException>(
+                    delegate
+                    {
+                        service.ReadAsync(
+                            mixedFeature,
+                            TimeSpan.FromSeconds(2),
+                            CancellationToken.None).GetAwaiter().GetResult();
+                    },
+                    "mouse settings reject an FF02 endpoint with an unobserved feature report");
+                Equal(2, transport.ExchangeCount,
+                    "rejected mixed-feature endpoint sends no command");
 
                 MouseSettingsApplyResult unchanged = service.ApplyAsync(
                     endpoint,
@@ -1796,14 +1975,9 @@ namespace PulseDrive.Core.Tests
                 "identity response rejects a truncated report");
         }
 
-        private static void AtkMouseSettingsRejectsUnknownAndPlusIdentities()
+        private static void AtkMouseSettingsRejectsUnknownAndAcceptsPlusIdentities()
         {
-            AssertMouseSettingsWriteRejectedForIdentity(
-                0x02,
-                0x1F,
-                false,
-                null,
-                "R1 SE+ identity is rejected before a mouse settings write");
+            AtkMouseSettingsAcceptsPlusIdentity();
             AssertMouseSettingsWriteRejectedForIdentity(
                 0x7F,
                 0x7F,
@@ -1822,6 +1996,53 @@ namespace PulseDrive.Core.Tests
                 false,
                 new TimeoutException("identity query timed out"),
                 "identity timeout is rejected before a mouse settings write");
+            AssertMouseSettingsWriteRejectedForIdentity(
+                0x02,
+                0x74,
+                false,
+                null,
+                "community-only MID 74 is rejected before a mouse settings write");
+        }
+
+        private static void AtkMouseSettingsAcceptsPlusIdentity()
+        {
+            string backupDirectory = CreateTemporaryDirectory();
+            try
+            {
+                FakeAtkHidTransport transport = new FakeAtkHidTransport(
+                    CreateMouseMainBlock(),
+                    CreateMousePerformanceBlock(),
+                    backupDirectory);
+                DragonflyR1SeMouseSettingsService service =
+                    new DragonflyR1SeMouseSettingsService(transport, backupDirectory);
+                HidEndpoint endpoint = CreateMouseEndpoint();
+                DragonflyR1SeMouseSettings baseline = service.ReadAsync(
+                    endpoint,
+                    TimeSpan.FromSeconds(2),
+                    CancellationToken.None).GetAwaiter().GetResult();
+                transport.IdentityMid = 0x1F;
+
+                MouseSettingsApplyResult result = service.ApplyAsync(
+                    endpoint,
+                    baseline,
+                    500,
+                    baseline.CurrentDpiStage,
+                    baseline.DebounceMilliseconds,
+                    TimeSpan.FromSeconds(5),
+                    CancellationToken.None).GetAwaiter().GetResult();
+
+                True(result.Changed, "R1 SE+ identity permits the shared settings write path");
+                Equal(500, result.Settings.ReportRateHertz,
+                    "R1 SE+ settings write returns the verified new report rate");
+                Equal(1, transport.WriteCount,
+                    "R1 SE+ settings write updates only the changed main block");
+                True(transport.BackupExistedBeforeFirstWrite,
+                    "R1 SE+ settings write has a backup before its first write");
+            }
+            finally
+            {
+                DeleteTemporaryDirectory(backupDirectory);
+            }
         }
 
         private static void AssertMouseSettingsWriteRejectedForIdentity(
@@ -2718,9 +2939,13 @@ namespace PulseDrive.Core.Tests
                 {
                     MainBlock = data;
                 }
-                else
+                else if (address == DragonflyR1SeMouseSettingsCodec.PerformanceAddress)
                 {
                     PerformanceBlock = data;
+                }
+                else
+                {
+                    throw new InvalidDataException("Unknown ATK address.");
                 }
 
                 bool fail = FailWriteAddressAlways == address ||

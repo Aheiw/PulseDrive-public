@@ -19,7 +19,7 @@
 简体中文资源 `Text\sc\text.xml` 明确包含：
 
 - 键位层：默认层、FN1、FN2、Tap。
-- 宏编辑：新建/删除、开始/停止录制、开始时间、持续时间、结束时间、预览、执行次数、“循环直到按键松开”和“循环直到任意按键按下”，以及“水平移动”“垂直移动”“然后等待”动作标签；另有重复开始时间提示，称每个按键的开始时间必须不同。
+- 宏编辑：新建/删除、开始/停止录制、开始时间、持续时间、结束时间、预览、执行次数、“循环直到按键松开”和“循环直到任意按键按下”，以及“水平移动”“垂直移动”“然后等待”动作标签；另有“双击修改条目，回车结束修改”文案与重复开始时间提示，称每个按键的开始时间必须不同。
 - 键位指派：键盘键、鼠标按键、多媒体、组合键、宏和无功能。
 - 设置管理：恢复默认、配置导入/导出/复制/重命名、设备信息、电量、休眠、按键去抖、自启动。
 - 键盘灯效与逐键操作；文本提示可框选多个按键。
@@ -36,6 +36,12 @@
 - 导入表包含 `HidD_GetFeature`、`HidD_SetFeature`、`HidP_GetCaps` 和 SetupAPI 设备枚举调用，可确认官方程序含 HID Feature Report 传输路径。
 - F87 键盘相关静态路径使用 0x208 字节缓冲区，并按 0x200 字节数据块分段；通用路径包含包校验和 Feature Report 回读/命令字段比较。反汇编出现多个命令常量与不同报告头分支，但尚未将它们逐一对应到按键层、宏、灯效或其他 UI 操作。
 - 已看到的传输与分块实现只证明官方二进制包含该协议骨架；不能单独证明目标无线接收器可用、具体参数语义、写入兼容性或恢复路径。工程不会仅凭这些常量开放设备写入。
+
+### `0x82` 身份握手
+
+对上述同一官方可执行文件的调用点静态分析发现，设备枚举/打开路径会调用 `0x82` 身份探测例程。例程使用 `0x208` 字节 Feature 缓冲区；Report ID 根据候选设备记录的描述符字段分支选择 `0x06` 或 `0x09`，而非对所有设备固定使用同一 ID。请求指定 6 字节返回值，随后枚举器将返回的六字节与候选设备记录中的签名逐字节比较；只有完全匹配才继续接受该设备。
+
+调用链位于设备扫描阶段，不是某个用户设置控件的直接动作。静态分析尚未证明各设备签名与 F87 Pro 具体型号的完整映射，也没有确认目标设备上所需 Feature Report ID、无线分支或真实回包。因此 PulseDrive 不提供手动 `0x82` 命令按钮，也不把“收到任意 6 字节”当作设备身份验证；在无法复现官方枚举时仍须将目标型号与接口标记为未验证。PulseDrive 现有社区候选读取也使用 opcode `0x82`，但固定以 Report ID `0x06` 请求社区记录的 F87 指纹；opcode 相同不足以证明它复现了官方按描述符选择 Report ID 并按候选记录匹配签名的握手。
 
 ## 布局数据边界
 
@@ -74,4 +80,4 @@
 
 当前 PulseDrive 的 F87 键位映射和宏设备写入仍标记为待协议。社区协议资料的设备标识和只写限制与目标无线接收器不一致，不能用来替代官方目标型号抓包。完成设备侧复刻前，仍需取得目标模式下的可读备份、对应操作报文、响应及可验证恢复路径。
 
-PulseDrive 已加入通用 Windows HID Feature Report 传输接口；它按枚举到的 Feature 报告长度处理包含 Report ID 的整帧，并与同设备路径的 Input/Output 交换串行化。微软文档说明 [HidD_GetFeature](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_getfeature) 与 [HidD_SetFeature](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_setfeature) 的缓冲区首字节是 Report ID，长度需容纳整个 Feature Report。此传输层只提供 HID 通道，不实现上述 0x208 字节 F87 命令，不表明命令已映射或经过目标键盘验证。
+PulseDrive 已加入通用 Windows HID Feature Report 传输接口；它按枚举到的 Feature 报告长度处理包含 Report ID 的整帧，并与同设备路径的 Input/Output 交换串行化。微软文档说明 [HidD_GetFeature](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_getfeature) 与 [HidD_SetFeature](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_setfeature) 的缓冲区首字节是 Report ID，长度需容纳整个 Feature Report。PulseDrive 另实现了社区逆向候选的有线读取入口：程序通过 `SetFeatureReport` 发送候选 Get 命令并读取 Feature 回包；这不是官方命令映射，也不代表目标键盘真机已验证，配置与固件写入仍未开放。

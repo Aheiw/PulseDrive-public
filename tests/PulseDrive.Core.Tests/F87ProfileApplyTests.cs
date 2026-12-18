@@ -30,6 +30,7 @@ namespace PulseDrive.Core.Tests
                 UnchangedProfileDoesNotWriteOrCreateBackup();
                 SingleColorProfileSendsWriteOnlyPalette();
                 PartialPaletteFailureRestoresReadableConfiguration();
+                CancelledConfigurationTransactionRestoresAndRethrows();
                 StaleBaselineIsRejectedWithoutWrites();
                 ReadWaitsForTheSameEndpointTransactionGate();
                 TurningLightingOffPreservesUnmappedEffectData();
@@ -231,6 +232,63 @@ namespace PulseDrive.Core.Tests
             }
             finally
             {
+                DeleteTemporaryDirectory(backupDirectory);
+            }
+        }
+
+        private static void CancelledConfigurationTransactionRestoresAndRethrows()
+        {
+            string backupDirectory = CreateTemporaryDirectory();
+            CancellationTokenSource cancellation = new CancellationTokenSource();
+            try
+            {
+                HidEndpoint endpoint = CreateEndpoint();
+                FakeF87Transport transport = new FakeF87Transport(
+                    CreateKnownConfiguration(),
+                    backupDirectory);
+                transport.CancelOnConfigurationWriteNumber = 3;
+                transport.CancellationSource = cancellation;
+                F87ProWirelessControlService service =
+                    new F87ProWirelessControlService(transport, backupDirectory);
+                F87ProWirelessConfiguration baseline = ReadBaseline(service, endpoint);
+                IList<byte[]> original = baseline.CopyFrames();
+                F87ProfileSettings settings = new F87ProfileSettings(
+                    2,
+                    4,
+                    1,
+                    true,
+                    22,
+                    5,
+                    null);
+
+                Throws<OperationCanceledException>(
+                    delegate
+                    {
+                        service.ApplyProfileAsync(
+                                endpoint,
+                                baseline,
+                                settings,
+                                TimeSpan.FromSeconds(8),
+                                cancellation.Token)
+                            .GetAwaiter()
+                            .GetResult();
+                    },
+                    "a cancelled readable transaction preserves caller cancellation after rollback");
+
+                F87ProWirelessConfiguration restored = ReadBaseline(service, endpoint);
+                Verify(
+                    F87ProWirelessControlCodec.FramesEqual(
+                        original,
+                        restored.CopyFrames(),
+                        false),
+                    "a cancelled readable transaction restores every configuration byte");
+                Verify(
+                    transport.SaveCount >= 1,
+                    "a cancelled transaction persists the best-effort rollback");
+            }
+            finally
+            {
+                cancellation.Dispose();
                 DeleteTemporaryDirectory(backupDirectory);
             }
         }
@@ -535,6 +593,8 @@ namespace PulseDrive.Core.Tests
             public int SaveCount { get; private set; }
             public int? FailConfigurationWriteNumberOnce { get; set; }
             public int? FailPaletteSequenceOnce { get; set; }
+            public int? CancelOnConfigurationWriteNumber { get; set; }
+            public CancellationTokenSource CancellationSource { get; set; }
             public bool BackupExistedBeforeFirstWrite { get; private set; }
             public bool SawRequestedColor { get; private set; }
 
@@ -573,6 +633,12 @@ namespace PulseDrive.Core.Tests
                     stored[1] = 0x44;
                     SetChecksum(stored);
                     _configuration[stored[3]] = stored;
+
+                    if (CancelOnConfigurationWriteNumber == ConfigurationWriteCount &&
+                        CancellationSource != null)
+                    {
+                        CancellationSource.Cancel();
+                    }
 
                     if (FailConfigurationWriteNumberOnce == ConfigurationWriteCount &&
                         !_configurationFailureUsed)

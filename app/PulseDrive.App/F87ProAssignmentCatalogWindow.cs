@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using PulseDrive.Core.Devices.Aula;
 
@@ -15,8 +17,15 @@ namespace PulseDrive.App
         private static readonly Brush CatalogBorderBrush = Brush("#DCE4DF");
         private static readonly Brush WarningBrush = Brush("#9A5C13");
 
+        private readonly IList<F87ProOfficialAssignment> _entries;
+        private readonly ListView _list;
+        private readonly TextBox _search;
+        private readonly ComboBox _groupFilter;
+        private readonly TextBlock _resultCount;
+
         internal F87ProAssignmentCatalogWindow()
         {
+            _entries = F87ProOfficialAssignmentCatalog.All;
             Title = "F87 Pro 官方键位指派目录";
             Width = 1120;
             Height = 650;
@@ -28,6 +37,7 @@ namespace PulseDrive.App
             FontFamily = new FontFamily("Segoe UI");
 
             Grid root = new Grid { Margin = new Thickness(22) };
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -55,6 +65,88 @@ namespace PulseDrive.App
             Grid.SetRow(heading, 0);
             root.Children.Add(heading);
 
+            Grid filters = new Grid
+            {
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            filters.ColumnDefinitions.Add(
+                new ColumnDefinition { Width = new GridLength(280) });
+            filters.ColumnDefinitions.Add(
+                new ColumnDefinition { Width = new GridLength(150) });
+            filters.ColumnDefinitions.Add(
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            filters.ColumnDefinitions.Add(
+                new ColumnDefinition { Width = GridLength.Auto });
+
+            _search = new TextBox
+            {
+                Height = 32,
+                Padding = new Thickness(8, 5, 8, 5),
+                ToolTip = "按官方名称、分组、素材路径或证据关键词筛选"
+            };
+            AutomationProperties.SetName(_search, "搜索官方键位指派");
+            _search.TextChanged += delegate { RefreshList(); };
+            _search.PreviewKeyDown += delegate(object sender, KeyEventArgs args)
+            {
+                if (args.Key == Key.Escape && _search.Text.Length > 0)
+                {
+                    _search.Clear();
+                    args.Handled = true;
+                }
+            };
+            Grid.SetColumn(_search, 0);
+            filters.Children.Add(_search);
+
+            _groupFilter = new ComboBox
+            {
+                Height = 32,
+                Margin = new Thickness(8, 0, 0, 0),
+                ToolTip = "按官方指派类别或素材分组筛选"
+            };
+            AutomationProperties.SetName(_groupFilter, "按分组筛选");
+            _groupFilter.Items.Add("全部");
+            IList<string> groups = GetGroups();
+            for (int index = 0; index < groups.Count; index++)
+            {
+                _groupFilter.Items.Add(groups[index]);
+            }
+            _groupFilter.SelectedIndex = 0;
+            _groupFilter.SelectionChanged += delegate { RefreshList(); };
+            Grid.SetColumn(_groupFilter, 1);
+            filters.Children.Add(_groupFilter);
+
+            _resultCount = new TextBlock
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = MutedBrush,
+                FontSize = 12,
+                Margin = new Thickness(12, 0, 0, 0)
+            };
+            AutomationProperties.SetName(_resultCount, "官方键位指派筛选结果");
+            Grid.SetColumn(_resultCount, 2);
+            filters.Children.Add(_resultCount);
+
+            Button clearFilters = new Button
+            {
+                Content = "清除筛选",
+                Height = 32,
+                Padding = new Thickness(12, 4, 12, 4),
+                Background = Brushes.White,
+                Foreground = Brush("#16845B"),
+                BorderBrush = CatalogBorderBrush,
+                BorderThickness = new Thickness(1),
+                ToolTip = "清空关键词并恢复显示全部官方指派"
+            };
+            clearFilters.Click += delegate
+            {
+                _search.Clear();
+                _groupFilter.SelectedIndex = 0;
+            };
+            Grid.SetColumn(clearFilters, 3);
+            filters.Children.Add(clearFilters);
+            Grid.SetRow(filters, 1);
+            root.Children.Add(filters);
+
             TextBlock warning = new TextBlock
             {
                 Text = "这里只展示官方文案和素材证据，不执行键位映射、不采集输入、不发送 HID。素材文件名不能单独证明设备命令、按键值或系统动作语义。",
@@ -63,32 +155,27 @@ namespace PulseDrive.App
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 12)
             };
-            Grid.SetRow(warning, 1);
+            Grid.SetRow(warning, 2);
             root.Children.Add(warning);
 
-            ListView list = new ListView
+            _list = new ListView
             {
                 Background = Brushes.White,
                 BorderBrush = CatalogBorderBrush,
                 BorderThickness = new Thickness(1),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch
             };
-            AutomationProperties.SetName(list, "F87 Pro 官方键位指派目录");
-            ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Auto);
+            AutomationProperties.SetName(_list, "F87 Pro 官方键位指派目录");
+            ScrollViewer.SetHorizontalScrollBarVisibility(_list, ScrollBarVisibility.Auto);
             GridView view = new GridView();
             view.Columns.Add(Column("序号", "Index", 52));
             view.Columns.Add(Column("分组", "Group", 100));
             view.Columns.Add(Column("官方名称 / 素材名", "Name", 190));
             view.Columns.Add(Column("素材路径", "AssetPath", 330));
             view.Columns.Add(Column("证据边界", "Evidence", 430));
-            list.View = view;
-            foreach (F87ProOfficialAssignment entry in
-                F87ProOfficialAssignmentCatalog.All)
-            {
-                list.Items.Add(new AssignmentRow(entry));
-            }
-            Grid.SetRow(list, 2);
-            root.Children.Add(list);
+            _list.View = view;
+            Grid.SetRow(_list, 3);
+            root.Children.Add(_list);
 
             TextBlock footer = new TextBlock
             {
@@ -98,8 +185,84 @@ namespace PulseDrive.App
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 10, 0, 0)
             };
-            Grid.SetRow(footer, 3);
+            Grid.SetRow(footer, 4);
             root.Children.Add(footer);
+
+            RefreshList();
+        }
+
+        private IList<string> GetGroups()
+        {
+            List<string> groups = new List<string>();
+            for (int index = 0; index < _entries.Count; index++)
+            {
+                string group = _entries[index].Group;
+                if (!groups.Contains(group))
+                {
+                    groups.Add(group);
+                }
+            }
+            return groups;
+        }
+
+        private void RefreshList()
+        {
+            if (_list == null || _search == null || _groupFilter == null)
+            {
+                return;
+            }
+
+            string query = _search.Text == null
+                ? String.Empty
+                : _search.Text.Trim();
+            string group = _groupFilter.SelectedIndex <= 0
+                ? String.Empty
+                : _groupFilter.SelectedItem as string;
+            int visible = 0;
+            _list.Items.Clear();
+            for (int index = 0; index < _entries.Count; index++)
+            {
+                F87ProOfficialAssignment entry = _entries[index];
+                if (!String.IsNullOrEmpty(group) &&
+                    !String.Equals(entry.Group, group, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                if (!Matches(entry, query))
+                {
+                    continue;
+                }
+
+                _list.Items.Add(new AssignmentRow(entry));
+                visible++;
+            }
+
+            _resultCount.Text = String.Format(
+                "显示 {0} / {1} 项",
+                visible,
+                _entries.Count);
+        }
+
+        private static bool Matches(
+            F87ProOfficialAssignment entry,
+            string query)
+        {
+            if (String.IsNullOrEmpty(query))
+            {
+                return true;
+            }
+
+            return Contains(entry.Index.ToString(), query) ||
+                Contains(entry.Group, query) ||
+                Contains(entry.Name, query) ||
+                Contains(entry.AssetPath, query) ||
+                Contains(entry.Evidence, query);
+        }
+
+        private static bool Contains(string value, string query)
+        {
+            return value != null &&
+                value.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0;
         }
 
         private static GridViewColumn Column(

@@ -7,11 +7,15 @@ PulseDrive 提供一个只读的“官方键位指派目录”窗口，集中展
 - 指派类别：键盘键、鼠标按键、多媒体、组合键、宏、无功能。
 - 鼠标素材：`ms_backward`、`ms_forward`、`ms_left`、`ms_mid`、`ms_right`。
 - 多媒体素材：`media_play`、`media_bridn`、`media_volinc`、`media_cal`、`media_email`、`media_home`、`media_favor`、`media_mute`、`media_next`、`media_prev`、`media_stop`、`media_computer`、`media_voldec`、`media_briup`。
-- 高级素材：`adv_undo`、`adv_disable`、`adv_zoomin`、`adv_zoomout`、`adv_lock`、`adv_run`、`adv_desktop`、`adv_task`、`adv_closewindow`、`adv_reset`、`adv_sleep`、`adv_wakeup`、`adv_lockall`。
+- 高级素材：`adv_undo`、`adv_disable`、`adv_zoomin`、`adv_zoomout`、`adv_lock`、`adv_run`、`adv_desktop`、`adv_task`、`adv_closewindow`、`adv_reset`、`adv_sleep`、`adv_wakeup`、`adv_lockall`、`adv_aswd`、`adv_lockwin`、`adv_save`。
 - 宏编辑素材：`macico`、`mac_keyup`、`mac_keydn`、`time`、`action1`、`action2`。
 - 录制控件：`record_nr`、`record_ov`、`stop_nr`、`stop_ov`。
 
+目录共 51 项，包括 6 个官方指派类别和 45 个素材文件名。
+
 目录保留官方资源文件名（包括 `media_bridn` 这类原始拼写），不把文件名翻译或推断成设备命令。窗口不会执行映射、采集输入、模拟系统动作或发送 HID。
+
+窗口支持按关键词和分组筛选，并显示当前命中数量；这只是目录检索，不会把素材转换成可执行的设备映射。
 
 ## 证据边界
 

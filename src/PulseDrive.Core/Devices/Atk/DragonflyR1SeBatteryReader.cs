@@ -115,7 +115,8 @@ namespace PulseDrive.Core.Devices.Atk
                    endpoint.UsagePage == 0xFF02 &&
                    endpoint.Usage == Usage &&
                    endpoint.InputReportLength == ReportLength &&
-                   endpoint.OutputReportLength == ReportLength;
+                   endpoint.OutputReportLength == ReportLength &&
+                   endpoint.FeatureReportLength == 0;
         }
 
         private static TimeSpan Remaining(TimeSpan timeout, Stopwatch elapsed)

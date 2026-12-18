@@ -1,0 +1,174 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using PulseDrive.Core.Profiles;
+
+namespace PulseDrive.Core.Tests
+{
+    internal static class F87KeyAssignmentDraftTests
+    {
+        public static void Run(Action<bool, string> assert)
+        {
+            F87KeyAssignmentDraft baseline =
+                F87KeyAssignmentDraft.CreateOfficialBaseline();
+            assert(
+                baseline.KeyAssignments.Count == 87 &&
+                baseline.Fn1Assignments.Count == 87,
+                "F87 assignment baseline contains two complete 87-key layers.");
+            assert(
+                baseline.Get(F87KeyAssignmentLayer.Key, 1).Kind ==
+                    F87KeyAssignmentKind.OfficialRaw &&
+                baseline.Get(F87KeyAssignmentLayer.Key, 1).Value ==
+                    "0x02, 0x1B, 0x00",
+                "F87 KEY baseline preserves the official raw code.");
+            assert(
+                baseline.Get(F87KeyAssignmentLayer.Fn1, 18).IsUnassigned &&
+                baseline.Get(F87KeyAssignmentLayer.Fn1, 1).Value ==
+                    "0x09, 0x01, 0x07000004",
+                "F87 FN1 baseline preserves mapped and missing entries explicitly.");
+
+            bool immutable = false;
+            try
+            {
+                baseline.KeyAssignments[0] =
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.Unassigned,
+                        null);
+            }
+            catch (NotSupportedException)
+            {
+                immutable = true;
+            }
+            assert(
+                immutable,
+                "F87 assignment layers are immutable to callers; edits use Set.");
+
+            baseline.Set(
+                F87KeyAssignmentLayer.Key,
+                1,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "Escape"));
+            baseline.Set(
+                F87KeyAssignmentLayer.Fn1,
+                2,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Chord,
+                    "Ctrl+Alt+Delete"));
+            assert(
+                baseline.Get(F87KeyAssignmentLayer.Key, 1).Value == "Escape" &&
+                baseline.Get(F87KeyAssignmentLayer.Fn1, 2).Kind ==
+                    F87KeyAssignmentKind.Chord,
+                "F87 assignment edits update only the selected layer and key.");
+
+            string json = F87KeyAssignmentDraftCodec.Serialize(baseline);
+            F87KeyAssignmentDraft roundTrip =
+                F87KeyAssignmentDraftCodec.Deserialize(json);
+            assert(
+                roundTrip.Name == baseline.Name &&
+                roundTrip.Get(F87KeyAssignmentLayer.Key, 1).Value == "Escape" &&
+                roundTrip.Get(F87KeyAssignmentLayer.Fn1, 2).Value ==
+                    "Ctrl+Alt+Delete",
+                "F87 assignment drafts round-trip through the private JSON format.");
+
+            bool invalidKeyboardRejected = false;
+            try
+            {
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "NotAKey");
+            }
+            catch (ArgumentException)
+            {
+                invalidKeyboardRejected = true;
+            }
+            assert(
+                invalidKeyboardRejected,
+                "F87 keyboard assignments reject unknown local key names.");
+
+            bool invalidChordRejected = false;
+            try
+            {
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Chord,
+                    "Ctrl+Ctrl");
+            }
+            catch (ArgumentException)
+            {
+                invalidChordRejected = true;
+            }
+            assert(
+                invalidChordRejected,
+                "F87 chord assignments reject duplicate keys.");
+
+            string root = Path.Combine(
+                Path.GetTempPath(),
+                "PulseDrive-f87-assignment-test-" +
+                Guid.NewGuid().ToString("N"));
+            string path = Path.Combine(root, "draft.pdassign");
+            try
+            {
+                F87KeyAssignmentDraftCodec.WriteFile(path, baseline);
+                F87KeyAssignmentDraft fromFile =
+                    F87KeyAssignmentDraftCodec.ReadFile(path);
+                assert(
+                    fromFile.Get(F87KeyAssignmentLayer.Key, 1).Value ==
+                        "Escape",
+                    "F87 assignment drafts use an atomic UTF-8 file format.");
+
+                string invalidKind = json.Replace(
+                    "\"kind\":\"KeyboardKey\"",
+                    "\"kind\":\"FutureKind\"");
+                bool malformedRejected = false;
+                try
+                {
+                    F87KeyAssignmentDraftCodec.Deserialize(invalidKind);
+                }
+                catch (FormatException)
+                {
+                    malformedRejected = true;
+                }
+                assert(
+                    !String.IsNullOrEmpty(json) &&
+                    malformedRejected,
+                    "F87 assignment codec rejects unknown assignment kinds.");
+
+            string numericKind = json.Replace(
+                "\"kind\":\"KeyboardKey\"",
+                "\"kind\":\"1\"");
+            bool numericRejected = false;
+            try
+            {
+                F87KeyAssignmentDraftCodec.Deserialize(numericKind);
+            }
+            catch (FormatException)
+            {
+                numericRejected = true;
+            }
+            assert(
+                numericRejected,
+                "F87 assignment codec rejects numeric enum aliases.");
+            }
+            finally
+            {
+                if (Directory.Exists(root))
+                {
+                    Directory.Delete(root, true);
+                }
+            }
+
+            bool invalidLayerRejected = false;
+            try
+            {
+                baseline.Get((F87KeyAssignmentLayer)99, 1);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                invalidLayerRejected = true;
+            }
+            assert(
+                invalidLayerRejected,
+                "F87 assignment access rejects unknown layers.");
+        }
+    }
+}

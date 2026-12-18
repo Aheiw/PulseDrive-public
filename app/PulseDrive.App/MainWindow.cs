@@ -42,6 +42,7 @@ namespace PulseDrive.App
         private readonly DragonflyR1SeMouseMacroReader _mouseMacroReader;
         private readonly F87ProWirelessBatteryReader _keyboardBattery;
         private readonly F87ProWirelessControlService _keyboardControl;
+        private readonly F87ProWiredReadService _keyboardWiredRead;
         private readonly F87ProfileLibrary _keyboardProfiles;
         private readonly DragonflyR1SeMouseSettingsService _mouseSettings;
         private readonly DragonflyR1SeMouseDpiSettingsService _mouseDpiSettings;
@@ -52,6 +53,7 @@ namespace PulseDrive.App
         private readonly Button _refreshButton;
         private readonly Button _readBatteryButton;
         private readonly Button _readSettingsButton;
+        private readonly Button _readWiredSnapshotButton;
         private readonly Button _applyKeyboardEffectButton;
         private readonly Button _applyKeyboardAllKeysButton;
         private readonly Button _applyKeyboardPerKeyButton;
@@ -115,6 +117,8 @@ namespace PulseDrive.App
         private string _keyboardControlMessage = "尚未读取";
         private DragonflyR1SeDeviceIdentity _mouseIdentity;
         private string _mouseIdentityObservationPath;
+        private DragonflyR1SeDeviceInfo _mouseDeviceInfoObservation;
+        private string _mouseDeviceInfoObservationPath;
         private DragonflyR1SeMouseSettings _mouseSettingsBaseline;
         private string _mouseSettingsObservationPath;
         private bool _mouseSettingsStale;
@@ -129,6 +133,7 @@ namespace PulseDrive.App
         private bool _exitRequested;
         private string _scanError;
         private string _footerMessage = "就绪";
+        private CancellationTokenSource _wiredSnapshotCancellation;
 
         public MainWindow()
         {
@@ -142,6 +147,7 @@ namespace PulseDrive.App
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "PulseDrive",
                     "backups"));
+            _keyboardWiredRead = new F87ProWiredReadService(_transport);
             _keyboardProfiles = new F87ProfileLibrary(
                 Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -193,6 +199,10 @@ namespace PulseDrive.App
             {
                 if (_busy)
                 {
+                    if (CancelWiredSnapshotIfRunning())
+                    {
+                        return;
+                    }
                     SetFooterMessage("设备操作结束后才能退出");
                     return;
                 }
@@ -327,11 +337,31 @@ namespace PulseDrive.App
             Grid.SetColumn(heading, 0);
             header.Children.Add(heading);
 
+            StackPanel headerActions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Top
+            };
             _refreshButton = CreateActionButton("刷新设备", AccentBrush, WhiteBrush);
             _refreshButton.Margin = new Thickness(12, 2, 0, 0);
             _refreshButton.Click += async delegate { await RefreshDevicesAsync(); };
-            Grid.SetColumn(_refreshButton, 1);
-            header.Children.Add(_refreshButton);
+            headerActions.Children.Add(_refreshButton);
+            Button diagnosticsButton = CreateActionButton(
+                "诊断与证据",
+                WhiteBrush,
+                AccentBrush);
+            diagnosticsButton.Margin = new Thickness(8, 2, 0, 0);
+            diagnosticsButton.BorderBrush = BorderColorBrush;
+            diagnosticsButton.BorderThickness = new Thickness(1);
+            diagnosticsButton.ToolTip =
+                "查看当前 HID 端点和已验证只读观测；导出内容会脱敏设备路径";
+            diagnosticsButton.Click += delegate
+            {
+                ShowDiagnostics();
+            };
+            headerActions.Children.Add(diagnosticsButton);
+            Grid.SetColumn(headerActions, 1);
+            header.Children.Add(headerActions);
 
             Border statusRow = new Border
             {
@@ -424,6 +454,19 @@ namespace PulseDrive.App
             _readSettingsButton.BorderThickness = new Thickness(1);
             _readSettingsButton.Click += async delegate { await ReadKeyboardSettingsAsync(); };
             readActions.Children.Add(_readSettingsButton);
+
+            _readWiredSnapshotButton = CreateActionButton(
+                "读取有线快照",
+                WhiteBrush,
+                AccentBrush);
+            _readWiredSnapshotButton.Margin = new Thickness(8, 0, 0, 0);
+            _readWiredSnapshotButton.BorderBrush = BorderColorBrush;
+            _readWiredSnapshotButton.BorderThickness = new Thickness(1);
+            _readWiredSnapshotButton.ToolTip =
+                "只读取型号指纹、灯效块、RGB 表和四层键位；不保存或写入";
+            _readWiredSnapshotButton.Click +=
+                async delegate { await ReadWiredKeyboardSnapshotAsync(); };
+            readActions.Children.Add(_readWiredSnapshotButton);
             Grid.SetColumn(readActions, 1);
             batteryPanel.Children.Add(readActions);
             contentPanel.Children.Add(batteryPanel);
@@ -498,6 +541,26 @@ namespace PulseDrive.App
                 window.ShowDialog();
             };
             _keyboardSettingsPanel.Children.Add(assignmentCatalogButton);
+            Button assignmentDraftButton = CreateActionButton(
+                "键位指派草稿",
+                WhiteBrush,
+                AccentBrush);
+            assignmentDraftButton.BorderBrush = BorderColorBrush;
+            assignmentDraftButton.BorderThickness = new Thickness(1);
+            assignmentDraftButton.HorizontalAlignment = HorizontalAlignment.Left;
+            assignmentDraftButton.Margin = new Thickness(0, 0, 0, 8);
+            assignmentDraftButton.ToolTip =
+                "离线编辑 KEY / FN1 键位草稿；不会写入键盘";
+            assignmentDraftButton.Click += delegate
+            {
+                F87ProAssignmentDraftWindow window =
+                    new F87ProAssignmentDraftWindow
+                    {
+                        Owner = this
+                    };
+                window.ShowDialog();
+            };
+            _keyboardSettingsPanel.Children.Add(assignmentDraftButton);
             Button keyboardMacroButton = CreateActionButton("本地宏库", WhiteBrush, AccentBrush);
             keyboardMacroButton.BorderBrush = BorderColorBrush;
             keyboardMacroButton.BorderThickness = new Thickness(1);
@@ -532,33 +595,31 @@ namespace PulseDrive.App
             }
 
             _keyboardEffect = new ComboBox { MinWidth = 320, Height = 32 };
-            IList<F87ProOfficialLightingOption> officialLighting =
-                F87ProOfficialLightingCatalog.All;
             for (int effectId = 0; effectId <= 18; effectId++)
             {
                 bool supported = effectId == 0 ||
                     F87ProWirelessControlCodec.IsSupportedEffect(effectId);
-                F87ProOfficialLightingOption officialOption =
-                    effectId == 0
-                        ? officialLighting[19]
-                        : officialLighting[effectId - 1];
+                IList<F87ProOfficialLightingOption> officialMatches =
+                    F87ProOfficialLightingCatalog.FindByEffectId(effectId);
                 _keyboardEffect.Items.Add(new ComboBoxItem
                 {
                     Content = String.Format(
                         CultureInfo.InvariantCulture,
-                        "候选值 {0} · 官方目录参考第 {1} 项：{2}{3}",
-                        effectId,
-                        officialOption.Index,
-                        officialOption.Name,
+                        "{0}{1}",
+                        FormatProtocolEffectLabel(
+                            effectId,
+                            officialMatches),
                         supported ? String.Empty : "（协议待核对）"),
                     Tag = effectId,
                     IsEnabled = supported,
-                    ToolTip = "名称按官方灯效列表顺序展示；无线参数字段映射尚未完全确认"
+                    ToolTip = officialMatches.Count == 0
+                        ? "当前无线候选值没有静态 LedOpt 同值项；不能从官方目录推断名称"
+                        : "官方 effect 列仅作静态对照，不能证明它就是无线帧字段"
                 });
             }
             _keyboardEffect.Items.Add(new ComboBoxItem
             {
-                Content = "候选值 21 · 官方目录参考第 19 项：自定义模式（逐键配色）",
+                Content = "候选值 21 · 官方自定义模式（字段不同，映射未确认）",
                 Tag = F87ProWirelessControlCodec.CustomEffectId,
                 IsEnabled = false,
                 ToolTip = "通过“逐键配色”入口编辑；设备字段映射仍待真机验证"
@@ -609,9 +670,8 @@ namespace PulseDrive.App
             AddSettingsControlRow(keyboardSettingsRows, 6, "按键防抖", _keyboardDebounce);
             _keyboardSettingsPanel.Children.Add(keyboardSettingsRows);
 
-            StackPanel keyboardLightActions = new StackPanel
+            WrapPanel keyboardLightActions = new WrapPanel
             {
-                Orientation = Orientation.Horizontal,
                 Margin = new Thickness(150, 8, 0, 0)
             };
             _applyKeyboardEffectButton = CreateActionButton("应用灯效", AccentBrush, WhiteBrush);
@@ -789,7 +849,7 @@ namespace PulseDrive.App
             Grid mouseSettingsRows = new Grid();
             mouseSettingsRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
             mouseSettingsRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            for (int row = 0; row < 3; row++)
+            for (int row = 0; row < 4; row++)
             {
                 mouseSettingsRows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             }
@@ -811,11 +871,19 @@ namespace PulseDrive.App
             AddSettingsControlRow(mouseSettingsRows, 0, "回报率", _mouseReportRate);
             AddSettingsControlRow(mouseSettingsRows, 1, "当前 DPI 档位", _mouseDpiStage);
             AddSettingsControlRow(mouseSettingsRows, 2, "按键防抖", _mouseDebounce);
+
+            TextBlock mousePerformanceNotice = new TextBlock
+            {
+                Text = "Motion Sync、直线修正、波纹控制：官方功能已确认，设备字段映射待核实，暂不开放写入",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = WarningBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            AddSettingsControlRow(mouseSettingsRows, 3, "其他性能项", mousePerformanceNotice);
             _mouseSettingsPanel.Children.Add(mouseSettingsRows);
 
-            StackPanel mouseSettingActions = new StackPanel
+            WrapPanel mouseSettingActions = new WrapPanel
             {
-                Orientation = Orientation.Horizontal,
                 Margin = new Thickness(160, 8, 0, 0)
             };
             _readMouseSettingsButton = CreateActionButton("读取设备参数", WhiteBrush, AccentBrush);
@@ -836,6 +904,25 @@ namespace PulseDrive.App
             _readMouseMacrosButton.BorderThickness = new Thickness(1);
             _readMouseMacrosButton.Click += async delegate { await ReadMouseMacrosAsync(); };
             mouseSettingActions.Children.Add(_readMouseMacrosButton);
+            Button mouseFeatureCatalogButton = CreateActionButton(
+                "官方能力目录",
+                WhiteBrush,
+                AccentBrush);
+            mouseFeatureCatalogButton.Margin = new Thickness(8, 0, 0, 0);
+            mouseFeatureCatalogButton.BorderBrush = BorderColorBrush;
+            mouseFeatureCatalogButton.BorderThickness = new Thickness(1);
+            mouseFeatureCatalogButton.ToolTip =
+                "只读查看 ATK HUB 官方能力与当前复刻边界";
+            mouseFeatureCatalogButton.Click += delegate
+            {
+                AtkOfficialFeatureCatalogWindow window =
+                    new AtkOfficialFeatureCatalogWindow
+                    {
+                        Owner = this
+                    };
+                window.ShowDialog();
+            };
+            mouseSettingActions.Children.Add(mouseFeatureCatalogButton);
             _applyMouseSettingsButton = CreateActionButton("应用设备参数", AccentBrush, WhiteBrush);
             _applyMouseSettingsButton.Margin = new Thickness(8, 0, 0, 0);
             _applyMouseSettingsButton.Click += async delegate { await ApplyMouseSettingsAsync(); };
@@ -929,6 +1016,11 @@ namespace PulseDrive.App
             {
                 if (_busy)
                 {
+                    if (CancelWiredSnapshotIfRunning())
+                    {
+                        eventArgs.Cancel = true;
+                        return;
+                    }
                     eventArgs.Cancel = true;
                     SetFooterMessage("设备操作结束后才能关闭");
                     return;
@@ -1086,7 +1178,7 @@ namespace PulseDrive.App
             Grid grid,
             int row,
             string label,
-            Control control)
+            UIElement control)
         {
             TextBlock labelBlock = new TextBlock
             {
@@ -1103,6 +1195,35 @@ namespace PulseDrive.App
             grid.Children.Add(control);
         }
 
+        private void ShowDiagnostics()
+        {
+            PulseDriveDiagnosticsWindow window =
+                new PulseDriveDiagnosticsWindow(
+                    _endpoints,
+                    _lastScan,
+                    _scanError,
+                    _mouseObservation,
+                    _mouseObservationPath,
+                    _keyboardObservation,
+                    _keyboardObservationPath,
+                    _mouseIdentity,
+                    _mouseIdentityObservationPath,
+                    _mouseDeviceInfoObservation,
+                    _mouseDeviceInfoObservationPath,
+                    _mouseSettingsBaseline,
+                    _mouseSettingsObservationPath,
+                    _mouseSettingsStale,
+                    _mouseSettingsMessage,
+                    _keyboardSettingsBaseline,
+                    _settingsObservationPath,
+                    _keyboardSettingsStale,
+                    _settingsObservationMessage)
+                {
+                    Owner = this
+                };
+            window.ShowDialog();
+        }
+
         private void SelectDevice(DeviceFamily device)
         {
             _selectedDevice = device;
@@ -1111,8 +1232,13 @@ namespace PulseDrive.App
             int count = device == DeviceFamily.AulaF87Pro
                 ? GetKeyboardCandidates().Count
                 : GetMouseBatteryCandidates().Count;
+            bool wiredKeyboardDetected = device == DeviceFamily.AulaF87Pro &&
+                count == 0 &&
+                GetWiredKeyboardEvidenceCandidates().Count > 0;
             SetFooterMessage(_scanError == null
-                ? String.Format("{0} 个匹配接口", count)
+                ? wiredKeyboardDetected
+                    ? "发现有线键盘 · 设备协议待核对"
+                    : String.Format("{0} 个匹配接口", count)
                 : "扫描失败：" + _scanError);
         }
 
@@ -1133,13 +1259,21 @@ namespace PulseDrive.App
             _desktopShell.UpdateBattery(_mouseObservation, _keyboardObservation);
             bool keyboard = _selectedDevice == DeviceFamily.AulaF87Pro;
             List<HidEndpoint> candidates = keyboard ? GetKeyboardCandidates() : GetMouseBatteryCandidates();
+            List<HidEndpoint> wiredKeyboardEvidence = keyboard
+                ? GetWiredKeyboardEvidenceCandidates()
+                : new List<HidEndpoint>();
+            List<HidEndpoint> wiredFeatureCandidates = keyboard
+                ? GetWiredKeyboardFeatureCandidates()
+                : new List<HidEndpoint>();
             List<HidEndpoint> mouseSettingsCandidates = GetMouseCandidates();
             _pageTitle.Text = keyboard ? "狼蛛 AULA F87 Pro" : "ATK 蜻蜓 R1 SE 长续航版";
             _pageSubtitle.Text = keyboard
-                ? "无线状态与候选配置控制"
+                ? "无线候选控制 · USB 有线只读快照"
                 : "电量与候选板载参数";
             _readBatteryButton.Visibility = Visibility.Visible;
             _readSettingsButton.Visibility = keyboard ? Visibility.Visible : Visibility.Collapsed;
+            _readWiredSnapshotButton.Visibility =
+                keyboard ? Visibility.Visible : Visibility.Collapsed;
             _settingsInfo.Visibility = keyboard ? Visibility.Visible : Visibility.Collapsed;
             _keyboardSettingsPanel.Visibility = keyboard ? Visibility.Visible : Visibility.Collapsed;
             _mouseSettingsPanel.Visibility = keyboard ? Visibility.Collapsed : Visibility.Visible;
@@ -1149,6 +1283,20 @@ namespace PulseDrive.App
             _readSettingsButton.IsEnabled =
                 keyboard && !_busy && _scanError == null && candidates.Count == 1;
             _readSettingsButton.ToolTip = GetSettingsButtonHelp(candidates.Count);
+            _readWiredSnapshotButton.IsEnabled =
+                keyboard &&
+                !_busy &&
+                _scanError == null &&
+                wiredFeatureCandidates.Count == 1;
+            _readWiredSnapshotButton.ToolTip = _busy
+                ? "设备操作进行中"
+                : _scanError != null
+                    ? "扫描失败，请刷新设备后再读取"
+                    : wiredFeatureCandidates.Count == 0
+                        ? "需要唯一的 258A:010C、FF00:0001、520 字节 Feature 接口"
+                        : wiredFeatureCandidates.Count > 1
+                            ? "发现多个有线 Feature 接口，为避免选错设备已禁用读取"
+                            : "只读型号指纹、灯效块、RGB 表和四层键位；不保存或写入";
             bool keyboardBaselineMatches =
                 _keyboardSettingsBaseline != null &&
                 !_keyboardSettingsStale &&
@@ -1248,7 +1396,7 @@ namespace PulseDrive.App
                     StringComparison.OrdinalIgnoreCase);
             bool mouseIdentityMatches =
                 _mouseIdentity != null &&
-                _mouseIdentity.Model == DragonflyR1SeModel.R1Se &&
+                DragonflyR1SeIdentityCodec.IsSupportedSettingsIdentity(_mouseIdentity) &&
                 mouseSettingsCandidates.Count == 1 &&
                 String.Equals(
                     _mouseIdentityObservationPath,
@@ -1256,6 +1404,7 @@ namespace PulseDrive.App
                     StringComparison.OrdinalIgnoreCase);
             bool mouseMacroEndpointMatches =
                 mouseIdentityMatches &&
+                _mouseIdentity.Model == DragonflyR1SeModel.R1Se &&
                 mouseSettingsCandidates.Count == 1 &&
                 mouseSettingsCandidates[0].ProductId == 0xF58F;
             bool mouseDpiEndpointAvailable =
@@ -1307,7 +1456,7 @@ namespace PulseDrive.App
                 : mouseSettingsEditable
                     ? "写入前会复核设备参数，并在本地保存恢复备份"
                     : mouseBaselineMatches
-                        ? "当前接口未匹配 R1 SE 候选身份，设置写入已禁用"
+                    ? "当前接口未匹配 R1 SE / R1 SE+ 候选身份，设置写入已禁用"
                         : "请先从唯一匹配接口读取设备参数";
             _mouseSettingsStatus.Text = _mouseSettingsStale && _mouseSettingsBaseline != null
                 ? "上次读取已过期 · " + _mouseSettingsMessage
@@ -1320,6 +1469,11 @@ namespace PulseDrive.App
                     : MutedBrush;
             _deviceStatus.Text = CandidateStatus(candidates.Count);
             _deviceStatus.Foreground = candidates.Count > 0 ? AccentBrush : MutedBrush;
+            if (keyboard && candidates.Count == 0 && wiredKeyboardEvidence.Count > 0)
+            {
+                _deviceStatus.Text = "已发现有线设备 · 协议待核对";
+                _deviceStatus.Foreground = WarningBrush;
+            }
             if (_scanError != null)
             {
                 _deviceStatus.Text = "扫描失败";
@@ -1327,9 +1481,13 @@ namespace PulseDrive.App
             }
             _connectionValue.Text = _scanError != null
                 ? "扫描失败 · 设备状态未知"
+                : keyboard && candidates.Count == 0 && wiredKeyboardEvidence.Count > 0
+                    ? "USB 有线设备已发现 · 设备协议待核对"
                 : GetConnectionDescription(keyboard, candidates);
             _interfaceValue.Text = _scanError != null
                 ? "扫描结果不可用"
+                : keyboard && candidates.Count == 0 && wiredKeyboardEvidence.Count > 0
+                    ? FormatCandidateEndpoints(wiredKeyboardEvidence)
                 : FormatCandidateEndpoints(candidates);
 
             BatteryObservation selectedObservation = keyboard ? _keyboardObservation : _mouseObservation;
@@ -1510,7 +1668,8 @@ namespace PulseDrive.App
                 return;
             }
 
-            _keyboardObservationPath = candidates[0].DevicePath;
+            HidEndpoint endpoint = candidates[0];
+            string requestedPath = endpoint.DevicePath;
             SetFooterMessage("正在读取");
             SetBusy(true);
             _batteryStatus.Text = "正在读取";
@@ -1518,10 +1677,16 @@ namespace PulseDrive.App
             try
             {
                 BatteryObservation next = await _keyboardBattery.ReadAsync(
-                    candidates[0],
+                    endpoint,
                     TimeSpan.FromMilliseconds(1800),
                     CancellationToken.None);
-                _keyboardObservation = PreserveLastKnownBattery(_keyboardObservation, next);
+                _keyboardObservation =
+                    BatteryObservationPolicy.PreserveLastKnownForEndpoint(
+                        _keyboardObservation,
+                        _keyboardObservationPath,
+                        requestedPath,
+                        next);
+                _keyboardObservationPath = requestedPath;
                 ShowBattery(_keyboardObservation);
                 SetFooterMessage(_keyboardObservation.Freshness == BatteryFreshness.Fresh
                     ? "读取完成"
@@ -1537,7 +1702,13 @@ namespace PulseDrive.App
                     DeviceFamily.AulaF87Pro,
                     DateTimeOffset.UtcNow,
                     error.GetType().Name);
-                _keyboardObservation = PreserveLastKnownBattery(_keyboardObservation, unknown);
+                _keyboardObservation =
+                    BatteryObservationPolicy.PreserveLastKnownForEndpoint(
+                        _keyboardObservation,
+                        _keyboardObservationPath,
+                        requestedPath,
+                        unknown);
+                _keyboardObservationPath = requestedPath;
                 ShowBattery(_keyboardObservation);
                 SetFooterMessage(error.Message);
             }
@@ -1556,7 +1727,8 @@ namespace PulseDrive.App
                 return;
             }
 
-            _mouseObservationPath = candidates[0].DevicePath;
+            HidEndpoint endpoint = candidates[0];
+            string requestedPath = endpoint.DevicePath;
             SetFooterMessage("正在读取鼠标电量");
             SetBusy(true);
             _batteryStatus.Text = "正在读取";
@@ -1564,10 +1736,16 @@ namespace PulseDrive.App
             try
             {
                 BatteryObservation next = await _mouseBattery.ReadAsync(
-                    candidates[0],
+                    endpoint,
                     TimeSpan.FromMilliseconds(1800),
                     CancellationToken.None);
-                _mouseObservation = PreserveLastKnownBattery(_mouseObservation, next);
+                _mouseObservation =
+                    BatteryObservationPolicy.PreserveLastKnownForEndpoint(
+                        _mouseObservation,
+                        _mouseObservationPath,
+                        requestedPath,
+                        next);
+                _mouseObservationPath = requestedPath;
                 ShowBattery(_mouseObservation);
                 SetFooterMessage(_mouseObservation.Freshness == BatteryFreshness.Fresh
                     ? "鼠标电量读取完成"
@@ -1581,7 +1759,13 @@ namespace PulseDrive.App
                     DeviceFamily.DragonflyR1Se,
                     DateTimeOffset.UtcNow,
                     error.GetType().Name);
-                _mouseObservation = PreserveLastKnownBattery(_mouseObservation, unknown);
+                _mouseObservation =
+                    BatteryObservationPolicy.PreserveLastKnownForEndpoint(
+                        _mouseObservation,
+                        _mouseObservationPath,
+                        requestedPath,
+                        unknown);
+                _mouseObservationPath = requestedPath;
                 ShowBattery(_mouseObservation);
                 SetFooterMessage("鼠标电量读取失败");
             }
@@ -1590,6 +1774,105 @@ namespace PulseDrive.App
                 SetBusy(false);
                 UpdateSelectedDevice();
             }
+        }
+
+        private async System.Threading.Tasks.Task ReadWiredKeyboardSnapshotAsync()
+        {
+            List<HidEndpoint> candidates = GetWiredKeyboardFeatureCandidates();
+            if (_busy ||
+                _scanError != null ||
+                candidates.Count != 1)
+            {
+                return;
+            }
+
+            MessageBoxResult confirmation = MessageBox.Show(
+                this,
+                "此候选协议尚未在目标键盘验证。操作会通过 SetFeatureReport 发送社区逆向资料中的 Get 请求，再读取指纹、灯效、RGB 和四层键位回包；未知固件可能有未预期反应。不会发送配置/固件写入命令，读取内容只在窗口显示，不自动保存或导出。仍要继续？",
+                "确认读取有线键盘",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information);
+            if (confirmation != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            SetFooterMessage("正在读取有线键盘快照");
+            SetBusy(true);
+            CancellationTokenSource cancellation = new CancellationTokenSource();
+            _wiredSnapshotCancellation = cancellation;
+            F87ProWiredReadSnapshot snapshot;
+            try
+            {
+                snapshot = await _keyboardWiredRead.ReadAsync(
+                    candidates[0],
+                    TimeSpan.FromSeconds(20),
+                    cancellation.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                SetFooterMessage("有线键盘快照读取已取消");
+                return;
+            }
+            catch (Exception error)
+            {
+                SetFooterMessage(
+                    "有线键盘快照读取失败 · " + error.GetType().Name);
+                MessageBox.Show(
+                    this,
+                    "候选快照读取失败：" + error.GetType().Name +
+                    "。不会自动重试；读取期间可能已发送社区候选 Get 请求，但没有发送配置或固件写入命令。",
+                    "F87 Pro 有线快照",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+            finally
+            {
+                if (Object.ReferenceEquals(
+                    _wiredSnapshotCancellation,
+                    cancellation))
+                {
+                    _wiredSnapshotCancellation = null;
+                }
+                cancellation.Dispose();
+                SetBusy(false);
+                UpdateSelectedDevice();
+                if (_exitRequested)
+                {
+                    DispatcherOperation pendingClose = Dispatcher.BeginInvoke(
+                        new Action(Close),
+                        DispatcherPriority.Background);
+                }
+            }
+
+            F87ProWiredSnapshotWindow window =
+                new F87ProWiredSnapshotWindow(snapshot)
+                {
+                    Owner = this
+                };
+            window.ShowDialog();
+            SetFooterMessage("有线键盘只读快照已显示 · 未保存");
+        }
+
+        private bool CancelWiredSnapshotIfRunning()
+        {
+            CancellationTokenSource cancellation = _wiredSnapshotCancellation;
+            if (cancellation == null)
+            {
+                return false;
+            }
+
+            try
+            {
+                cancellation.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                return false;
+            }
+            SetFooterMessage("正在取消有线键盘快照读取");
+            return true;
         }
 
         private async System.Threading.Tasks.Task ReadKeyboardSettingsAsync()
@@ -2278,6 +2561,36 @@ namespace PulseDrive.App
             return effectItem == null ? -1 : (int)effectItem.Tag;
         }
 
+        private static string FormatProtocolEffectLabel(
+            int effectId,
+            IList<F87ProOfficialLightingOption> officialMatches)
+        {
+            if (officialMatches == null || officialMatches.Count == 0)
+            {
+                return String.Format(
+                    CultureInfo.InvariantCulture,
+                    "协议候选值 {0} · 官方 LedOpt 映射未确认",
+                    effectId);
+            }
+
+            List<string> names = new List<string>(officialMatches.Count);
+            for (int index = 0; index < officialMatches.Count; index++)
+            {
+                names.Add(
+                    String.Format(
+                        CultureInfo.InvariantCulture,
+                        "第 {0} 项 {1}",
+                        officialMatches[index].Index,
+                        officialMatches[index].Name));
+            }
+
+            return String.Format(
+                CultureInfo.InvariantCulture,
+                "协议候选值 {0} · 官方 effect 同值：{1}（映射未确认）",
+                effectId,
+                String.Join(" / ", names.ToArray()));
+        }
+
         private F87ProfileLibraryEntry SelectedKeyboardProfile()
         {
             F87ProfileLibraryEntry entry = SelectedKeyboardProfileEntry();
@@ -2473,6 +2786,8 @@ namespace PulseDrive.App
             _mouseSettingsBaseline = null;
             _mouseIdentity = null;
             _mouseIdentityObservationPath = null;
+            _mouseDeviceInfoObservation = null;
+            _mouseDeviceInfoObservationPath = null;
             _mouseSettingsMessage = "正在读取参数";
             _mouseIdentityStatus.Text = "正在读取只读型号身份";
             _mouseIdentityStatus.Foreground = MutedBrush;
@@ -2499,6 +2814,7 @@ namespace PulseDrive.App
                 {
                     _mouseIdentityStatus.Text =
                         "型号身份未确认 · " + identityError.GetType().Name +
+                        " · " + identityError.Message +
                         " · 参数可读取，写入保持禁用";
                     _mouseIdentityStatus.Foreground = MutedBrush;
                 }
@@ -2509,16 +2825,22 @@ namespace PulseDrive.App
                         endpoint,
                         TimeSpan.FromSeconds(3),
                         CancellationToken.None);
+                    _mouseDeviceInfoObservation = info;
+                    _mouseDeviceInfoObservationPath = endpoint.DevicePath;
                     _mouseDeviceInfoStatus.Text = String.Format(
-                        "只读信息 · 固件 {0} · 当前档案索引 0x{1:X2}（原始值）",
+                        "只读信息 · 固件 {0} · 当前档案索引 0x{1:X2}（原始值） · " +
+                        "版本状态 0x{2:X2} · 档案状态 0x{3:X2}（均为原始值）",
                         info.FirmwareVersion,
-                        info.CurrentConfigIndex);
+                        info.CurrentConfigIndex,
+                        info.FirmwareRawStatusCode,
+                        info.CurrentConfigRawStatusCode);
                     _mouseDeviceInfoStatus.Foreground = AccentBrush;
                 }
                 catch (Exception infoError)
                 {
                     _mouseDeviceInfoStatus.Text =
-                        "固件/档案信息未读取 · " + infoError.GetType().Name;
+                        "固件/档案信息未读取 · " + infoError.GetType().Name +
+                        " · " + infoError.Message;
                     _mouseDeviceInfoStatus.Foreground = MutedBrush;
                 }
 
@@ -2537,7 +2859,8 @@ namespace PulseDrive.App
             {
                 _mouseSettingsBaseline = null;
                 _mouseSettingsStale = true;
-                _mouseSettingsMessage = "读取失败 · " + error.GetType().Name;
+                _mouseSettingsMessage =
+                    "读取失败 · " + error.GetType().Name + " · " + error.Message;
                 SetFooterMessage("鼠标参数读取失败");
             }
             finally
@@ -2560,7 +2883,7 @@ namespace PulseDrive.App
                         " · 官方型号表映射，设备回包未作本机验证";
                 case DragonflyR1SeModel.R1SePlus:
                     return "型号候选：R1 SE+ · " + ids +
-                        " · 官方型号表映射，与当前目标不同";
+                        " · 官方型号表映射，设备回包未作本机验证";
                 default:
                     return "设备身份未知 · " + ids +
                         " · 不据此开放型号专属功能";
@@ -2730,7 +3053,7 @@ namespace PulseDrive.App
                 _mouseSettingsBaseline == null ||
                 _mouseSettingsStale ||
                 _mouseIdentity == null ||
-                _mouseIdentity.Model != DragonflyR1SeModel.R1Se ||
+                !DragonflyR1SeIdentityCodec.IsSupportedSettingsIdentity(_mouseIdentity) ||
                 !String.Equals(
                     _mouseIdentityObservationPath,
                     candidates[0].DevicePath,
@@ -2856,11 +3179,25 @@ namespace PulseDrive.App
             {
                 _batteryValue.Text = "--%";
                 _batteryValue.Foreground = TextBrush;
-                _batteryStatus.Text = observation.Detail.IndexOf(
+                bool timedOut = observation.Detail.IndexOf(
                     "timed out",
-                    StringComparison.OrdinalIgnoreCase) >= 0
-                    ? "查询超时"
-                    : "电量未知";
+                    StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!timedOut)
+                {
+                    _batteryStatus.Text = "电量未知";
+                }
+                else if (observation.Device == DeviceFamily.DragonflyR1Se)
+                {
+                    _batteryStatus.Text = "可能休眠，移动鼠标后刷新";
+                }
+                else if (observation.Device == DeviceFamily.AulaF87Pro)
+                {
+                    _batteryStatus.Text = "可能休眠，按键唤醒后刷新";
+                }
+                else
+                {
+                    _batteryStatus.Text = "查询超时";
+                }
                 _batteryStatus.Foreground = WarningBrush;
             }
         }
@@ -2895,28 +3232,6 @@ namespace PulseDrive.App
                 _mouseObservation.IsCharging,
                 _mouseObservation.ObservedAtUtc,
                 reason);
-        }
-
-        private static BatteryObservation PreserveLastKnownBattery(
-            BatteryObservation previous,
-            BatteryObservation latest)
-        {
-            if (latest == null ||
-                latest.Freshness != BatteryFreshness.Unknown ||
-                previous == null ||
-                !previous.Percent.HasValue ||
-                (previous.Freshness != BatteryFreshness.Fresh &&
-                 previous.Freshness != BatteryFreshness.Stale))
-            {
-                return latest;
-            }
-
-            return BatteryObservation.Stale(
-                previous.Device,
-                previous.Percent.Value,
-                previous.IsCharging,
-                previous.ObservedAtUtc,
-                latest.Detail);
         }
 
         private string GetBatteryButtonHelp(int candidateCount)
@@ -2965,12 +3280,27 @@ namespace PulseDrive.App
         {
             return _endpoints.Where(delegate(HidEndpoint endpoint)
             {
-                return endpoint.VendorId == 0x3554 &&
-                       endpoint.ProductId == 0xFA09 &&
-                       endpoint.UsagePage == 0xFF02 &&
-                       endpoint.Usage == 0x0002 &&
-                       endpoint.InputReportLength == 20 &&
-                       endpoint.OutputReportLength == 20;
+                return F87ProConnectionClassifier.IsWirelessReceiverEndpoint(endpoint);
+            }).ToList();
+        }
+
+        private List<HidEndpoint> GetWiredKeyboardEvidenceCandidates()
+        {
+            return _endpoints.Where(delegate(HidEndpoint endpoint)
+            {
+                return F87ProConnectionClassifier.IsWiredKeyboardEvidenceEndpoint(endpoint);
+            }).ToList();
+        }
+
+        private List<HidEndpoint> GetWiredKeyboardFeatureCandidates()
+        {
+            return _endpoints.Where(delegate(HidEndpoint endpoint)
+            {
+                return F87ProConnectionClassifier.IsWiredKeyboardEvidenceEndpoint(endpoint) &&
+                       endpoint.UsagePage == 0xFF00 &&
+                       endpoint.Usage == 0x0001 &&
+                       endpoint.FeatureReportLength ==
+                           F87ProWiredFeatureCodec.FullRequestLength;
             }).ToList();
         }
 

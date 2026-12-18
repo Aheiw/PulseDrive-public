@@ -91,7 +91,16 @@ namespace PulseDrive.Core.Devices.Aula
                     "当前官方资料没有证明目标型号的驱动行为"),
                 Feature(16, "键位指派", "官方指派类别与素材目录",
                     "本机离线", "只读证据已实现",
-                    "Text.xml 确认指派类别，skins 清单保留原始素材名；不执行映射")
+                    "Text.xml 确认指派类别，skins 清单保留原始素材名；不执行映射"),
+                Feature(17, "有线候选读取", "指纹、灯效、RGB 与四层键位快照",
+                    "USB 有线 258A:010C", "候选读取待真机",
+                    "社区逆向候选；通过 SetFeatureReport 发送 Get 请求，回包与目标设备尚未验证；配置/固件写入未开放"),
+                Feature(18, "无线候选读取", "电量与充电状态",
+                    "2.4G 3554:FA09", "候选读取待真机",
+                    "官方 UI 有电量入口；读取字段和 20 字节报文来自社区逆向候选，本机目标设备尚无有效回包；不自动重试"),
+                Feature(19, "无线候选读取", "配置快照与已知参数展示",
+                    "2.4G 3554:FA09", "候选读取待真机",
+                    "官方 UI 有配置入口；10 帧快照和字段解码来自社区逆向候选，本机目标设备尚无有效回包；相关候选写入见第 10 项")
             };
 
             Validate(features);
@@ -118,10 +127,10 @@ namespace PulseDrive.Core.Devices.Aula
         private static void Validate(
             IList<F87ProOfficialFeature> features)
         {
-            if (features == null || features.Count != 16)
+            if (features == null || features.Count != 19)
             {
                 throw new FormatException(
-                    "The F87 official feature catalog must contain 16 entries.");
+                    "The F87 official feature catalog must contain 19 entries.");
             }
 
             for (int index = 0; index < features.Count; index++)

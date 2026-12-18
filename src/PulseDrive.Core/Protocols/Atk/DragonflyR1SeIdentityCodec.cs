@@ -49,6 +49,20 @@ namespace PulseDrive.Core.Protocols.Atk
         private const byte IdentityCommand = 0x10;
         private const int ChecksumTarget = 0x55;
 
+        public static bool IsSupportedSettingsIdentity(
+            DragonflyR1SeDeviceIdentity identity)
+        {
+            // MID 0x74 is retained as a community-only diagnostic mapping,
+            // but is not authorized for settings writes until officially
+            // confirmed for this device family.
+            return identity != null &&
+                   identity.Cid == 0x02 &&
+                   (identity.Mid == 0x1D ||
+                    identity.Mid == 0x1E ||
+                    identity.Mid == 0x1F ||
+                    identity.Mid == 0x20);
+        }
+
         public static byte[] CreateReadRequest()
         {
             byte[] report = new byte[ReportLength];

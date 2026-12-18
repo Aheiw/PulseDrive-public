@@ -1,8 +1,6 @@
 # F87 Pro Keyboard Layout Viewer
 
-The offline viewer uses the `KEY` and `FN1` sections from the local AULA F87 Pro driver file:
-
-`D:\备份\F87 PRO\Dev\kb\F87PRO\KB.ini`
+The offline viewer uses the `KEY` and `FN1` sections from the supplied AULA F87 Pro `KB.ini` reference file.
 
 The source identifies the F87 Pro, wired `258A:010C`, wireless `3554:FA09`, firmware profile `Fw=24`, and `MatrixLen=128`. The embedded table contains all 87 `KEY` entries and the 37 explicit `FN1` entries from that file. Key labels are the adjacent vendor comments; positions, code bytes, LED indices, and FN1 values are retained as supplied.
 

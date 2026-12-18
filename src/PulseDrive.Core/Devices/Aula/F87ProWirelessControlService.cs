@@ -439,6 +439,15 @@ namespace PulseDrive.Core.Devices.Aula
                     }
                 }
 
+                // A cancelled transaction is still a transaction: finish the
+                // best-effort restore first, then preserve cancellation when
+                // the readable configuration is known to be back in place.
+                if (rollbackComplete &&
+                    operationError is OperationCanceledException)
+                {
+                    throw operationError;
+                }
+
                 throw new F87WirelessApplyException(
                     operationError,
                     rollbackComplete,

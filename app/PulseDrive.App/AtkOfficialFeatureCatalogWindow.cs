@@ -23,6 +23,7 @@ namespace PulseDrive.App
         private readonly ComboBox _groupFilter;
         private readonly ComboBox _statusFilter;
         private readonly TextBlock _resultCount;
+        private GridViewColumn _evidenceColumn;
 
         internal AtkOfficialFeatureCatalogWindow()
         {
@@ -201,8 +202,11 @@ namespace PulseDrive.App
             view.Columns.Add(Column("官方能力", "Name", 210));
             view.Columns.Add(Column("连接方式", "Connection", 128));
             view.Columns.Add(Column("当前状态", "Status", 132));
-            view.Columns.Add(Column("证据与边界", "Evidence", 520));
+            _evidenceColumn = EvidenceColumn(520);
+            view.Columns.Add(_evidenceColumn);
             _list.View = view;
+            _list.SizeChanged += delegate { UpdateEvidenceColumnWidth(); };
+            Loaded += delegate { UpdateEvidenceColumnWidth(); };
             Grid.SetRow(_list, 3);
             root.Children.Add(_list);
 
@@ -346,6 +350,39 @@ namespace PulseDrive.App
                 DisplayMemberBinding = new Binding(propertyName),
                 Width = width
             };
+        }
+
+        private static GridViewColumn EvidenceColumn(double width)
+        {
+            FrameworkElementFactory text = new FrameworkElementFactory(typeof(TextBlock));
+            text.SetBinding(TextBlock.TextProperty, new Binding("Evidence"));
+            text.SetBinding(FrameworkElement.ToolTipProperty, new Binding("Evidence"));
+            text.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
+            text.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+            text.SetValue(FrameworkElement.MaxHeightProperty, 80.0);
+
+            return new GridViewColumn
+            {
+                Header = "证据与边界",
+                CellTemplate = new DataTemplate(typeof(FeatureRow))
+                {
+                    VisualTree = text
+                },
+                Width = width
+            };
+        }
+
+        private void UpdateEvidenceColumnWidth()
+        {
+            if (_evidenceColumn == null || _list.ActualWidth <= 0)
+            {
+                return;
+            }
+
+            const double fixedColumnsWidth = 52 + 72 + 210 + 128 + 132;
+            _evidenceColumn.Width = Math.Max(
+                220,
+                _list.ActualWidth - fixedColumnsWidth - 24);
         }
 
         private sealed class FeatureRow

@@ -23,6 +23,7 @@ namespace PulseDrive.Core.Tests
             FirmwareParserRejectsWrongFrames(assert);
             ConfigParserPreservesRawIndex(assert);
             ReaderUsesOnlyObservedInputOutputEndpoint(assert);
+            ReaderStopsAfterFirstResponseCancellation(assert);
         }
 
         private static void FirmwareRequestMatchesOfficialReadCommand(Action<bool, string> assert)
@@ -284,6 +285,72 @@ namespace PulseDrive.Core.Tests
             }
             assert(rejected && featureOnly.Requests.Count == 0,
                 "ATK info reader rejects FF04 feature-only endpoints without I/O");
+
+            FakeHidTransport mixed = new FakeHidTransport();
+            bool mixedRejected = false;
+            try
+            {
+                new DragonflyR1SeDeviceInfoReader(mixed)
+                    .ReadAsync(
+                        new HidEndpoint(
+                            @"\\?\hid#atk-mixed-feature-test",
+                            0x3554,
+                            0xF58E,
+                            0xFF02,
+                            0x0002,
+                            17,
+                            17,
+                            8),
+                        TimeSpan.FromSeconds(2),
+                        CancellationToken.None)
+                    .GetAwaiter()
+                    .GetResult();
+            }
+            catch (InvalidOperationException)
+            {
+                mixedRejected = true;
+            }
+            assert(mixedRejected && mixed.Requests.Count == 0,
+                "ATK info reader rejects an FF02 endpoint with an unobserved feature report");
+        }
+
+        private static void ReaderStopsAfterFirstResponseCancellation(Action<bool, string> assert)
+        {
+            CancellationTokenSource cancellation = new CancellationTokenSource();
+            FakeHidTransport transport = new FakeHidTransport
+            {
+                CancelAfterFirstExchange = cancellation
+            };
+            transport.EnqueueResponse(
+                CreateResponse(
+                    DragonflyR1SeDeviceInfoCodec.GetMouseVersionCommand,
+                    0x02,
+                    0x04));
+            transport.EnqueueResponse(
+                CreateResponse(
+                    DragonflyR1SeDeviceInfoCodec.GetCurrentConfigCommand,
+                    0x00));
+
+            bool cancelled = false;
+            try
+            {
+                new DragonflyR1SeDeviceInfoReader(transport)
+                    .ReadAsync(
+                        CreateEndpoint(),
+                        TimeSpan.FromSeconds(2),
+                        cancellation.Token)
+                    .GetAwaiter()
+                    .GetResult();
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+            }
+
+            assert(cancelled,
+                "ATK device-info reads propagate cancellation between read commands");
+            assert(transport.Requests.Count == 1,
+                "ATK device-info cancellation does not issue the second command");
         }
 
         private static HidEndpoint CreateEndpoint()
@@ -337,6 +404,7 @@ namespace PulseDrive.Core.Tests
             private readonly Queue<byte[]> _responses = new Queue<byte[]>();
 
             public readonly List<byte[]> Requests = new List<byte[]>();
+            public CancellationTokenSource CancelAfterFirstExchange;
 
             public void EnqueueResponse(byte[] response)
             {
@@ -354,12 +422,22 @@ namespace PulseDrive.Core.Tests
                 TimeSpan timeout,
                 CancellationToken cancellationToken)
             {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return Task.FromCanceled<byte[]>(cancellationToken);
+                }
                 Requests.Add((byte[])request.Clone());
                 if (_responses.Count == 0)
                 {
                     throw new InvalidOperationException("The test transport has no queued response.");
                 }
-                return Task.FromResult((byte[])_responses.Dequeue().Clone());
+                byte[] response = (byte[])_responses.Dequeue().Clone();
+                if (CancelAfterFirstExchange != null &&
+                    Requests.Count == 1)
+                {
+                    CancelAfterFirstExchange.Cancel();
+                }
+                return Task.FromResult(response);
             }
 
             public Task SendAsync(

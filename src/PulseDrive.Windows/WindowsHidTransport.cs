@@ -335,6 +335,7 @@ namespace PulseDrive.Windows
             CancellationTokenSource operationCancellation =
                 CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             bool gateTransferred = false;
+            ExchangeProgress progress = new ExchangeProgress();
             try
             {
                 Task<System.Collections.Generic.IList<byte[]>> nativeTask = Task.Factory.StartNew(
@@ -346,7 +347,8 @@ namespace PulseDrive.Windows
                             0,
                             timeout,
                             elapsed,
-                            operationCancellation.Token);
+                            operationCancellation.Token,
+                            progress);
                     },
                     CancellationToken.None,
                     TaskCreationOptions.LongRunning,
@@ -392,7 +394,7 @@ namespace PulseDrive.Windows
                 {
                     throw new OperationCanceledException(cancellationToken);
                 }
-                throw CreateTimeout(endpoint, "send");
+                throw progress.CreateTimeout(endpoint, request.Length);
             }
             finally
             {
@@ -447,6 +449,7 @@ namespace PulseDrive.Windows
             CancellationTokenSource operationCancellation =
                 CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             bool gateTransferred = false;
+            ExchangeProgress progress = new ExchangeProgress();
             try
             {
                 remaining = Remaining(timeout, elapsed);
@@ -464,7 +467,8 @@ namespace PulseDrive.Windows
                             responseCount,
                             timeout,
                             elapsed,
-                            operationCancellation.Token);
+                            operationCancellation.Token,
+                            progress);
                     },
                     CancellationToken.None,
                     TaskCreationOptions.LongRunning,
@@ -502,7 +506,7 @@ namespace PulseDrive.Windows
                     throw new OperationCanceledException(cancellationToken);
                 }
 
-                throw CreateTimeout(endpoint, "exchange");
+                throw progress.CreateTimeout(endpoint, request.Length);
             }
             finally
             {
@@ -597,9 +601,11 @@ namespace PulseDrive.Windows
             int responseCount,
             TimeSpan timeout,
             Stopwatch elapsed,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            ExchangeProgress progress)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            progress.SetPhase("opening HID handles");
             using (SafeFileHandle readHandle = responseCount > 0
                 ? OpenHandle(endpoint, GenericRead, "input")
                 : null)
@@ -632,8 +638,11 @@ namespace PulseDrive.Windows
                     // Arm input before output so a fast receiver response cannot be missed.
                     if (read != null)
                     {
+                        progress.SetPhase("arming input report");
                         read.Start(false);
                     }
+                    progress.SetPhase("writing output report");
+                    progress.MarkOutputWriteStarted();
                     write.Start(true);
                     write.Wait(
                         elapsed,
@@ -642,6 +651,7 @@ namespace PulseDrive.Windows
                         endpoint.DescriptorIdentity,
                         "output write");
 
+                    progress.MarkOutputWriteCompleted(write.BytesTransferred);
                     if (write.BytesTransferred != request.Length)
                     {
                         throw new System.IO.IOException(String.Format(
@@ -653,6 +663,9 @@ namespace PulseDrive.Windows
 
                     for (int index = 0; index < responseCount; index++)
                     {
+                        progress.SetPhase(String.Format(
+                            "waiting for input response {0}",
+                            index + 1));
                         read.Wait(
                             elapsed,
                             timeout,
@@ -755,6 +768,60 @@ namespace PulseDrive.Windows
                 "HID {0} with interface {1} timed out.",
                 operation,
                 endpoint.DescriptorIdentity));
+        }
+
+        internal sealed class ExchangeProgress
+        {
+            private string _phase = "starting";
+            private int _outputWriteState;
+            private int _outputBytesTransferred = -1;
+
+            public void SetPhase(string phase)
+            {
+                Interlocked.Exchange(ref _phase, phase);
+            }
+
+            public void MarkOutputWriteStarted()
+            {
+                Interlocked.Exchange(ref _outputWriteState, 1);
+            }
+
+            public void MarkOutputWriteCompleted(uint bytesTransferred)
+            {
+                Interlocked.Exchange(ref _outputBytesTransferred, unchecked((int)bytesTransferred));
+                Interlocked.Exchange(ref _outputWriteState, 2);
+            }
+
+            public TimeoutException CreateTimeout(HidEndpoint endpoint, int expectedOutputBytes)
+            {
+                string phase = Interlocked.CompareExchange(ref _phase, null, null);
+                int outputWriteState = Interlocked.CompareExchange(ref _outputWriteState, 0, 0);
+                int outputBytesTransferred =
+                    Interlocked.CompareExchange(ref _outputBytesTransferred, -1, -1);
+                string outputStatus;
+
+                if (outputWriteState == 0)
+                {
+                    outputStatus = "output write not started";
+                }
+                else if (outputWriteState == 1)
+                {
+                    outputStatus = "output write completion unknown";
+                }
+                else
+                {
+                    outputStatus = String.Format(
+                        "output reported {0}/{1} bytes",
+                        outputBytesTransferred,
+                        expectedOutputBytes);
+                }
+
+                return new TimeoutException(String.Format(
+                    "HID exchange with interface {0} timed out during {1}; {2}.",
+                    endpoint.DescriptorIdentity,
+                    phase,
+                    outputStatus));
+            }
         }
 
         private static SafeFileHandle OpenHandle(

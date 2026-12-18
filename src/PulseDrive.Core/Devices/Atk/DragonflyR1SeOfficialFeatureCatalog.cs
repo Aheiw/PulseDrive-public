@@ -65,16 +65,16 @@ namespace PulseDrive.Core.Devices.Atk
                     "配置块字段、备份、写后回读和失败回滚已实现；目标长续航版尚无成功回包"),
                 Feature(6, "性能", "当前 DPI 档位",
                     "USB / 2.4G", "候选写入待真机",
-                    "候选主配置块支持读取和应用当前档位；未解码逐档 DPI 数值"),
+                    "候选主配置块支持读取当前档位并应用已启用档位；逐档 DPI 编辑另见下一项"),
                 Feature(7, "性能", "逐档 DPI 数值",
-                    "USB / 2.4G", "待型号协议",
-                    "官方脚本中的 0xA6 属于另一套 Holtek 64 字节命令族，尚无 R1 SE 适用证据"),
+                    "USB / 2.4G", "候选读写待真机",
+                    "官方 Compx/DPI 编码静态证据与候选 EEPROM 区块已对应；逐档读取、编辑、备份、读回及回滚已实现，FF02 接口映射仍待真机"),
                 Feature(8, "性能", "按键防抖（0-30 ms）",
                     "USB / 2.4G", "候选写入待真机",
                     "候选性能块支持最小字段更新、备份、读回和失败回滚；目标设备未验证"),
                 Feature(9, "性能", "Motion Sync / 直线修正 / 波纹控制",
                     "USB / 2.4G", "待协议",
-                    "通用 HUB 资源出现相关能力，但没有目标 R1 SE 字段和恢复路径证据"),
+                    "官方界面包含这些选项，但目标 R1 SE 长续航版的字段偏移和读写映射尚未证实；当前不解释或写入这些字段"),
                 Feature(10, "按键", "按键、滚轮、侧键与特殊功能",
                     "USB / 2.4G", "待协议",
                     "通用 Compx API 有相关组件，但目标型号映射、可读基线和写入语义未确认"),
@@ -95,10 +95,13 @@ namespace PulseDrive.Core.Devices.Atk
                     "通用主进程包含相关入口；没有可复核的目标报文，当前不发送"),
                 Feature(16, "配置", "配置档切换与恢复默认",
                     "USB / 2.4G", "高风险待协议",
-                    "SetCurrentConfig=0x0F 已静态出现，但索引范围、响应和重置影响未知，界面不开放"),
+                    "网页端 0x0F 请求已有离线候选构帧，状态字段保持 0；桌面 2.3.39 显示档位 0..3，但两版 Report ID 不同，新版索引、端点映射、响应状态和恢复语义未确认，界面不开放"),
                 Feature(17, "固件", "固件信息与升级",
                     "USB / Boot", "高风险待协议",
-                    "官方软件包含 USB 升级入口；升级前置条件、失败恢复和目标固件包协议均未证实")
+                    "官方软件包含 USB 升级入口；升级前置条件、失败恢复和目标固件包协议均未证实"),
+                Feature(18, "无线", "2.4G 超远距离模式",
+                    "2.4G 接收器", "待型号协议",
+                    "官方 firmware.json 的 R1/SE 接收器 V1.10 更新说明出现“增加超远距离模式”；未提供目标鼠标控制字段或可回读状态")
             };
 
             Validate(features);
@@ -125,10 +128,10 @@ namespace PulseDrive.Core.Devices.Atk
         private static void Validate(
             IList<DragonflyR1SeOfficialFeature> features)
         {
-            if (features == null || features.Count != 17)
+            if (features == null || features.Count != 18)
             {
                 throw new FormatException(
-                    "The ATK official feature catalog must contain 17 entries.");
+                    "The ATK official feature catalog must contain 18 entries.");
             }
 
             for (int index = 0; index < features.Count; index++)

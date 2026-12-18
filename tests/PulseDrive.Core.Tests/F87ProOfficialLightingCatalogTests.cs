@@ -39,6 +39,19 @@ namespace PulseDrive.Core.Tests
                 breathing.Color == 1,
                 "F87 lighting catalog preserves LedOpt2 capability columns.");
 
+            IList<F87ProOfficialLightingOption> breathingMatches =
+                F87ProOfficialLightingCatalog.FindByEffectId(3);
+            assert(breathingMatches.Count == 1 &&
+                breathingMatches[0].Name == "呼吸模式",
+                "F87 lighting lookup can find a static effect-column match.");
+
+            IList<F87ProOfficialLightingOption> zeroMatches =
+                F87ProOfficialLightingCatalog.FindByEffectId(0);
+            assert(zeroMatches.Count == 2 &&
+                zeroMatches[0].IsCustom &&
+                zeroMatches[1].IsDisabled,
+                "F87 lighting lookup preserves the ambiguous effect-zero rows.");
+
             F87ProOfficialLightingOption custom = options[18];
             assert(custom.IsCustom &&
                 !custom.IsDisabled &&

@@ -154,8 +154,6 @@ namespace PulseDrive.Core.Devices.Atk
                 throw new ArgumentOutOfRangeException("timeout");
             }
 
-            byte[] originalMain = baseline.CopyMainBlock();
-            byte[] originalPerformance = baseline.CopyPerformanceBlock();
             byte[] desiredMain = DragonflyR1SeMouseSettingsCodec.CreateDesiredMainBlock(
                 baseline,
                 reportRateHertz,
@@ -163,12 +161,32 @@ namespace PulseDrive.Core.Devices.Atk
             byte[] desiredPerformance = DragonflyR1SeMouseSettingsCodec.CreateDesiredPerformanceBlock(
                 baseline,
                 debounceMilliseconds);
+            return await ApplyBlocksAsync(
+                endpoint,
+                baseline,
+                desiredMain,
+                desiredPerformance,
+                timeout,
+                cancellationToken).ConfigureAwait(false);
+        }
 
-            bool mainChanged = !DragonflyR1SeMouseSettingsCodec.BlocksEqual(originalMain, desiredMain);
-            bool performanceChanged = !DragonflyR1SeMouseSettingsCodec.BlocksEqual(
+        private async Task<MouseSettingsApplyResult> ApplyBlocksAsync(
+            HidEndpoint endpoint,
+            DragonflyR1SeMouseSettings baseline,
+            byte[] desiredMain,
+            byte[] desiredPerformance,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            byte[] originalMain = baseline.CopyMainBlock();
+            byte[] originalPerformance = baseline.CopyPerformanceBlock();
+
+            List<SettingsWrite> writes = CreatePendingWrites(
+                originalMain,
+                desiredMain,
                 originalPerformance,
                 desiredPerformance);
-            if (!mainChanged && !performanceChanged)
+            if (writes.Count == 0)
             {
                 return new MouseSettingsApplyResult(baseline, null, false);
             }
@@ -179,15 +197,16 @@ namespace PulseDrive.Core.Devices.Atk
                 timeout,
                 cancellationToken).ConfigureAwait(false))
             {
-                DragonflyR1SeDeviceIdentity identity = await ReadIdentityWithoutLockAsync(
-                    endpoint,
-                    Remaining(timeout, elapsed),
-                    cancellationToken).ConfigureAwait(false);
-                if (identity.Model != DragonflyR1SeModel.R1Se)
+                DragonflyR1SeDeviceIdentity identity =
+                    await ReadIdentityWithoutLockAsync(
+                        endpoint,
+                        Remaining(timeout, elapsed),
+                        cancellationToken).ConfigureAwait(false);
+                if (!DragonflyR1SeIdentityCodec.IsSupportedSettingsIdentity(identity))
                 {
                     throw new InvalidOperationException(
                         String.Format(
-                            "Mouse settings writes require an R1 SE candidate identity; received CID {0:X2}, MID {1:X2}.",
+                            "Mouse settings writes require an official R1 SE or R1 SE+ identity; received CID {0:X2}, MID {1:X2}.",
                             identity.Cid,
                             identity.Mid));
                 }
@@ -205,44 +224,33 @@ namespace PulseDrive.Core.Devices.Atk
                     Remaining(timeout, elapsed),
                     cancellationToken).ConfigureAwait(false);
                 if (!DragonflyR1SeMouseSettingsCodec.BlocksEqual(currentMain, originalMain) ||
-                    !DragonflyR1SeMouseSettingsCodec.BlocksEqual(currentPerformance, originalPerformance))
+                    !DragonflyR1SeMouseSettingsCodec.BlocksEqual(
+                        currentPerformance,
+                        originalPerformance))
                 {
                     throw new InvalidOperationException(
                         "The device settings changed after they were read. Read them again before applying.");
                 }
 
-                string backupPath = SaveBackup(endpoint, originalMain, originalPerformance);
-                List<int> attemptedWrites = new List<int>(2);
+                string backupPath = SaveBackup(
+                    endpoint,
+                    originalMain,
+                    originalPerformance);
+                List<SettingsWrite> attemptedWrites = new List<SettingsWrite>(writes.Count);
                 Exception operationError = null;
                 try
                 {
-                    if (mainChanged)
+                    foreach (SettingsWrite write in writes)
                     {
                         await WriteAndVerifyBlockAsync(
                             endpoint,
-                            DragonflyR1SeMouseSettingsCodec.MainAddress,
-                            desiredMain,
+                            write.Address,
+                            write.Data,
                             timeout,
                             elapsed,
                             cancellationToken,
-                            delegate
-                            {
-                                attemptedWrites.Add(DragonflyR1SeMouseSettingsCodec.MainAddress);
-                            }).ConfigureAwait(false);
-                    }
-                    if (performanceChanged)
-                    {
-                        await WriteAndVerifyBlockAsync(
-                            endpoint,
-                            DragonflyR1SeMouseSettingsCodec.PerformanceAddress,
-                            desiredPerformance,
-                            timeout,
-                            elapsed,
-                            cancellationToken,
-                            delegate
-                            {
-                                attemptedWrites.Add(DragonflyR1SeMouseSettingsCodec.PerformanceAddress);
-                            }).ConfigureAwait(false);
+                            delegate { attemptedWrites.Add(write); })
+                            .ConfigureAwait(false);
                     }
                 }
                 catch (Exception error)
@@ -256,16 +264,13 @@ namespace PulseDrive.Core.Devices.Atk
                     Stopwatch rollbackElapsed = Stopwatch.StartNew();
                     for (int index = attemptedWrites.Count - 1; index >= 0; index--)
                     {
-                        int address = attemptedWrites[index];
+                        SettingsWrite write = attemptedWrites[index];
                         try
                         {
-                            byte[] original = address == DragonflyR1SeMouseSettingsCodec.MainAddress
-                                ? originalMain
-                                : originalPerformance;
                             await WriteAndVerifyBlockAsync(
                                 endpoint,
-                                address,
-                                original,
+                                write.Address,
+                                write.OriginalData,
                                 RollbackTimeout,
                                 rollbackElapsed,
                                 CancellationToken.None,
@@ -294,6 +299,38 @@ namespace PulseDrive.Core.Devices.Atk
                 }
 
                 return new MouseSettingsApplyResult(verifiedSettings, backupPath, true);
+            }
+        }
+
+        private static List<SettingsWrite> CreatePendingWrites(
+            byte[] originalMain,
+            byte[] desiredMain,
+            byte[] originalPerformance,
+            byte[] desiredPerformance)
+        {
+            List<SettingsWrite> writes = new List<SettingsWrite>(3);
+            AddWriteIfChanged(
+                writes,
+                DragonflyR1SeMouseSettingsCodec.MainAddress,
+                originalMain,
+                desiredMain);
+            AddWriteIfChanged(
+                writes,
+                DragonflyR1SeMouseSettingsCodec.PerformanceAddress,
+                originalPerformance,
+                desiredPerformance);
+            return writes;
+        }
+
+        private static void AddWriteIfChanged(
+            IList<SettingsWrite> writes,
+            int address,
+            byte[] original,
+            byte[] desired)
+        {
+            if (!DragonflyR1SeMouseSettingsCodec.BlocksEqual(original, desired))
+            {
+                writes.Add(new SettingsWrite(address, original, desired));
             }
         }
 
@@ -421,6 +458,20 @@ namespace PulseDrive.Core.Devices.Atk
             return path;
         }
 
+        private sealed class SettingsWrite
+        {
+            public SettingsWrite(int address, byte[] originalData, byte[] data)
+            {
+                Address = address;
+                OriginalData = (byte[])originalData.Clone();
+                Data = (byte[])data.Clone();
+            }
+
+            public int Address { get; private set; }
+            public byte[] OriginalData { get; private set; }
+            public byte[] Data { get; private set; }
+        }
+
         private static TimeSpan Remaining(TimeSpan timeout, Stopwatch elapsed)
         {
             TimeSpan remaining = timeout - elapsed.Elapsed;
@@ -442,7 +493,8 @@ namespace PulseDrive.Core.Devices.Atk
                 endpoint.UsagePage != 0xFF02 ||
                 endpoint.Usage != Usage ||
                 endpoint.InputReportLength != ReportLength ||
-                endpoint.OutputReportLength != ReportLength)
+                endpoint.OutputReportLength != ReportLength ||
+                endpoint.FeatureReportLength != 0)
             {
                 throw new ArgumentException(
                     "The selected interface does not match an observed ATK R1 mouse settings endpoint.",

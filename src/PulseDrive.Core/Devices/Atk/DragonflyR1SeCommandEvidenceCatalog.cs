@@ -72,12 +72,20 @@ namespace PulseDrive.Core.Devices.Atk
                     "官方 getter 只枚举槽位 0 至 6；PulseDrive 只读读取并保留原始动作，不解释、不写回"),
                 Command(
                     0x07,
-                    "EEPROM 写入（宏 setter）",
+                    "EEPROM 写入（宏 setter / 设置块候选）",
                     "ATK HUB 官方静态代码",
                     "写入",
                     "17 字节 FF02 输入/输出，Report ID 0x08",
                     "高风险待协议",
-                    "官方存在 setter 路径，但目标宏格式、绑定语义、逐块回读和恢复流程未证实，当前不发送"),
+                    "官方存在 setter 路径；宏格式与绑定仍待协议。设置块和逐档 DPI 有独立候选编辑器，需目标设备验证"),
+                Command(
+                    0x08,
+                    "主配置与逐档 DPI 区块读取",
+                    "ATK 官方 UX/TX 静态字段 + 旧版设置报文候选",
+                    "读取",
+                    "17 字节 FF02 输入/输出，Report ID 0x08",
+                    "候选读取待真机",
+                    "主块和 DPI 槽地址、官方查表映射已接入；FF02 接口映射与目标设备回包仍待真机"),
                 Command(
                     0x0E,
                     "当前配置档索引读取",
@@ -91,9 +99,9 @@ namespace PulseDrive.Core.Devices.Atk
                     "当前配置档切换",
                     "ATK HUB 官方静态代码",
                     "写入",
-                    "17 字节 Compx 候选帧",
+                    "网页脚本候选 Report ID 0x08；旧桌面 2.3.39 使用 Report ID 0x0B",
                     "高风险待协议",
-                    "官方枚举出现 SetCurrentConfig，但索引范围、请求字段、成功响应及保存/恢复语义未确认，当前不发送"),
+                    "网页静态构造器的请求 commandStatus 为零初始化的 0，dataValidLen=1 并携带索引字段，且有离线候选帧测试；旧桌面 UI 显示板载索引 0..2、自定义索引 3，但 Report ID 不同。新版合法索引、FF02 映射、响应状态语义和恢复路径未确认，当前不发送"),
                 Command(
                     0x12,
                     "固件版本读取",
@@ -102,6 +110,54 @@ namespace PulseDrive.Core.Devices.Atk
                     "17 字节 FF02 输入/输出，Report ID 0x08",
                     "只读候选已实现",
                     "官方命令已静态确认；PulseDrive 保留两个原始版本字节和 commandStatus，尚待目标真机"),
+                Command(
+                    0x14,
+                    "4K RGB 模式设置",
+                    "ATK HUB 官方命令枚举静态证据",
+                    "写入",
+                    "报文族和目标端点未确认",
+                    "待型号协议",
+                    "官方脚本命令枚举出现 Set4KRGBMode；没有 R1 SE 长续航版字段、回读或恢复路径证据，当前不发送"),
+                Command(
+                    0x15,
+                    "4K RGB 模式读取",
+                    "ATK HUB 官方命令枚举静态证据",
+                    "读取",
+                    "报文族和目标端点未确认",
+                    "待型号协议",
+                    "官方脚本命令枚举出现 Get4KRGBMode；没有 R1 SE 长续航版响应格式或连接映射证据，当前不发送"),
+                Command(
+                    0x16,
+                    "4K / 超远距离模式设置",
+                    "ATK HUB 官方命令枚举静态证据",
+                    "写入",
+                    "报文族和目标端点未确认",
+                    "待型号协议",
+                    "官方脚本命令枚举出现 SetFarDistanceMode；固件说明中的名称不等于目标设备可写字段，当前不发送"),
+                Command(
+                    0x17,
+                    "4K / 超远距离模式读取",
+                    "ATK HUB 官方命令枚举静态证据",
+                    "读取",
+                    "报文族和目标端点未确认",
+                    "待型号协议",
+                    "官方脚本命令枚举出现 GetFarDistanceMode；没有 R1 SE 长续航版响应格式或连接映射证据，当前不发送"),
+                Command(
+                    0x18,
+                    "接收器灯效模式设置",
+                    "ATK HUB 官方命令枚举静态证据",
+                    "写入",
+                    "报文族和目标端点未确认",
+                    "待型号协议",
+                    "官方脚本命令枚举出现 SetDongleLightMode；目标接收器型号、字段和恢复流程未确认，当前不发送"),
+                Command(
+                    0x19,
+                    "接收器灯效模式读取",
+                    "ATK HUB 官方命令枚举静态证据",
+                    "读取",
+                    "报文族和目标端点未确认",
+                    "待型号协议",
+                    "官方脚本命令枚举出现 GetDongleLightMode；目标接收器型号、响应和字段语义未确认，当前不发送"),
                 Command(
                     0xA6,
                     "逐档 DPI 数值读取",
@@ -138,10 +194,10 @@ namespace PulseDrive.Core.Devices.Atk
         private static void Validate(
             IList<DragonflyR1SeCommandEvidence> commands)
         {
-            if (commands == null || commands.Count != 7)
+            if (commands == null || commands.Count != 14)
             {
                 throw new FormatException(
-                    "The ATK command evidence catalog must contain seven entries.");
+                    "The ATK command evidence catalog must contain fourteen entries.");
             }
 
             for (int index = 0; index < commands.Count; index++)

@@ -8,7 +8,9 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using Microsoft.Win32;
 using PulseDrive.Core.Devices.Aula;
+using PulseDrive.Core.Profiles;
 using PulseDrive.Core.Protocols.Aula;
 
 namespace PulseDrive.App
@@ -44,6 +46,7 @@ namespace PulseDrive.App
         private bool _isDragging;
         private bool _dragExceededClickThreshold;
         private bool _addSelectionAtDrag;
+        private bool _draftEdited;
         private IDictionary<int, F87RgbColor> _resultColors;
 
         internal F87ProPerKeyLightingWindow(F87RgbColor initialColor)
@@ -181,6 +184,23 @@ namespace PulseDrive.App
             clearSelection.BorderThickness = new Thickness(1);
             clearSelection.Click += delegate { SetSelection(new List<F87ProKeyboardLayoutKey>()); };
             selectionActions.Children.Add(clearSelection);
+
+            Button openDraft = CreateButton("打开色稿", WhiteBrush, AccentBrush);
+            openDraft.Margin = new Thickness(8, 0, 0, 0);
+            openDraft.BorderBrush = KeylineBrush;
+            openDraft.BorderThickness = new Thickness(1);
+            openDraft.ToolTip = "载入本机 PulseDrive .pdrgb 颜色稿，仅替换当前编辑内容";
+            openDraft.Click += delegate { OpenColorDraft(); };
+            selectionActions.Children.Add(openDraft);
+
+            Button saveDraft = CreateButton("保存色稿", WhiteBrush, AccentBrush);
+            saveDraft.Margin = new Thickness(8, 0, 0, 0);
+            saveDraft.BorderBrush = KeylineBrush;
+            saveDraft.BorderThickness = new Thickness(1);
+            saveDraft.ToolTip = "保存当前 126 色编辑内容到本机 PulseDrive .pdrgb 文件";
+            saveDraft.Click += delegate { SaveColorDraft(); };
+            selectionActions.Children.Add(saveDraft);
+
             editor.Children.Add(selectionActions);
 
             WrapPanel colorActions = new WrapPanel
@@ -566,6 +586,7 @@ namespace PulseDrive.App
                 _layout,
                 _selectedKeyNumbers,
                 color);
+            _draftEdited = true;
             UpdateKeyColors();
             SetStatus("已更新所选实体键对应的候选 LED 索引。", false);
         }
@@ -586,6 +607,7 @@ namespace PulseDrive.App
                     _colors[index] = color;
                 }
             }
+            _draftEdited = true;
             SetStatus("已更新全部未映射实体键的 LED 索引底色。", false);
         }
 
@@ -602,8 +624,87 @@ namespace PulseDrive.App
             {
                 _colors[index] = color;
             }
+            _draftEdited = true;
             UpdateKeyColors();
             SetStatus("已将完整 126 个 LED 索引设为同一颜色。", false);
+        }
+
+        private void OpenColorDraft()
+        {
+            OpenFileDialog dialog = new OpenFileDialog
+            {
+                Title = "打开 PulseDrive 本机逐键颜色稿",
+                Filter = "PulseDrive 逐键颜色稿 (*.pdrgb)|*.pdrgb",
+                CheckFileExists = true,
+                Multiselect = false
+            };
+            if (dialog.ShowDialog(this) != true)
+            {
+                return;
+            }
+
+            if (_draftEdited &&
+                MessageBox.Show(
+                    this,
+                    "加载颜色稿会替换当前尚未保存的内存编辑内容；不会操作设备。继续？",
+                    "替换当前颜色稿",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            try
+            {
+                IDictionary<int, F87RgbColor> loaded =
+                    F87PerKeyColorDraftCodec.ReadFile(dialog.FileName).CopyColors();
+                _colors.Clear();
+                foreach (KeyValuePair<int, F87RgbColor> item in loaded)
+                {
+                    _colors.Add(item.Key, item.Value);
+                }
+                _draftEdited = false;
+                UpdateKeyColors();
+                SetStatus(
+                    "本机颜色稿已载入当前编辑器；尚未应用到设备。",
+                    false);
+            }
+            catch (Exception error)
+            {
+                SetStatus("颜色稿载入失败 · " + error.Message, true);
+            }
+        }
+
+        private void SaveColorDraft()
+        {
+            SaveFileDialog dialog = new SaveFileDialog
+            {
+                Title = "保存 PulseDrive 本机逐键颜色稿",
+                Filter = "PulseDrive 逐键颜色稿 (*.pdrgb)|*.pdrgb",
+                DefaultExt = F87PerKeyColorDraftCodec.FileExtension,
+                AddExtension = true,
+                FileName = "F87 Pro 逐键颜色.pdrgb",
+                OverwritePrompt = true
+            };
+            if (dialog.ShowDialog(this) != true)
+            {
+                return;
+            }
+
+            try
+            {
+                F87PerKeyColorDraftCodec.WriteFile(
+                    dialog.FileName,
+                    new F87PerKeyColorDraft(_colors));
+                _draftEdited = false;
+                SetStatus(
+                    "颜色稿已保存到本机；没有写入设备。",
+                    false);
+            }
+            catch (Exception error)
+            {
+                SetStatus("颜色稿保存失败 · " + error.Message, true);
+            }
         }
 
         private void UpdateKeyColors()

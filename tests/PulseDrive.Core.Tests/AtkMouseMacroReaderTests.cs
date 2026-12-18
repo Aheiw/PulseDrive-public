@@ -185,6 +185,34 @@ namespace PulseDrive.Core.Tests
 
             assert(rejected && transport.Requests.Count == 0,
                 "ATK macro reader rejects feature-only endpoints before sending a request.");
+
+            FakeTransport mixedTransport = new FakeTransport();
+            bool mixedRejected = false;
+            try
+            {
+                new DragonflyR1SeMouseMacroReader(mixedTransport)
+                    .ReadAsync(
+                        new HidEndpoint(
+                            @"\\?\hid#atk-mixed-feature-test",
+                            0x3554,
+                            0xF58F,
+                            0xFF02,
+                            0x0002,
+                            17,
+                            17,
+                            8),
+                        TimeSpan.FromSeconds(2),
+                        CancellationToken.None)
+                    .GetAwaiter()
+                    .GetResult();
+            }
+            catch (InvalidOperationException)
+            {
+                mixedRejected = true;
+            }
+
+            assert(mixedRejected && mixedTransport.Requests.Count == 0,
+                "ATK macro reader rejects an FF02 endpoint with an unobserved feature report.");
         }
 
         private static void ReaderRejectsDongleEndpointWithoutIo(Action<bool, string> assert)

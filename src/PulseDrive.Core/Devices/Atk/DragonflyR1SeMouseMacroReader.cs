@@ -151,7 +151,8 @@ namespace PulseDrive.Core.Devices.Atk
                 endpoint.UsagePage != UsagePage ||
                 endpoint.Usage != Usage ||
                 endpoint.InputReportLength != DragonflyR1SeMouseMacroCodec.ReportLength ||
-                endpoint.OutputReportLength != DragonflyR1SeMouseMacroCodec.ReportLength)
+                endpoint.OutputReportLength != DragonflyR1SeMouseMacroCodec.ReportLength ||
+                endpoint.FeatureReportLength != 0)
             {
                 throw new InvalidOperationException(
                     "ATK macro reads are limited to the observed 17-byte FF02 input/output candidate.");
