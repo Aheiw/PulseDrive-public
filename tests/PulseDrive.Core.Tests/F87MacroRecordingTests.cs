@@ -49,9 +49,12 @@ namespace PulseDrive.Core.Tests
             }
             assert(acceptedAllInputEvents,
                 "macro recorder accepts events below its reserved finalization limit.");
+            F87MacroAction nextAction = maximumAcceptedInputEvents % 2 == 0
+                ? F87MacroAction.KeyDown
+                : F87MacroAction.KeyUp;
             assert(!bounded.TryRecord(
                     maximumAcceptedInputEvents,
-                    F87MacroAction.KeyUp,
+                    nextAction,
                     "A") &&
                 bounded.IsEventLimitReached,
                 "macro recorder stops accepting input before key-release cleanup would overflow.");

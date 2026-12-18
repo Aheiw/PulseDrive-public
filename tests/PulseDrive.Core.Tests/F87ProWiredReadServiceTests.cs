@@ -32,6 +32,7 @@ namespace PulseDrive.Core.Tests
             WiredDraftAssignmentBuildsCompleteLayerReport();
             WiredDraftAssignmentRejectsUnsupportedValuesBeforeTransport();
             WiredSingleKeyAssignmentUsesKeyboardUsageForModifiers();
+            WiredSingleKeyAssignmentEncodesStandardPunctuationAndKeypad();
             return _assertions;
         }
 
@@ -656,6 +657,38 @@ namespace PulseDrive.Core.Tests
                 "keyboard modifier mapping keeps the reserved bytes zero");
             Equal((byte)0xE0, report[8 + (9 * 4) + 3],
                 "left Ctrl is encoded as its keyboard HID usage");
+        }
+
+        private static void WiredSingleKeyAssignmentEncodesStandardPunctuationAndKeypad()
+        {
+            byte[] template =
+                F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+            byte[] punctuation = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                50,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "Semicolon"));
+            byte[] keypad = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                51,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "Num7"));
+            Equal((byte)0x33,
+                punctuation[8 +
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4 + 3],
+                "standard punctuation uses the HID semicolon usage");
+            Equal((byte)0x5F,
+                keypad[8 +
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4 + 3],
+                "keypad seven uses the HID keypad usage");
+            True(F87MacroKeyCatalog.IsSupported("PrintScreen") &&
+                F87MacroKeyCatalog.IsSupported("NumDecimal") &&
+                F87MacroKeyCatalog.IsSupported("BackslashIso"),
+                "the editor catalog exposes the newly supported standard keys");
         }
 
         private static HidEndpoint CreateWiredEndpoint()

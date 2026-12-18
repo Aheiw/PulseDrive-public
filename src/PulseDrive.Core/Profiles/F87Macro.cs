@@ -230,7 +230,14 @@ namespace PulseDrive.Core.Profiles
             string[] named = new string[] {
                 "Backspace", "CapsLock", "Ctrl", "Delete", "Down", "End", "Enter",
                 "Escape", "Home", "Insert", "Left", "Alt", "PageDown", "PageUp",
-                "Right", "Shift", "Space", "Tab", "Up"
+                "Right", "Shift", "Space", "Tab", "Up",
+                "Minus", "Equal", "LeftBracket", "RightBracket", "Backslash",
+                "Hash", "Semicolon", "Quote", "Grave", "Comma", "Period", "Slash",
+                "PrintScreen", "ScrollLock", "Pause",
+                "NumLock", "NumDivide", "NumMultiply", "NumMinus", "NumPlus",
+                "NumEnter", "Num1", "Num2", "Num3", "Num4", "Num5", "Num6",
+                "Num7", "Num8", "Num9", "Num0", "NumDecimal", "NumComma",
+                "BackslashIso", "Application"
             };
             foreach (string key in named)
             {
