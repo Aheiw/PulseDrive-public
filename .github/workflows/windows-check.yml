@@ -3,10 +3,12 @@ name: Windows checks
 on:
   push:
     branches:
+      - main
       - clean-optimization
       - experimental-features
   pull_request:
     branches:
+      - main
       - clean-optimization
       - experimental-features
   workflow_dispatch:
