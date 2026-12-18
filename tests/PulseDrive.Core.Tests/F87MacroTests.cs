@@ -72,6 +72,64 @@ namespace PulseDrive.Core.Tests
                 restoredLocalActions.Events[3].Value == 30,
                 "Private v2 macro import preserves signed axis values and wait duration.");
 
+            IList<F87MacroKeyInterval> intervals =
+                F87MacroTimeline.GetKeyIntervals(
+                    new List<F87MacroEvent>
+                    {
+                        new F87MacroEvent(0, F87MacroAction.KeyDown, "A"),
+                        new F87MacroEvent(5, F87MacroAction.KeyDown, "B"),
+                        new F87MacroEvent(20, F87MacroAction.KeyUp, "A"),
+                        new F87MacroEvent(25, F87MacroAction.KeyUp, "B"),
+                        new F87MacroEvent(30, F87MacroAction.KeyUp, "C"),
+                        new F87MacroEvent(40, F87MacroAction.KeyDown, "D")
+                    });
+            assert(intervals.Count == 4 &&
+                intervals[0].Key == "A" &&
+                intervals[0].StartTimeMilliseconds == 0 &&
+                intervals[0].DurationMilliseconds == 20 &&
+                intervals[0].EndTimeMilliseconds == 20 &&
+                intervals[0].IsComplete,
+                "F87 macro timeline derives start, duration, and end for a complete key press.");
+            assert(intervals[1].Key == "B" &&
+                intervals[1].StartTimeMilliseconds == 5 &&
+                intervals[1].DurationMilliseconds == 20 &&
+                intervals[1].EndTimeMilliseconds == 25 &&
+                intervals[1].IsComplete,
+                "F87 macro key intervals remain independent for overlapping keys.");
+            assert(intervals[2].Key == "C" &&
+                !intervals[2].StartTimeMilliseconds.HasValue &&
+                !intervals[2].DurationMilliseconds.HasValue &&
+                intervals[2].EndTimeMilliseconds == 30 &&
+                !intervals[2].IsComplete,
+                "F87 macro interval reports an unmatched release without inventing a start.");
+            assert(intervals[3].Key == "D" &&
+                intervals[3].StartTimeMilliseconds == 40 &&
+                !intervals[3].DurationMilliseconds.HasValue &&
+                !intervals[3].EndTimeMilliseconds.HasValue &&
+                !intervals[3].IsComplete,
+                "F87 macro interval reports a held key without inventing a release.");
+
+            IList<F87MacroKeyInterval> zeroDurationInterval =
+                F87MacroTimeline.GetKeyIntervals(
+                    new List<F87MacroEvent>
+                    {
+                        new F87MacroEvent(0, F87MacroAction.KeyDown, "Space"),
+                        new F87MacroEvent(0, F87MacroAction.KeyUp, "Space")
+                    });
+            assert(zeroDurationInterval.Count == 1 &&
+                zeroDurationInterval[0].IsComplete &&
+                zeroDurationInterval[0].DurationMilliseconds == 0,
+                "F87 macro interval preserves simultaneous start and end events.");
+            Rejects(assert, delegate
+            {
+                F87MacroTimeline.GetKeyIntervals(
+                    new List<F87MacroEvent>
+                    {
+                        new F87MacroEvent(20, F87MacroAction.KeyDown, "A"),
+                        new F87MacroEvent(10, F87MacroAction.KeyUp, "A")
+                    });
+            }, "F87 macro interval derivation rejects out-of-order events.");
+
             List<F87MacroEvent> editableEvents = new List<F87MacroEvent>
             {
                 new F87MacroEvent(0, F87MacroAction.KeyDown, "A"),

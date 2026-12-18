@@ -678,15 +678,67 @@ namespace PulseDrive.App
         {
             _selectedEventIndex = -1;
             _eventsView.Items.Clear();
+            Dictionary<int, F87MacroKeyInterval> intervalsByEvent =
+                new Dictionary<int, F87MacroKeyInterval>();
+            foreach (F87MacroKeyInterval interval in
+                F87MacroTimeline.GetKeyIntervals(_events))
+            {
+                if (interval.StartEventIndex.HasValue)
+                {
+                    intervalsByEvent[interval.StartEventIndex.Value] = interval;
+                }
+                if (interval.EndEventIndex.HasValue)
+                {
+                    intervalsByEvent[interval.EndEventIndex.Value] = interval;
+                }
+            }
+
             for (int index = 0; index < _events.Count; index++)
             {
                 F87MacroEvent macroEvent = _events[index];
+                F87MacroKeyInterval interval;
+                string description = DescribeAction(macroEvent);
+                if (intervalsByEvent.TryGetValue(index, out interval))
+                {
+                    description += "    " + DescribeKeyInterval(interval);
+                }
                 _eventsView.Items.Add(String.Format(
                     CultureInfo.InvariantCulture,
                     "{0,4} ms     {1}",
                     macroEvent.TimeMilliseconds,
-                    DescribeAction(macroEvent)));
+                    description));
             }
+        }
+
+        private static string DescribeKeyInterval(F87MacroKeyInterval interval)
+        {
+            string start = interval.StartTimeMilliseconds.HasValue
+                ? String.Format(
+                    CultureInfo.InvariantCulture,
+                    "开始 {0} ms",
+                    interval.StartTimeMilliseconds.Value)
+                : "开始未配对";
+            string duration;
+            if (interval.DurationMilliseconds.HasValue)
+            {
+                duration = String.Format(
+                    CultureInfo.InvariantCulture,
+                    "持续 {0} ms",
+                    interval.DurationMilliseconds.Value);
+            }
+            else
+            {
+                duration = interval.StartTimeMilliseconds.HasValue
+                    ? "持续未完成"
+                    : "持续未知";
+            }
+            string end = interval.EndTimeMilliseconds.HasValue
+                ? String.Format(
+                    CultureInfo.InvariantCulture,
+                    "结束 {0} ms",
+                    interval.EndTimeMilliseconds.Value)
+                : "结束未配对";
+            return "本机草稿：" + start + " · " + duration + " · " + end;
         }
 
         private void RefreshPreview()

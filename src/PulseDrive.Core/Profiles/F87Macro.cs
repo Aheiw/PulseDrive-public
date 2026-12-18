@@ -441,10 +441,135 @@ namespace PulseDrive.Core.Profiles
         public bool IsPartial { get; private set; }
     }
 
+    public sealed class F87MacroKeyInterval
+    {
+        internal F87MacroKeyInterval(
+            string key,
+            int? startTimeMilliseconds,
+            int? endTimeMilliseconds,
+            int? startEventIndex,
+            int? endEventIndex)
+        {
+            Key = key;
+            StartTimeMilliseconds = startTimeMilliseconds;
+            EndTimeMilliseconds = endTimeMilliseconds;
+            StartEventIndex = startEventIndex;
+            EndEventIndex = endEventIndex;
+        }
+
+        public string Key { get; private set; }
+        public int? StartTimeMilliseconds { get; private set; }
+        public int? EndTimeMilliseconds { get; private set; }
+        public int? StartEventIndex { get; private set; }
+        public int? EndEventIndex { get; private set; }
+
+        public bool IsComplete
+        {
+            get { return StartTimeMilliseconds.HasValue && EndTimeMilliseconds.HasValue; }
+        }
+
+        public int? DurationMilliseconds
+        {
+            get
+            {
+                return IsComplete
+                    ? EndTimeMilliseconds.Value - StartTimeMilliseconds.Value
+                    : (int?)null;
+            }
+        }
+    }
+
     public static class F87MacroTimeline
     {
         public const int MaximumPreviewRows = 10000;
         private const int InfiniteLoopPreviewIterations = 3;
+
+        public static IList<F87MacroKeyInterval> GetKeyIntervals(
+            IList<F87MacroEvent> events)
+        {
+            if (events == null)
+            {
+                throw new ArgumentNullException("events");
+            }
+
+            Dictionary<string, Queue<PendingKeyDown>> pending =
+                new Dictionary<string, Queue<PendingKeyDown>>(StringComparer.Ordinal);
+            List<F87MacroKeyInterval> intervals =
+                new List<F87MacroKeyInterval>();
+            int previousTime = -1;
+            for (int index = 0; index < events.Count; index++)
+            {
+                F87MacroEvent macroEvent = events[index];
+                if (macroEvent == null)
+                {
+                    throw new ArgumentException(
+                        "宏事件不能为 null。",
+                        "events");
+                }
+                if (macroEvent.TimeMilliseconds < previousTime)
+                {
+                    throw new ArgumentException(
+                        "宏事件必须按时间排序。",
+                        "events");
+                }
+                previousTime = macroEvent.TimeMilliseconds;
+
+                if (macroEvent.Action == F87MacroAction.KeyDown)
+                {
+                    Queue<PendingKeyDown> starts;
+                    if (!pending.TryGetValue(macroEvent.Key, out starts))
+                    {
+                        starts = new Queue<PendingKeyDown>();
+                        pending.Add(macroEvent.Key, starts);
+                    }
+                    starts.Enqueue(new PendingKeyDown(
+                        macroEvent.Key,
+                        macroEvent.TimeMilliseconds,
+                        index));
+                }
+                else if (macroEvent.Action == F87MacroAction.KeyUp)
+                {
+                    Queue<PendingKeyDown> starts;
+                    if (pending.TryGetValue(macroEvent.Key, out starts) &&
+                        starts.Count > 0)
+                    {
+                        PendingKeyDown start = starts.Dequeue();
+                        intervals.Add(new F87MacroKeyInterval(
+                            macroEvent.Key,
+                            start.TimeMilliseconds,
+                            macroEvent.TimeMilliseconds,
+                            start.EventIndex,
+                            index));
+                    }
+                    else
+                    {
+                        intervals.Add(new F87MacroKeyInterval(
+                            macroEvent.Key,
+                            null,
+                            macroEvent.TimeMilliseconds,
+                            null,
+                            index));
+                    }
+                }
+            }
+
+            foreach (Queue<PendingKeyDown> starts in pending.Values)
+            {
+                while (starts.Count > 0)
+                {
+                    PendingKeyDown start = starts.Dequeue();
+                    intervals.Add(new F87MacroKeyInterval(
+                        start.Key,
+                        start.TimeMilliseconds,
+                        null,
+                        start.EventIndex,
+                        null));
+                }
+            }
+
+            intervals.Sort(CompareKeyIntervals);
+            return intervals.AsReadOnly();
+        }
 
         public static F87MacroPreview Expand(F87Macro macro, int maximumRows)
         {
@@ -491,6 +616,33 @@ namespace PulseDrive.Core.Profiles
             }
 
             return new F87MacroPreview(rows.AsReadOnly(), partial);
+        }
+
+        private static int CompareKeyIntervals(
+            F87MacroKeyInterval left,
+            F87MacroKeyInterval right)
+        {
+            int leftIndex = left.StartEventIndex.HasValue
+                ? left.StartEventIndex.Value
+                : left.EndEventIndex.Value;
+            int rightIndex = right.StartEventIndex.HasValue
+                ? right.StartEventIndex.Value
+                : right.EndEventIndex.Value;
+            return leftIndex.CompareTo(rightIndex);
+        }
+
+        private sealed class PendingKeyDown
+        {
+            public PendingKeyDown(string key, int timeMilliseconds, int eventIndex)
+            {
+                Key = key;
+                TimeMilliseconds = timeMilliseconds;
+                EventIndex = eventIndex;
+            }
+
+            public string Key { get; private set; }
+            public int TimeMilliseconds { get; private set; }
+            public int EventIndex { get; private set; }
         }
     }
 }

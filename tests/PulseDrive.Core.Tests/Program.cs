@@ -35,6 +35,16 @@ namespace PulseDrive.Core.Tests
                         _assertions);
                     return 0;
                 }
+                if (Environment.CommandLine.IndexOf(
+                    "--test-f87-macro",
+                    StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    F87MacroTests.Run(True);
+                    Console.WriteLine(
+                        "PASS: {0} F87 macro assertions",
+                        _assertions);
+                    return 0;
+                }
                 if (Environment.CommandLine.IndexOf("--enumerate-hid", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     EnumerateTargetHardware();
