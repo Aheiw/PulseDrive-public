@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -30,20 +31,45 @@ namespace PulseDrive.App
         private readonly TextBlock _official;
         private readonly TextBlock _status;
         private readonly F87MacroLibrary _macroLibrary;
+        private readonly F87KeyAssignmentDraftStore _draftStore;
         private F87KeyAssignmentDraft _draft;
         private F87KeyAssignmentLayer _loadedLayer;
         private int _loadedKeyNumber;
         private bool _hasPendingAssignmentEdits;
+        private bool _hasUnsavedDraftChanges;
+        private bool _autosaveLoadFailed;
+        private bool _restoredDraft;
+        private string _autosaveLoadError;
         private bool _loading;
         private bool _updatingMacroValue;
 
         internal F87ProAssignmentDraftWindow()
         {
             _draft = F87KeyAssignmentDraft.CreateOfficialBaseline();
+            string localData = Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData);
+            _draftStore = new F87KeyAssignmentDraftStore(Path.Combine(
+                localData,
+                "PulseDrive",
+                "keyboard",
+                "current.pdassign"));
             _macroLibrary = new F87MacroLibrary(Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                localData,
                 "PulseDrive",
                 "macros"));
+            try
+            {
+                if (_draftStore.Exists)
+                {
+                    _draft = _draftStore.Load();
+                    _restoredDraft = true;
+                }
+            }
+            catch (Exception error)
+            {
+                _autosaveLoadFailed = true;
+                _autosaveLoadError = error.Message;
+            }
 
             Title = "F87 Pro 键位指派草稿";
             Width = 780;
@@ -76,7 +102,7 @@ namespace PulseDrive.App
             });
             heading.Children.Add(new TextBlock
             {
-                Text = "离线编辑 KEY / FN1；保存的是 PulseDrive 私有草稿，不会写入键盘",
+                Text = "离线编辑 KEY / FN1；本机自动保存，不会写入键盘",
                 FontSize = 12,
                 Foreground = MutedBrush,
                 Margin = new Thickness(0, 3, 0, 0)
@@ -98,6 +124,7 @@ namespace PulseDrive.App
                 Margin = new Thickness(8, 0, 8, 0)
             };
             AutomationProperties.SetName(_name, "键位草稿名称");
+            _name.TextChanged += delegate { MarkAssignmentPending(); };
             Grid.SetColumn(_name, 1);
             toolbar.Children.Add(_name);
             Button import = Button("导入", "从 .pdassign 文件读取离线草稿");
@@ -249,7 +276,20 @@ namespace PulseDrive.App
             Grid.SetRow(footer, 4);
             root.Children.Add(footer);
 
+            Closing += OnClosing;
             LoadSelectedAssignment();
+            if (_autosaveLoadFailed)
+            {
+                _status.Text = "自动恢复失败，原文件已保留；" +
+                    _autosaveLoadError +
+                    "。请导入备份或恢复官方基线后再保存。";
+                _status.Foreground = WarningBrush;
+            }
+            else if (_restoredDraft)
+            {
+                _status.Text = "已恢复本机键位草稿；未写入键盘。";
+                _status.Foreground = AccentBrush;
+            }
         }
 
         private void LoadSelectedAssignment()
@@ -269,6 +309,7 @@ namespace PulseDrive.App
             _loading = true;
             try
             {
+                _name.Text = _draft.Name;
                 F87KeyAssignment assignment = _draft.Get(layer.Layer, key.Key.KeyNumber);
                 SelectKind(assignment.Kind);
                 _value.Text = assignment.Value ?? String.Empty;
@@ -384,7 +425,7 @@ namespace PulseDrive.App
             }
 
             _hasPendingAssignmentEdits = true;
-            _status.Text = "有未应用的键位编辑；切换键位时可选择应用、丢弃或取消。";
+            _status.Text = "有未应用的键位或名称编辑；切换键位时可选择应用、丢弃或取消。";
             _status.Foreground = WarningBrush;
         }
 
@@ -437,13 +478,16 @@ namespace PulseDrive.App
                 updatedDraft.Set(layer, keyNumber, assignment);
                 _draft = updatedDraft;
                 _hasPendingAssignmentEdits = false;
-                _status.Text = String.Format(
-                    CultureInfo.InvariantCulture,
-                    "已更新本机草稿：{0} · {1} K{2}",
-                    _draft.Name,
-                    layer == F87KeyAssignmentLayer.Key ? "KEY" : "FN1",
-                    keyNumber);
-                _status.Foreground = AccentBrush;
+                bool saved = SaveAutosavedDraft();
+                _status.Text = saved
+                    ? String.Format(
+                        CultureInfo.InvariantCulture,
+                        "已更新并自动保存本机草稿：{0} · {1} K{2}",
+                        _draft.Name,
+                        layer == F87KeyAssignmentLayer.Key ? "KEY" : "FN1",
+                        keyNumber)
+                    : "草稿已更新，但自动保存失败；请先导出草稿再关闭。";
+                _status.Foreground = saved ? AccentBrush : WarningBrush;
                 return true;
             }
             catch (ArgumentException error)
@@ -468,10 +512,37 @@ namespace PulseDrive.App
 
         private void ResetDraft()
         {
+            if ((_draftStore.Exists ||
+                _hasPendingAssignmentEdits ||
+                _hasUnsavedDraftChanges ||
+                _autosaveLoadFailed) &&
+                MessageBox.Show(
+                    this,
+                    _autosaveLoadFailed
+                        ? "恢复官方基线会替换无法读取的本机自动保存文件。继续？"
+                        : "恢复官方基线会替换当前草稿并丢弃未应用编辑。继续？",
+                    "恢复官方基线",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
             _draft = F87KeyAssignmentDraft.CreateOfficialBaseline();
-            _name.Text = _draft.Name;
+            _hasPendingAssignmentEdits = false;
+            _autosaveLoadFailed = false;
             _status.Foreground = MutedBrush;
             LoadSelectedAssignment();
+            if (SaveAutosavedDraft())
+            {
+                _status.Text = "已恢复并自动保存官方 KEY / FN1 基线；未写入键盘。";
+                _status.Foreground = AccentBrush;
+            }
+            else
+            {
+                _status.Text = "已恢复官方基线，但自动保存失败；请先导出草稿再关闭。";
+                _status.Foreground = WarningBrush;
+            }
         }
 
         private void ImportDraft()
@@ -486,13 +557,38 @@ namespace PulseDrive.App
                 return;
             }
 
+            if ((_draftStore.Exists ||
+                _hasPendingAssignmentEdits ||
+                _hasUnsavedDraftChanges ||
+                _autosaveLoadFailed) &&
+                MessageBox.Show(
+                    this,
+                    _autosaveLoadFailed
+                        ? "导入会替换无法读取的本机自动保存文件。继续？"
+                        : "导入会替换当前键位草稿。继续？",
+                    "替换当前草稿",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
             try
             {
                 _draft = F87KeyAssignmentDraftCodec.ReadFile(dialog.FileName);
-                _name.Text = _draft.Name;
-                _status.Text = "已导入离线键位草稿；未写入设备";
-                _status.Foreground = AccentBrush;
+                _hasPendingAssignmentEdits = false;
+                _autosaveLoadFailed = false;
                 LoadSelectedAssignment();
+                if (SaveAutosavedDraft())
+                {
+                    _status.Text = "已导入并自动保存离线键位草稿；未写入设备。";
+                    _status.Foreground = AccentBrush;
+                }
+                else
+                {
+                    _status.Text = "导入成功，但自动保存失败；请先导出草稿再关闭。";
+                    _status.Foreground = WarningBrush;
+                }
             }
             catch (Exception error)
             {
@@ -501,7 +597,7 @@ namespace PulseDrive.App
             }
         }
 
-        private void ExportDraft()
+        private bool ExportDraft()
         {
             try
             {
@@ -509,7 +605,7 @@ namespace PulseDrive.App
                 {
                     _status.Text = "请先应用或丢弃当前键位编辑，再导出草稿。";
                     _status.Foreground = WarningBrush;
-                    return;
+                    return false;
                 }
                 int unresolvedMacros =
                     _draft.CountUnresolvedMacroReferences(_macroLibrary.List());
@@ -520,7 +616,7 @@ namespace PulseDrive.App
                         "导出已阻止：有 {0} 个宏引用不存在或名称不唯一；请逐个修复 KEY / FN1 指派。",
                         unresolvedMacros);
                     _status.Foreground = WarningBrush;
-                    return;
+                    return false;
                 }
 
                 string name = String.IsNullOrWhiteSpace(_name.Text)
@@ -537,20 +633,112 @@ namespace PulseDrive.App
                 };
                 if (dialog.ShowDialog(this) != true)
                 {
-                    return;
+                    return false;
+                }
+                if (_autosaveLoadFailed &&
+                    MessageBox.Show(
+                        this,
+                        "导出成功后会用当前草稿替换无法读取的本机自动保存文件。继续？",
+                        "替换损坏的自动保存文件",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                {
+                    return false;
                 }
 
                 F87KeyAssignmentDraftCodec.WriteFile(
                     dialog.FileName,
                     exportDraft);
                 _draft = exportDraft;
-                _status.Text = "已导出离线键位草稿；不会写入设备";
-                _status.Foreground = AccentBrush;
+                _hasPendingAssignmentEdits = false;
+                _autosaveLoadFailed = false;
+                _loading = true;
+                try
+                {
+                    _name.Text = _draft.Name;
+                }
+                finally
+                {
+                    _loading = false;
+                }
+                if (SaveAutosavedDraft())
+                {
+                    _status.Text = "已导出并自动保存离线键位草稿；不会写入设备。";
+                    _status.Foreground = AccentBrush;
+                }
+                else
+                {
+                    _status.Text = "导出文件成功，但本机自动保存失败；关闭前请保留导出文件。";
+                    _status.Foreground = WarningBrush;
+                }
+                return true;
             }
             catch (Exception error)
             {
                 _status.Text = "导出失败：" + error.Message;
                 _status.Foreground = WarningBrush;
+                return false;
+            }
+        }
+
+        private bool SaveAutosavedDraft()
+        {
+            if (_autosaveLoadFailed)
+            {
+                _hasUnsavedDraftChanges = true;
+                return false;
+            }
+
+            try
+            {
+                _draftStore.Save(_draft);
+                _hasUnsavedDraftChanges = false;
+                return true;
+            }
+            catch (Exception error)
+            {
+                _hasUnsavedDraftChanges = true;
+                _autosaveLoadError = error.Message;
+                return false;
+            }
+        }
+
+        private void OnClosing(object sender, CancelEventArgs eventArgs)
+        {
+            if (_hasPendingAssignmentEdits)
+            {
+                MessageBoxResult choice = MessageBox.Show(
+                    this,
+                    "当前键位或名称有未应用编辑。选择“是”应用并自动保存，“否”丢弃本次编辑并关闭，“取消”返回。",
+                    "未应用的键位编辑",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Warning);
+                if (choice == MessageBoxResult.Cancel)
+                {
+                    eventArgs.Cancel = true;
+                    return;
+                }
+                if (choice == MessageBoxResult.Yes &&
+                    !TryApplyAssignment(_loadedLayer, _loadedKeyNumber))
+                {
+                    eventArgs.Cancel = true;
+                    return;
+                }
+                if (choice == MessageBoxResult.No)
+                {
+                    _hasPendingAssignmentEdits = false;
+                }
+            }
+
+            if (_hasUnsavedDraftChanges &&
+                MessageBox.Show(
+                    this,
+                    "本机自动保存未成功。选择“是”仍关闭并丢弃未保存内容，“否”返回窗口导出草稿。",
+                    "未保存的键位草稿",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            {
+                eventArgs.Cancel = true;
             }
         }
 

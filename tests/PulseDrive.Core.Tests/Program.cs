@@ -86,6 +86,7 @@ namespace PulseDrive.Core.Tests
                 F87MacroRecordingTests.Run(True);
                 F87MacroLibraryTests.Run(True);
                 F87KeyAssignmentDraftTests.Run(True);
+                F87KeyAssignmentDraftStoreTests.Run(True);
                 F87ProfileTests.Run(True);
                 F87ProfileLibraryTests.Run(True);
                 F87PerKeyColorDraftCodecTests.Run(True);

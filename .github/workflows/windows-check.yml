@@ -52,7 +52,7 @@ jobs:
           $assertions = [int]$match.Groups[1].Value
           # Keep this floor synchronized with the checked-in test inventory. A
           # positive count alone would let a large test deletion pass CI.
-          $minimumAssertions = 6768
+          $minimumAssertions = 6778
           if ($assertions -lt $minimumAssertions) {
             Write-Error "Offline test runner reported $assertions assertions; expected at least $minimumAssertions."
             exit 1
