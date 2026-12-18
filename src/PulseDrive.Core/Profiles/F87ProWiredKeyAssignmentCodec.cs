@@ -269,7 +269,7 @@ namespace PulseDrive.Core.Profiles
                         CultureInfo.InvariantCulture,
                         out functionNumber) &&
                     functionNumber >= 1 &&
-                    functionNumber <= 12)
+                    functionNumber <= 13)
                 {
                     usage = (byte)(0x39 + functionNumber);
                     return true;
@@ -332,6 +332,14 @@ namespace PulseDrive.Core.Profiles
                 case "BackslashIso": usage = 0x64; return true;
                 case "Application": usage = 0x65; return true;
                 case "NumComma": usage = 0x85; return true;
+                case "F13": usage = 0x68; return true;
+                case "Ro": usage = 0x87; return true;
+                case "Kana": usage = 0x88; return true;
+                case "Yen": usage = 0x89; return true;
+                case "Convert": usage = 0x8A; return true;
+                case "NonConvert": usage = 0x8B; return true;
+                case "Hangul": usage = 0x90; return true;
+                case "Hanja": usage = 0x91; return true;
                 default:
                     return assignment.Kind == F87KeyAssignmentKind.Unassigned;
             }

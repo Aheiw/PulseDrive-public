@@ -34,6 +34,7 @@ namespace PulseDrive.Core.Tests
             WiredDraftAssignmentRejectsUnsupportedValuesBeforeTransport();
             WiredSingleKeyAssignmentUsesKeyboardUsageForModifiers();
             WiredSingleKeyAssignmentEncodesStandardPunctuationAndKeypad();
+            WiredSingleKeyAssignmentEncodesExtendedStandardUsages();
             return _assertions;
         }
 
@@ -797,6 +798,50 @@ namespace PulseDrive.Core.Tests
                 F87MacroKeyCatalog.IsSupported("NumDecimal") &&
                 F87MacroKeyCatalog.IsSupported("BackslashIso"),
                 "the editor catalog exposes the newly supported standard keys");
+        }
+
+        private static void WiredSingleKeyAssignmentEncodesExtendedStandardUsages()
+        {
+            byte[] template =
+                F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+            byte[] f13 = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                50,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "F13"));
+            byte[] kana = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                51,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "Kana"));
+            byte[] hanja = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                52,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "Hanja"));
+            Equal((byte)0x68,
+                f13[8 +
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4 + 3],
+                "F13 uses the observed HID usage");
+            Equal((byte)0x88,
+                kana[8 +
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4 + 3],
+                "Kana uses the observed HID usage");
+            Equal((byte)0x91,
+                hanja[8 +
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(52) * 4 + 3],
+                "Hanja uses the observed HID usage");
+            True(F87MacroKeyCatalog.IsSupported("F13") &&
+                F87MacroKeyCatalog.IsSupported("Yen") &&
+                F87MacroKeyCatalog.IsSupported("NonConvert") &&
+                F87MacroKeyCatalog.IsSupported("Hangul"),
+                "the editor catalog exposes the observed extended standard keys");
         }
 
         private static HidEndpoint CreateWiredEndpoint()

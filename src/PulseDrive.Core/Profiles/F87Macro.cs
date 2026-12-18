@@ -222,7 +222,7 @@ namespace PulseDrive.Core.Profiles
             {
                 keys.Add(value.ToString());
             }
-            for (int value = 1; value <= 12; value++)
+            for (int value = 1; value <= 13; value++)
             {
                 keys.Add("F" + value.ToString(CultureInfo.InvariantCulture));
             }
@@ -237,7 +237,8 @@ namespace PulseDrive.Core.Profiles
                 "NumLock", "NumDivide", "NumMultiply", "NumMinus", "NumPlus",
                 "NumEnter", "Num1", "Num2", "Num3", "Num4", "Num5", "Num6",
                 "Num7", "Num8", "Num9", "Num0", "NumDecimal", "NumComma",
-                "BackslashIso", "Application"
+                "BackslashIso", "Application", "Ro", "Kana", "Yen",
+                "Convert", "NonConvert", "Hangul", "Hanja"
             };
             foreach (string key in named)
             {
