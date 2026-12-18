@@ -42,6 +42,7 @@ namespace PulseDrive.Core.Tests
                     F87MacroTests.Run(True);
                     F87MacroRecordingTests.Run(True);
                     F87MacroLibraryTests.Run(True);
+                    F87MacroReferencePreviewTests.Run(True);
                     F87KeyAssignmentDraftTests.Run(True);
                     Console.WriteLine(
                         "PASS: {0} F87 macro workflow assertions",

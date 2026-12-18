@@ -247,13 +247,28 @@ namespace PulseDrive.Core.Profiles
             F87KeyAssignment common = assignments[indices[0]];
             for (int index = 1; index < indices.Count; index++)
             {
-                if (!common.Equals(assignments[indices[index]]))
+                if (!AreEquivalentAssignments(
+                    common,
+                    assignments[indices[index]]))
                 {
                     return null;
                 }
             }
 
             return common;
+        }
+
+        private static bool AreEquivalentAssignments(
+            F87KeyAssignment left,
+            F87KeyAssignment right)
+        {
+            return left.Equals(right) ||
+                (left.Kind == F87KeyAssignmentKind.Macro &&
+                right.Kind == F87KeyAssignmentKind.Macro &&
+                String.Equals(
+                    left.Value,
+                    right.Value,
+                    StringComparison.OrdinalIgnoreCase));
         }
 
         public void Set(

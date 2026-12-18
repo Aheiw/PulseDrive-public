@@ -43,6 +43,8 @@ namespace PulseDrive.App
         private readonly ComboBox _profileLibraryList;
         private readonly TextBox _profileName;
         private readonly F87MacroLibrary _macroLibrary;
+        private IList<F87MacroLibraryEntry> _macroEntries =
+            new List<F87MacroLibraryEntry>();
         private readonly F87KeyAssignmentDraftStore _draftStore;
         private readonly F87KeyAssignmentProfileLibrary _profileLibrary;
         private readonly F87ProWiredKeyAssignmentService _wiredAssignmentService;
@@ -64,6 +66,7 @@ namespace PulseDrive.App
         private bool _updatingProfileList;
         private bool _deviceWriteInProgress;
         private string _activeProfilePath;
+        private string _pendingMacroReferenceName;
 
         internal F87ProAssignmentDraftWindow(
             F87ProWiredKeyAssignmentService wiredAssignmentService,
@@ -418,6 +421,14 @@ namespace PulseDrive.App
             root.Children.Add(footer);
 
             Closing += OnClosing;
+            Activated += delegate
+            {
+                KindOption kind = _kind.SelectedItem as KindOption;
+                if (kind != null && kind.Kind == F87KeyAssignmentKind.Macro)
+                {
+                    RefreshMacroChoices(GetCurrentMacroReferenceName());
+                }
+            };
             LoadSelectedAssignment();
             RefreshAssignmentProfiles(null);
             UpdateProfileLibraryButtons();
@@ -472,8 +483,9 @@ namespace PulseDrive.App
                 }
                 else
                 {
-                    SelectKind(assignment.Kind);
+                    _macroValue.SelectedIndex = -1;
                     _value.Text = assignment.Value ?? String.Empty;
+                    SelectKind(assignment.Kind);
                 }
                 UpdateValueHint();
                 _official.Text = String.Format(
@@ -508,6 +520,7 @@ namespace PulseDrive.App
                 _loadedLayer = layer.Layer;
                 _loadedKeyNumber = key.Key.KeyNumber;
                 _hasPendingAssignmentEdits = false;
+                _pendingMacroReferenceName = null;
                 _hasPendingNameEdit = false;
             }
             finally
@@ -598,6 +611,7 @@ namespace PulseDrive.App
             }
 
             _hasPendingAssignmentEdits = false;
+            _pendingMacroReferenceName = null;
             _hasPendingNameEdit = false;
             return true;
         }
@@ -647,6 +661,7 @@ namespace PulseDrive.App
                 "有未应用编辑；应用范围：{0}。切换时可选择应用、丢弃或取消。",
                 DescribeSelectedKeyNumbers(GetSelectedKeyNumbers()));
             _status.Foreground = WarningBrush;
+            UpdateMacroReferencePreview();
             UpdateApplyAssignmentButton();
             UpdateDeviceWriteButton();
         }
@@ -858,6 +873,7 @@ namespace PulseDrive.App
                     ? "已更名并自动保存本机草稿；键位指派保持不变。"
                     : "草稿名称已更新，但自动保存失败；请先导出草稿再关闭。";
                 _status.Foreground = saved ? AccentBrush : WarningBrush;
+                UpdateMacroReferencePreview();
                 UpdateApplyAssignmentButton();
                 return true;
             }
@@ -914,6 +930,7 @@ namespace PulseDrive.App
                 updatedDraft.SetMany(layer, targets, assignment);
                 _draft = updatedDraft;
                 _hasPendingAssignmentEdits = false;
+                _pendingMacroReferenceName = null;
                 _hasPendingNameEdit = false;
                 _loading = true;
                 try
@@ -934,6 +951,7 @@ namespace PulseDrive.App
                         DescribeSelectedKeyNumbers(targets))
                     : "草稿已更新，但自动保存失败；请先导出草稿再关闭。";
                 _status.Foreground = saved ? AccentBrush : WarningBrush;
+                UpdateMacroReferencePreview();
                 UpdateApplyAssignmentButton();
                 return true;
             }
@@ -1752,6 +1770,7 @@ namespace PulseDrive.App
                 if (choice == MessageBoxResult.No)
                 {
                     _hasPendingAssignmentEdits = false;
+                    _pendingMacroReferenceName = null;
                     _hasPendingNameEdit = false;
                 }
             }
@@ -1821,7 +1840,16 @@ namespace PulseDrive.App
             }
             if (isMacro)
             {
-                RefreshMacroChoices(_value.Text);
+                string selectedMacroName = _loading
+                    ? _value.Text
+                    : _macroValue.SelectedItem as string;
+                if (!_loading &&
+                    String.IsNullOrWhiteSpace(selectedMacroName) &&
+                    !_hasPendingAssignmentEdits)
+                {
+                    selectedMacroName = GetStoredMacroReferenceName();
+                }
+                RefreshMacroChoices(selectedMacroName);
             }
             UpdateDeviceWriteButton();
         }
@@ -1917,13 +1945,13 @@ namespace PulseDrive.App
             try
             {
                 _macroValue.Items.Clear();
-                IList<F87MacroLibraryEntry> entries = _macroLibrary.List();
+                _macroEntries = _macroLibrary.List();
                 HashSet<string> seen = new HashSet<string>(
                     StringComparer.OrdinalIgnoreCase);
                 HashSet<string> duplicates = new HashSet<string>(
                     StringComparer.OrdinalIgnoreCase);
                 List<string> names = new List<string>();
-                foreach (F87MacroLibraryEntry entry in entries)
+                foreach (F87MacroLibraryEntry entry in _macroEntries)
                 {
                     if (!entry.IsValid)
                     {
@@ -1961,38 +1989,22 @@ namespace PulseDrive.App
                     }
                 }
 
-                if (_macroValue.SelectedItem != null)
-                {
-                    SetMacroReferenceStatus(
-                        "已选择本机宏；此草稿不会写入键盘。");
-                }
-                else if (_macroValue.Items.Count == 0)
-                {
-                    SetMacroReferenceStatus(
-                        "本机宏库没有有效且名称唯一的宏；请先创建或导入宏。");
-                }
-                else if (!String.IsNullOrWhiteSpace(selectedName))
-                {
-                    SetMacroReferenceStatus(
-                        "当前宏引用不存在或名称不唯一；请选择一个有效本机宏。");
-                }
-                else
-                {
-                    SetMacroReferenceStatus("请选择宏库中已有的宏。");
-                }
             }
             catch (IOException error)
             {
                 SetMacroReferenceStatus("读取本机宏库失败：" + error.Message);
+                return;
             }
             catch (UnauthorizedAccessException error)
             {
                 SetMacroReferenceStatus("读取本机宏库失败：" + error.Message);
+                return;
             }
             finally
             {
                 _updatingMacroValue = false;
             }
+            UpdateMacroReferencePreview();
         }
 
         private void OnMacroSelectionChanged(
@@ -2011,8 +2023,148 @@ namespace PulseDrive.App
             }
 
             _value.Text = name;
-            SetMacroReferenceStatus("已选择本机宏；此草稿不会写入键盘。");
+            _pendingMacroReferenceName = name;
             MarkAssignmentPending();
+        }
+
+        private void UpdateMacroReferencePreview()
+        {
+            if (_macroReferenceStatus == null ||
+                _kind == null ||
+                _layer == null)
+            {
+                return;
+            }
+
+            KindOption kind = _kind.SelectedItem as KindOption;
+            LayerOption layer = _layer.SelectedItem as LayerOption;
+            if (kind == null ||
+                kind.Kind != F87KeyAssignmentKind.Macro ||
+                layer == null)
+            {
+                return;
+            }
+
+            List<int> keyNumbers = GetSelectedKeyNumbers();
+            if (keyNumbers.Count == 0)
+            {
+                SetMacroReferenceStatus("先选择一个或多个键位。");
+                return;
+            }
+
+            string pendingMacroName = _hasPendingAssignmentEdits
+                ? _pendingMacroReferenceName
+                : null;
+            F87MacroReferencePreview preview =
+                F87MacroReferencePreview.Resolve(
+                    _draft,
+                    layer.Layer,
+                    keyNumbers,
+                    _macroEntries,
+                    pendingMacroName);
+            switch (preview.State)
+            {
+                case F87MacroReferencePreviewState.MixedSelection:
+                    SetMacroReferenceStatus(String.Format(
+                        CultureInfo.InvariantCulture,
+                        "所选键位当前指派不同；选定宏并应用后会统一覆盖 {0} 个键。",
+                        preview.SelectedKeyCount));
+                    return;
+                case F87MacroReferencePreviewState.NotMacro:
+                    SetMacroReferenceStatus("当前所选键位不是宏指派；选择宏后可预览并应用到所选键。");
+                    return;
+                case F87MacroReferencePreviewState.NoReference:
+                    SetMacroReferenceStatus("请选择宏库中的有效且名称唯一的宏。");
+                    return;
+                case F87MacroReferencePreviewState.Missing:
+                    SetMacroReferenceStatus(String.Format(
+                        CultureInfo.InvariantCulture,
+                        "宏引用“{0}”不存在或无效，不能应用/导出。{1}",
+                        preview.MacroName,
+                        preview.InvalidEntryCount == 0
+                            ? String.Empty
+                            : String.Format(
+                                CultureInfo.InvariantCulture,
+                                " 宏库另有 {0} 个损坏文件。",
+                                preview.InvalidEntryCount)));
+                    return;
+                case F87MacroReferencePreviewState.Ambiguous:
+                    SetMacroReferenceStatus(String.Format(
+                        CultureInfo.InvariantCulture,
+                        "宏引用“{0}”有 {1} 个同名项，无法确定。",
+                        preview.MacroName,
+                        preview.MatchCount));
+                    return;
+            }
+
+            F87Macro macro = preview.Macro;
+            SetMacroReferenceStatus(String.Format(
+                CultureInfo.InvariantCulture,
+                "{0}：{1} · 单轮 {2} ms · {3} · {4} 个事件 · 触发键：{5} · 不写入键盘。",
+                preview.IsPending
+                    ? "待应用到所选 " + preview.SelectedKeyCount.ToString(
+                        CultureInfo.InvariantCulture) + " 键"
+                    : _hasUnsavedDraftChanges
+                        ? "未自动保存的本机草稿"
+                        : "本机草稿",
+                macro.Name,
+                macro.DurationMilliseconds,
+                DescribeMacroLoop(macro),
+                macro.Events.Count,
+                macro.TriggerKey ?? "无"));
+        }
+
+        private string GetCurrentMacroReferenceName()
+        {
+            if (_hasPendingAssignmentEdits &&
+                !String.IsNullOrWhiteSpace(_pendingMacroReferenceName))
+            {
+                return _pendingMacroReferenceName;
+            }
+
+            string selectedName = _macroValue.SelectedItem as string;
+            if (!String.IsNullOrWhiteSpace(selectedName))
+            {
+                return selectedName;
+            }
+
+            return GetStoredMacroReferenceName();
+        }
+
+        private string GetStoredMacroReferenceName()
+        {
+            LayerOption layer = _layer.SelectedItem as LayerOption;
+            if (layer == null)
+            {
+                return null;
+            }
+
+            F87KeyAssignment assignment = _draft.GetCommonAssignment(
+                layer.Layer,
+                GetSelectedKeyNumbers());
+            return assignment != null &&
+                assignment.Kind == F87KeyAssignmentKind.Macro
+                ? assignment.Value
+                : null;
+        }
+
+        private static string DescribeMacroLoop(F87Macro macro)
+        {
+            switch (macro.LoopMode)
+            {
+                case F87MacroLoopMode.Once:
+                    return "单次 · 1 轮";
+                case F87MacroLoopMode.FixedCount:
+                    return "固定循环 · " +
+                        macro.ExecutionCount.ToString(
+                            CultureInfo.InvariantCulture) + " 轮";
+                case F87MacroLoopMode.UntilTriggerKeyReleased:
+                    return "按住触发键循环";
+                case F87MacroLoopMode.UntilAnyKeyPressed:
+                    return "直到任意键按下";
+                default:
+                    return "循环设置未知";
+            }
         }
 
         private void SetMacroReferenceStatus(string message)
