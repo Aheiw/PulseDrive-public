@@ -240,7 +240,7 @@ namespace PulseDrive.App
             description.Children.Add(_official);
             TextBlock boundary = new TextBlock
             {
-                Text = "有线 KEY 层发送会把草稿里所有可编码的键盘、鼠标、多媒体和受限组合键值合成一份 520 字节整层报文；同一有线描述符若有 PulseDrive 最近的候选镜像，会在其上继续合并，否则沿用社区工厂模板。镜像只代表上次 Windows 调用成功后保存的待发送报文，不是设备备份。整层会覆盖键盘当前映射，未读取设备现状，也没有设备 ACK、读回或回滚；超过两个普通键、未知修饰键、宏、未知鼠标/多媒体值或非基线原始值会阻止发送。仅 KEY 有线候选开放；目标键盘尚未连接验证。",
+                Text = "有线 KEY 层安全事务会先读取并校验 F87 指纹与当前矩阵，只修改草稿中的可写槽，再发送 520 字节候选报文并逐字节读回核对；不匹配时尝试一次回滚。协议来自社区逆向资料，读回也不等于 AULA 官方确认。超过两个普通键、未知修饰键、宏、未知鼠标/多媒体值或非基线原始值会在访问设备前阻止发送。仅 KEY 有线候选开放；目标键盘尚未连接验证。",
                 FontSize = 12,
                 Foreground = WarningBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -505,9 +505,9 @@ namespace PulseDrive.App
                 : "FN1 层";
             MessageBoxResult confirmation = MessageBox.Show(
                 this,
-                "即将通过 USB 有线候选通道发送 " + layerName + " 草稿中的 " +
+                "即将通过 USB 有线候选通道读取指纹和当前 KEY 矩阵，然后发送 " + layerName + " 草稿中的 " +
                     appliedKeyCount.ToString(CultureInfo.InvariantCulture) +
-                    " 个可编码键位。协议来自社区逆向抓包和工厂 KEY 层模板，并非 AULA 厂商确认或本机真机验证。若存在同一描述符的 PulseDrive 最近候选镜像，本次会在其上继续合并；否则从工厂模板开始。报文会重写整个 KEY 层；未在草稿中编码的其他映射可能覆盖键盘上已有自定义键位。程序不会读取设备当前映射；保存的 .bin 和镜像都是待发送报文，不是设备备份。SET_REPORT 成功只表示 Windows HID 调用返回成功，不代表键盘已应用；没有设备 ACK、读回或回滚。继续？",
+                    " 个可编码键位。只要指纹、矩阵签名和可写槽检查通过，才会发送最小变更；写后会读回逐字节核对，失败时尝试一次恢复原矩阵。协议来自社区逆向资料，并非 AULA 厂商确认；保存的 .bin 是候选报文，不是设备备份。继续？",
                 "确认发送有线 KEY 层报文",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
@@ -518,25 +518,23 @@ namespace PulseDrive.App
 
             _deviceWriteInProgress = true;
             UpdateDeviceWriteButton();
-            _status.Text = "正在生成候选报文并调用 USB 有线 SET_REPORT……";
+            _status.Text = "正在读取 F87 指纹和 KEY 基线，准备安全候选事务……";
             _status.Foreground = MutedBrush;
             try
             {
                 F87ProWiredKeyAssignmentResult result =
-                    await _wiredAssignmentService.ApplyDraftAsync(
+                    await _wiredAssignmentService.ApplyDraftWithReadbackAsync(
                         _wiredEndpoint,
                         _draft,
                         TimeSpan.FromSeconds(8),
                         CancellationToken.None);
                 _status.Text =
-                    "Windows HID 已接受 SET_REPORT 调用；键盘是否应用未验证。" +
-                        (result.UsedLocalMirror
-                            ? "本次沿用了同一描述符的本机候选镜像。"
-                            : "本次从工厂模板开始。") +
+                    "候选事务已完成：写后 KEY 矩阵读回与目标报文完全匹配。" +
                         "候选报文含 " +
                         result.AppliedKeyCount.ToString(CultureInfo.InvariantCulture) +
-                        " 个草稿键位。候选报文：" + result.CandidateReportPath;
-                _status.Foreground = WarningBrush;
+                        " 个草稿键位。协议仍是社区逆向候选，候选报文：" +
+                        result.CandidateReportPath;
+                _status.Foreground = AccentBrush;
             }
             catch (F87ProWiredKeyAssignmentException error)
             {
@@ -553,13 +551,13 @@ namespace PulseDrive.App
             }
             catch (Exception error)
             {
-                _status.Text = "有线候选报文未确认发送，设备状态未知：" +
+                _status.Text = "有线安全事务未完成，设备状态未知：" +
                     error.GetType().Name;
                 _status.Foreground = WarningBrush;
                 MessageBox.Show(
                     this,
-                    "键位 SET_REPORT 失败或已取消：" + error.GetType().Name +
-                        "。没有设备回包；请勿将 Windows 调用结果或离线测试当作真机应用成功。",
+                    "键位读写事务失败或已取消：" + error.GetType().Name +
+                        "。请勿将离线测试当作真机应用成功。",
                     "F87 Pro 有线键位写入",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -993,7 +991,7 @@ namespace PulseDrive.App
                 : layer != null && layer.Layer != F87KeyAssignmentLayer.Key
                     ? "FN1 没有匹配的可靠模板，设备写入保持禁用"
                     : supported
-                        ? "发送当前草稿中的所有可编码键盘、鼠标和多媒体值；设备应用未验证"
+                        ? "先读取指纹和 KEY 基线，写入后逐字节读回核对；协议仍未官方确认"
                         : "仅支持已观察的键盘、鼠标、多媒体值、受限组合键或清空；宏和非基线原始值不开放";
         }
 

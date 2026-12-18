@@ -557,7 +557,7 @@ namespace PulseDrive.App
             assignmentDraftButton.HorizontalAlignment = HorizontalAlignment.Left;
             assignmentDraftButton.Margin = new Thickness(0, 0, 0, 8);
             assignmentDraftButton.ToolTip =
-                "编辑 KEY / FN1 键位；USB 有线候选仅支持单个普通键值写入";
+                "编辑 KEY / FN1 键位；USB 有线 KEY 通过读回核对事务应用";
             assignmentDraftButton.Click += delegate
             {
                 List<HidEndpoint> wiredCandidates =

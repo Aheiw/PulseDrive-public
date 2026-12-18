@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using PulseDrive.Core.Protocols.Aula;
 using PulseDrive.Core.Profiles;
 using PulseDrive.Core.Transport;
 
@@ -13,16 +16,19 @@ namespace PulseDrive.Core.Devices.Aula
         internal F87ProWiredKeyAssignmentResult(
             int appliedKeyCount,
             string candidateReportPath,
-            bool usedLocalMirror)
+            bool usedLocalMirror,
+            bool readbackVerified)
         {
             AppliedKeyCount = appliedKeyCount;
             CandidateReportPath = candidateReportPath;
             UsedLocalMirror = usedLocalMirror;
+            ReadbackVerified = readbackVerified;
         }
 
         public int AppliedKeyCount { get; private set; }
         public string CandidateReportPath { get; private set; }
         public bool UsedLocalMirror { get; private set; }
+        public bool ReadbackVerified { get; private set; }
     }
 
     public sealed class F87ProWiredKeyAssignmentException : IOException
@@ -118,7 +124,250 @@ namespace PulseDrive.Core.Devices.Aula
             return new F87ProWiredKeyAssignmentResult(
                 appliedKeyCount,
                 candidatePath,
-                usedLocalMirror);
+                usedLocalMirror,
+                false);
+        }
+
+        public async Task<F87ProWiredKeyAssignmentResult> ApplyDraftWithReadbackAsync(
+            HidEndpoint endpoint,
+            F87KeyAssignmentDraft draft,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            F87ProWiredReadService.ValidateEndpoint(endpoint);
+            if (draft == null)
+            {
+                throw new ArgumentNullException("draft");
+            }
+            if (timeout <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException("timeout");
+            }
+
+            // Reject unsupported draft values before opening the device. The
+            // second pass below applies the same draft to the live matrix.
+            int validatedKeyCount;
+            F87ProWiredKeyAssignmentCodec.CreateDraftReport(
+                draft,
+                F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport(),
+                out validatedKeyCount);
+            if (validatedKeyCount <= 0)
+            {
+                throw new NotSupportedException(
+                    "The draft has no writable KEY assignments.");
+            }
+
+            string candidatePath = null;
+            Stopwatch elapsed = Stopwatch.StartNew();
+            byte[] currentMatrix = null;
+            byte[] nextMatrix = null;
+            int appliedKeyCount = 0;
+            try
+            {
+                using (await DeviceTransactionGate.AcquireAsync(
+                    endpoint,
+                    timeout,
+                    cancellationToken).ConfigureAwait(false))
+                {
+                    F87ProWiredReadService reader =
+                        new F87ProWiredReadService(_transport);
+                    byte[] fingerprint = await reader.ReadPayloadAsync(
+                        endpoint,
+                        F87ProWiredFeatureCommand.GetFingerprint,
+                        1,
+                        F87ProWiredFeatureCodec.FingerprintLength,
+                        0,
+                        timeout,
+                        elapsed,
+                        cancellationToken).ConfigureAwait(false);
+                    if (!F87ProWiredFeatureCodec.IsF87ProFingerprint(
+                        fingerprint))
+                    {
+                        throw new InvalidDataException(
+                            "The wired feature response is not the validated F87 Pro fingerprint.");
+                    }
+
+                    currentMatrix = await reader.ReadPayloadAsync(
+                        endpoint,
+                        F87ProWiredFeatureCommand.GetMatrix,
+                        0,
+                        F87ProWiredFeatureCodec.MatrixLength,
+                        0,
+                        timeout,
+                        elapsed,
+                        cancellationToken).ConfigureAwait(false);
+                    if (!F87ProWiredFeatureCodec.HasMatrixSignature(
+                        currentMatrix))
+                    {
+                        throw new InvalidDataException(
+                            "The F87 Pro wired key matrix signature is invalid.");
+                    }
+
+                    byte[] baseReport =
+                        F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+                    Buffer.BlockCopy(
+                        currentMatrix,
+                        0,
+                        baseReport,
+                        8,
+                        currentMatrix.Length);
+                    byte[] report =
+                        F87ProWiredKeyAssignmentCodec.CreateDraftReport(
+                            draft,
+                            baseReport,
+                            out appliedKeyCount);
+                    nextMatrix = new byte[
+                        F87ProWiredFeatureCodec.MatrixLength];
+                    Buffer.BlockCopy(
+                        report,
+                        8,
+                        nextMatrix,
+                        0,
+                        nextMatrix.Length);
+                    IList<byte[]> frames =
+                        F87ProWiredFeatureCodec.CreateWriteFrames(
+                            F87ProWiredFeatureCommand.SetMatrix,
+                            0,
+                            currentMatrix,
+                            nextMatrix);
+                    candidatePath = SaveCandidateReport(report);
+
+                    foreach (byte[] frame in frames)
+                    {
+                        await SetFeatureFrameAsync(
+                            endpoint,
+                            F87ProWiredFeatureCodec.ToWindowsFeatureReport(
+                                frame),
+                            timeout,
+                            elapsed,
+                            cancellationToken).ConfigureAwait(false);
+                    }
+
+                    byte[] observed = await reader.ReadPayloadAsync(
+                        endpoint,
+                        F87ProWiredFeatureCommand.GetMatrix,
+                        0,
+                        F87ProWiredFeatureCodec.MatrixLength,
+                        0,
+                        timeout,
+                        elapsed,
+                        cancellationToken).ConfigureAwait(false);
+                    if (!BytesEqual(observed, nextMatrix))
+                    {
+                        await TryRollbackAsync(
+                            endpoint,
+                            currentMatrix,
+                            timeout,
+                            elapsed,
+                            cancellationToken).ConfigureAwait(false);
+                        throw new InvalidDataException(
+                            "The F87 Pro wired key matrix did not match after write; a rollback was attempted.");
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception error)
+            {
+                throw new F87ProWiredKeyAssignmentException(
+                    candidatePath,
+                    error);
+            }
+
+            TrySaveLocalMirror(endpoint, CreateReportWithMatrix(
+                nextMatrix));
+            return new F87ProWiredKeyAssignmentResult(
+                appliedKeyCount,
+                candidatePath,
+                false,
+                true);
+        }
+
+        private async Task SetFeatureFrameAsync(
+            HidEndpoint endpoint,
+            byte[] report,
+            TimeSpan timeout,
+            Stopwatch elapsed,
+            CancellationToken cancellationToken)
+        {
+            TimeSpan remaining = Remaining(timeout, elapsed);
+            if (remaining <= TimeSpan.Zero)
+            {
+                throw new TimeoutException(
+                    "The F87 Pro wired key write deadline expired.");
+            }
+            await _transport.SetFeatureReportAsync(
+                endpoint,
+                report,
+                remaining,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task TryRollbackAsync(
+            HidEndpoint endpoint,
+            byte[] originalMatrix,
+            TimeSpan timeout,
+            Stopwatch elapsed,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                IList<byte[]> rollbackFrames =
+                    F87ProWiredFeatureCodec.CreateWriteFrames(
+                        F87ProWiredFeatureCommand.SetMatrix,
+                        0,
+                        originalMatrix,
+                        originalMatrix);
+                foreach (byte[] frame in rollbackFrames)
+                {
+                    await SetFeatureFrameAsync(
+                        endpoint,
+                        F87ProWiredFeatureCodec.ToWindowsFeatureReport(
+                            frame),
+                        timeout,
+                        elapsed,
+                        cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (Exception)
+            {
+                // The original write/readback mismatch is the primary error;
+                // callers must treat device state as unknown either way.
+            }
+        }
+
+        private static byte[] CreateReportWithMatrix(byte[] matrix)
+        {
+            byte[] report =
+                F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+            Buffer.BlockCopy(matrix, 0, report, 8, matrix.Length);
+            return report;
+        }
+
+        private static TimeSpan Remaining(
+            TimeSpan timeout,
+            Stopwatch elapsed)
+        {
+            TimeSpan remaining = timeout - elapsed.Elapsed;
+            return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+        }
+
+        private static bool BytesEqual(byte[] left, byte[] right)
+        {
+            if (left == null || right == null || left.Length != right.Length)
+            {
+                return false;
+            }
+            for (int index = 0; index < left.Length; index++)
+            {
+                if (left[index] != right[index])
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private string SaveCandidateReport(byte[] report)

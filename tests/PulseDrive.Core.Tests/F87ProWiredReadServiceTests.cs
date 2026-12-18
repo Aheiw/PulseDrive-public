@@ -31,6 +31,7 @@ namespace PulseDrive.Core.Tests
             WiredFactoryTemplateMatchesPinnedCapture();
             WiredDraftAssignmentBuildsCompleteLayerReport();
             WiredDraftAssignmentUsesLocalMirrorForSubsequentEdits();
+            WiredDraftAssignmentReadsAndVerifiesMatrixBeforeMirrorSave();
             WiredDraftAssignmentRejectsUnsupportedValuesBeforeTransport();
             WiredSingleKeyAssignmentUsesKeyboardUsageForModifiers();
             WiredSingleKeyAssignmentEncodesStandardPunctuationAndKeypad();
@@ -625,6 +626,79 @@ namespace PulseDrive.Core.Tests
             }
         }
 
+        private static void WiredDraftAssignmentReadsAndVerifiesMatrixBeforeMirrorSave()
+        {
+            string candidateDirectory = Path.Combine(
+                Path.GetTempPath(),
+                "pulsedrive-f87-wired-readback-test-" +
+                Guid.NewGuid().ToString("N"));
+            FakeFeatureTransport transport = new FakeFeatureTransport();
+            try
+            {
+                byte[] factoryReport =
+                    F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+                byte[] currentMatrix =
+                    new byte[F87ProWiredFeatureCodec.MatrixLength];
+                Buffer.BlockCopy(
+                    factoryReport,
+                    8,
+                    currentMatrix,
+                    0,
+                    currentMatrix.Length);
+                transport.MatrixPayload = currentMatrix;
+                transport.Add(
+                    F87ProWiredFeatureCommand.GetFingerprint,
+                    1,
+                    CreateFingerprint());
+
+                F87KeyAssignmentDraft draft =
+                    F87KeyAssignmentDraft.CreateOfficialBaseline();
+                draft.Set(
+                    F87KeyAssignmentLayer.Key,
+                    50,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "B"));
+                F87ProWiredKeyAssignmentResult result =
+                    new F87ProWiredKeyAssignmentService(
+                        transport,
+                        candidateDirectory)
+                    .ApplyDraftWithReadbackAsync(
+                        CreateWiredEndpoint(),
+                        draft,
+                        TimeSpan.FromSeconds(5),
+                        CancellationToken.None)
+                    .GetAwaiter()
+                    .GetResult();
+
+                True(result.ReadbackVerified,
+                    "the safe assignment path requires an exact matrix readback");
+                True(!result.UsedLocalMirror,
+                    "a verified live matrix does not rely on the old local mirror");
+                Equal(1, result.AppliedKeyCount,
+                    "the safe assignment applies the requested writable key");
+                Equal(4, transport.SetCount,
+                    "fingerprint, baseline, write, and readback each use one SET");
+                Equal(3, transport.GetCount,
+                    "the safe assignment reads fingerprint, baseline, and readback");
+                Equal(1, transport.WriteCount,
+                    "the safe assignment emits one matrix write");
+                byte[] mirror = File.ReadAllBytes(
+                    Directory.GetFiles(candidateDirectory, "*mirror*.bin")[0]);
+                Equal((byte)0x05,
+                    mirror[
+                        8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4 + 3],
+                    "the verified matrix is the only source used for the saved mirror");
+            }
+            finally
+            {
+                if (Directory.Exists(candidateDirectory))
+                {
+                    Directory.Delete(candidateDirectory, true);
+                }
+            }
+        }
+
         private static void WiredFactoryTemplateMatchesPinnedCapture()
         {
             byte[] report =
@@ -1054,6 +1128,7 @@ namespace PulseDrive.Core.Tests
             public CancellationTokenSource CancelAfterSet;
             public CancellationTokenSource CancelAfterGet;
             public TimeSpan GetDelay;
+            public byte[] MatrixPayload;
             public int SetCount;
             public int GetCount;
             public int WriteCount;
@@ -1142,6 +1217,15 @@ namespace PulseDrive.Core.Tests
                     }
 
                     Requests.Add((byte[])report.Clone());
+                    if (MatrixPayload != null)
+                    {
+                        Buffer.BlockCopy(
+                            body,
+                            7,
+                            MatrixPayload,
+                            0,
+                            F87ProWiredFeatureCodec.MatrixLength);
+                    }
                     WriteCount++;
                     return Task.FromResult(0);
                 }
@@ -1160,7 +1244,12 @@ namespace PulseDrive.Core.Tests
 
                 Requests.Add((byte[])report.Clone());
                 byte[] reply;
-                if (!_replies.TryGetValue(Key(command, sub), out reply))
+                if (command == F87ProWiredFeatureCommand.GetMatrix &&
+                    MatrixPayload != null)
+                {
+                    reply = CreateReply(command, sub, MatrixPayload);
+                }
+                else if (!_replies.TryGetValue(Key(command, sub), out reply))
                 {
                     return Task.FromException(
                         new InvalidDataException("No fixture for the requested command."));
