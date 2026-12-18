@@ -34,6 +34,7 @@ namespace PulseDrive.Core.Protocols.Atk
         public const int ReportLength = 17;
         public const byte ReportId = 0x08;
         public const byte GetCurrentConfigCommand = 0x0E;
+        public const byte SetCurrentConfigCommand = 0x0F;
         public const byte GetMouseVersionCommand = 0x12;
 
         private const int ChecksumTarget = 0x55;
@@ -46,6 +47,17 @@ namespace PulseDrive.Core.Protocols.Atk
         public static byte[] CreateCurrentConfigIndexRequest()
         {
             return CreateReadRequest(GetCurrentConfigCommand);
+        }
+
+        public static byte[] CreateCurrentConfigSwitchCandidateRequest(byte configIndex)
+        {
+            byte[] report = new byte[ReportLength];
+            report[0] = ReportId;
+            report[1] = SetCurrentConfigCommand;
+            report[5] = 1;
+            report[6] = configIndex;
+            SetChecksum(report);
+            return report;
         }
 
         public static bool TryParseFirmwareVersionResponse(

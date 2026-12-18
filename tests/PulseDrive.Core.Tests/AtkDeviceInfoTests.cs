@@ -19,6 +19,7 @@ namespace PulseDrive.Core.Tests
 
             FirmwareRequestMatchesOfficialReadCommand(assert);
             ConfigRequestMatchesOfficialReadCommand(assert);
+            CurrentConfigSwitchCandidateMatchesWebHub(assert);
             FirmwareParserRejectsWrongFrames(assert);
             ConfigParserPreservesRawIndex(assert);
             ReaderUsesOnlyObservedInputOutputEndpoint(assert);
@@ -41,6 +42,27 @@ namespace PulseDrive.Core.Tests
             assert(request[0] == 0x08 && request[1] == 0x0E,
                 "ATK current-config request uses report ID 08 and command 0E");
             assert(HasChecksum(request), "ATK current-config request uses the official 55 checksum");
+        }
+
+        private static void CurrentConfigSwitchCandidateMatchesWebHub(Action<bool, string> assert)
+        {
+            byte[] request =
+                DragonflyR1SeDeviceInfoCodec.CreateCurrentConfigSwitchCandidateRequest(0x03);
+            assert(request.Length == 17, "ATK profile-switch candidate has the observed report length");
+            assert(request[0] == 0x08 && request[1] == 0x0F,
+                "ATK Web HUB profile-switch candidate uses report ID 08 and command 0F");
+            assert(request[2] == 0x00 && request[5] == 0x01 && request[6] == 0x03,
+                "ATK Web HUB candidate keeps zero status and sets data length and index fields");
+            assert(request[3] == 0 && request[4] == 0 &&
+                   request[7] == 0 && request[15] == 0,
+                "ATK Web HUB candidate leaves unused fields zero");
+            assert(HasChecksum(request),
+                "ATK Web HUB profile-switch candidate uses the 55 checksum");
+
+            byte[] rawIndex =
+                DragonflyR1SeDeviceInfoCodec.CreateCurrentConfigSwitchCandidateRequest(0xFF);
+            assert(rawIndex[6] == 0xFF && HasChecksum(rawIndex),
+                "ATK Web HUB candidate codec preserves an unvalidated raw index");
         }
 
         private static void FirmwareParserRejectsWrongFrames(Action<bool, string> assert)
