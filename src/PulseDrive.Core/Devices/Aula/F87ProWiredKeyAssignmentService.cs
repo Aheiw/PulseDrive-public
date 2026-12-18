@@ -37,7 +37,7 @@ namespace PulseDrive.Core.Devices.Aula
             string candidateReportPath,
             Exception innerException)
             : base(
-                "Windows did not confirm the keybind SET_REPORT call; device state is unknown.",
+                "Windows did not confirm the F87 keybind transaction; device state is unknown.",
                 innerException)
         {
             CandidateReportPath = candidateReportPath;

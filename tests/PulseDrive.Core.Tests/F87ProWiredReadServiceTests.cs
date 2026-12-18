@@ -32,6 +32,7 @@ namespace PulseDrive.Core.Tests
             WiredDraftAssignmentBuildsCompleteLayerReport();
             WiredDraftAssignmentUsesLocalMirrorForSubsequentEdits();
             WiredDraftAssignmentReadsAndVerifiesMatrixBeforeMirrorSave();
+            WiredDraftAssignmentRollsBackWhenMatrixReadbackDiffers();
             WiredDraftAssignmentRejectsUnsupportedValuesBeforeTransport();
             WiredSingleKeyAssignmentUsesKeyboardUsageForModifiers();
             WiredSingleKeyAssignmentEncodesStandardPunctuationAndKeypad();
@@ -699,6 +700,88 @@ namespace PulseDrive.Core.Tests
             }
         }
 
+        private static void WiredDraftAssignmentRollsBackWhenMatrixReadbackDiffers()
+        {
+            string candidateDirectory = Path.Combine(
+                Path.GetTempPath(),
+                "pulsedrive-f87-wired-rollback-test-" +
+                Guid.NewGuid().ToString("N"));
+            FakeFeatureTransport transport = new FakeFeatureTransport();
+            try
+            {
+                byte[] factoryReport =
+                    F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+                transport.MatrixPayload = new byte[
+                    F87ProWiredFeatureCodec.MatrixLength];
+                Buffer.BlockCopy(
+                    factoryReport,
+                    8,
+                    transport.MatrixPayload,
+                    0,
+                    transport.MatrixPayload.Length);
+                transport.Add(
+                    F87ProWiredFeatureCommand.GetFingerprint,
+                    1,
+                    CreateFingerprint());
+                transport.CorruptNextMatrixReadback = true;
+
+                F87KeyAssignmentDraft draft =
+                    F87KeyAssignmentDraft.CreateOfficialBaseline();
+                draft.Set(
+                    F87KeyAssignmentLayer.Key,
+                    50,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "B"));
+                F87ProWiredKeyAssignmentException failure = null;
+                try
+                {
+                    new F87ProWiredKeyAssignmentService(
+                        transport,
+                        candidateDirectory)
+                        .ApplyDraftWithReadbackAsync(
+                            CreateWiredEndpoint(),
+                            draft,
+                            TimeSpan.FromSeconds(5),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                }
+                catch (F87ProWiredKeyAssignmentException error)
+                {
+                    failure = error;
+                }
+
+                True(failure != null,
+                    "a mismatched matrix readback fails the safe assignment");
+                Equal(2, transport.WriteCount,
+                    "a mismatched readback emits one write and one rollback");
+                Equal(5, transport.SetCount,
+                    "rollback is sent within the same read/write transaction");
+                Equal(3, transport.GetCount,
+                    "the failed transaction reads fingerprint, baseline, and readback");
+                True(!File.Exists(
+                        Path.Combine(
+                            candidateDirectory,
+                            "aula-f87pro-wired-key-mirror-" +
+                            CreateWiredEndpoint().DescriptorIdentity.Replace(
+                                ':',
+                                '-') +
+                            ".bin")),
+                    "an unverified matrix never becomes the local mirror");
+                True(failure.CandidateReportPath != null &&
+                    File.Exists(failure.CandidateReportPath),
+                    "the outgoing candidate remains available for failure review");
+            }
+            finally
+            {
+                if (Directory.Exists(candidateDirectory))
+                {
+                    Directory.Delete(candidateDirectory, true);
+                }
+            }
+        }
+
         private static void WiredFactoryTemplateMatchesPinnedCapture()
         {
             byte[] report =
@@ -1129,6 +1212,8 @@ namespace PulseDrive.Core.Tests
             public CancellationTokenSource CancelAfterGet;
             public TimeSpan GetDelay;
             public byte[] MatrixPayload;
+            public bool CorruptNextMatrixReadback;
+            private int _matrixReadCount;
             public int SetCount;
             public int GetCount;
             public int WriteCount;
@@ -1247,7 +1332,14 @@ namespace PulseDrive.Core.Tests
                 if (command == F87ProWiredFeatureCommand.GetMatrix &&
                     MatrixPayload != null)
                 {
+                    _matrixReadCount++;
                     reply = CreateReply(command, sub, MatrixPayload);
+                    if (CorruptNextMatrixReadback &&
+                        _matrixReadCount >= 2)
+                    {
+                        CorruptNextMatrixReadback = false;
+                        reply[8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4 + 3] ^= 0x01;
+                    }
                 }
                 else if (!_replies.TryGetValue(Key(command, sub), out reply))
                 {
