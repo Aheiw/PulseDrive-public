@@ -269,7 +269,7 @@ namespace PulseDrive.Core.Profiles
                         CultureInfo.InvariantCulture,
                         out functionNumber) &&
                     functionNumber >= 1 &&
-                    functionNumber <= 13)
+                    functionNumber <= 12)
                 {
                     usage = (byte)(0x39 + functionNumber);
                     return true;
