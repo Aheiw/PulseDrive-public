@@ -29,9 +29,7 @@ namespace PulseDrive.Core.Tests
             ReadStopsBeforeNextBlockWhenCancellationFollowsFirstGet();
             ReadStopsAfterDeadlineBeforeNextBlock();
             WiredFactoryTemplateMatchesPinnedCapture();
-            WiredDraftAssignmentBuildsCompleteLayerReport();
-            WiredDraftAssignmentUsesLocalMirrorForSubsequentEdits();
-            WiredDraftAssignmentReadsAndVerifiesMatrixBeforeMirrorSave();
+            WiredDraftAssignmentReadsAndVerifiesMatrix();
             WiredDraftAssignmentRollsBackWhenMatrixReadbackDiffers();
             WiredFn1DraftMatrixPreservesCurrentLayerAndRejectsUnknownValues();
             WiredFn1DeviceWriteIsBlockedBeforeTransport();
@@ -428,210 +426,7 @@ namespace PulseDrive.Core.Tests
                 "an expired deadline prevents the next configuration block");
         }
 
-        private static void WiredDraftAssignmentBuildsCompleteLayerReport()
-        {
-            string candidateDirectory = Path.Combine(
-                Path.GetTempPath(),
-                "pulsedrive-f87-wired-test-" + Guid.NewGuid().ToString("N"));
-            FakeFeatureTransport transport = new FakeFeatureTransport();
-            try
-            {
-                F87KeyAssignmentDraft draft =
-                    F87KeyAssignmentDraft.CreateOfficialBaseline();
-                draft.Set(
-                    F87KeyAssignmentLayer.Key,
-                    50,
-                    new F87KeyAssignment(
-                        F87KeyAssignmentKind.KeyboardKey,
-                        "B"));
-                draft.Set(
-                    F87KeyAssignmentLayer.Key,
-                    51,
-                    new F87KeyAssignment(
-                        F87KeyAssignmentKind.KeyboardKey,
-                        "C"));
-                F87ProWiredKeyAssignmentResult result =
-                    new F87ProWiredKeyAssignmentService(
-                        transport,
-                        candidateDirectory)
-                    .ApplyDraftAsync(
-                        CreateWiredEndpoint(),
-                        draft,
-                        TimeSpan.FromSeconds(3),
-                        CancellationToken.None)
-                    .GetAwaiter()
-                    .GetResult();
-
-                byte[] report = File.ReadAllBytes(result.CandidateReportPath);
-                byte[] template =
-                    F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
-                int firstSlotOffset = 8 +
-                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4;
-                int secondSlotOffset = 8 +
-                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4;
-                Equal(2, result.AppliedKeyCount,
-                    "all supported KEY draft assignments are included");
-                True(!result.UsedLocalMirror,
-                    "the first candidate starts from the factory template");
-                Equal(520, report.Length,
-                    "the candidate is one complete Windows Feature Report");
-                Equal((byte)0x06, report[0],
-                    "the complete report starts with Report ID 0x06");
-                Equal((byte)0x03, report[1],
-                    "the report uses the captured keybind command");
-                Equal((byte)0x00, report[2],
-                    "the report selects the base KEY layer");
-                Equal(template[6], report[6],
-                    "template firmware flags are copied unchanged");
-                Equal(template[7], report[7],
-                    "template firmware flags are copied unchanged");
-                Equal((byte)0x05, report[firstSlotOffset + 3],
-                    "the first draft key carries the HID usage for B");
-                Equal((byte)0x06, report[secondSlotOffset + 3],
-                    "the second draft key carries the HID usage for C");
-                Equal((byte)0x29, report[8 + 3],
-                    "official raw baseline rows retain the factory mapping");
-                Equal((byte)0x5A, report[518],
-                    "the captured report trailer is preserved");
-                Equal((byte)0xA5, report[519],
-                    "the captured report trailer is preserved");
-                for (int index = 0; index < report.Length; index++)
-                {
-                    bool isEditedSlot =
-                        (index >= firstSlotOffset &&
-                            index < firstSlotOffset + 4) ||
-                        (index >= secondSlotOffset &&
-                            index < secondSlotOffset + 4);
-                    if (!isEditedSlot)
-                    {
-                        Equal(template[index], report[index],
-                            "all unedited report bytes remain factory-template bytes");
-                    }
-                }
-                True(File.Exists(result.CandidateReportPath),
-                    "the exact candidate report is saved before transport");
-                True(ArraysEqual(report, transport.Requests[0]),
-                    "the HID transport receives the saved candidate unchanged");
-                Equal(1, transport.WriteCount,
-                    "one remap emits exactly one complete SET_REPORT");
-                Equal(0, transport.GetCount,
-                    "the candidate does not claim an unreliable GET as a backup");
-            }
-            finally
-            {
-                if (Directory.Exists(candidateDirectory))
-                {
-                    Directory.Delete(candidateDirectory, true);
-                }
-            }
-        }
-
-        private static void WiredDraftAssignmentUsesLocalMirrorForSubsequentEdits()
-        {
-            string candidateDirectory = Path.Combine(
-                Path.GetTempPath(),
-                "pulsedrive-f87-wired-mirror-test-" +
-                Guid.NewGuid().ToString("N"));
-            FakeFeatureTransport transport = new FakeFeatureTransport();
-            try
-            {
-                F87ProWiredKeyAssignmentService service =
-                    new F87ProWiredKeyAssignmentService(
-                        transport,
-                        candidateDirectory);
-                F87KeyAssignmentDraft first =
-                    F87KeyAssignmentDraft.CreateOfficialBaseline();
-                first.Set(
-                    F87KeyAssignmentLayer.Key,
-                    50,
-                    new F87KeyAssignment(
-                        F87KeyAssignmentKind.KeyboardKey,
-                        "B"));
-                service.ApplyDraftAsync(
-                        CreateWiredEndpoint(),
-                        first,
-                        TimeSpan.FromSeconds(3),
-                        CancellationToken.None)
-                    .GetAwaiter()
-                    .GetResult();
-
-                F87KeyAssignmentDraft second =
-                    F87KeyAssignmentDraft.CreateOfficialBaseline();
-                second.Set(
-                    F87KeyAssignmentLayer.Key,
-                    51,
-                    new F87KeyAssignment(
-                        F87KeyAssignmentKind.KeyboardKey,
-                        "C"));
-                F87ProWiredKeyAssignmentResult secondResult =
-                    service.ApplyDraftAsync(
-                            CreateWiredEndpoint(),
-                            second,
-                            TimeSpan.FromSeconds(3),
-                            CancellationToken.None)
-                        .GetAwaiter()
-                        .GetResult();
-
-                True(secondResult.UsedLocalMirror,
-                    "a later candidate starts from the last local report");
-                byte[] secondReport = transport.Requests[1];
-                Equal((byte)0x05,
-                    secondReport[
-                        8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4 + 3],
-                    "a later single-key edit retains the prior local mapping");
-                Equal((byte)0x06,
-                    secondReport[
-                        8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4 + 3],
-                    "a later single-key edit applies its new mapping");
-
-                string[] mirrors = Directory.GetFiles(
-                    candidateDirectory,
-                    "*mirror*.bin");
-                Equal(1, mirrors.Length,
-                    "the local mirror is isolated to one descriptor identity");
-                File.WriteAllBytes(mirrors[0], new byte[] { 0x00 });
-
-                F87KeyAssignmentDraft afterCorruption =
-                    F87KeyAssignmentDraft.CreateOfficialBaseline();
-                afterCorruption.Set(
-                    F87KeyAssignmentLayer.Key,
-                    52,
-                    new F87KeyAssignment(
-                        F87KeyAssignmentKind.KeyboardKey,
-                        "D"));
-                F87ProWiredKeyAssignmentResult fallbackResult =
-                    new F87ProWiredKeyAssignmentService(
-                            transport,
-                            candidateDirectory)
-                        .ApplyDraftAsync(
-                            CreateWiredEndpoint(),
-                            afterCorruption,
-                            TimeSpan.FromSeconds(3),
-                            CancellationToken.None)
-                        .GetAwaiter()
-                        .GetResult();
-                True(!fallbackResult.UsedLocalMirror,
-                    "a malformed local mirror falls back to the factory template");
-                byte[] factory =
-                    F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
-                byte[] fallbackReport = transport.Requests[2];
-                Equal(
-                    factory[
-                        8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4 + 3],
-                    fallbackReport[
-                        8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4 + 3],
-                    "a malformed mirror cannot carry stale mappings forward");
-            }
-            finally
-            {
-                if (Directory.Exists(candidateDirectory))
-                {
-                    Directory.Delete(candidateDirectory, true);
-                }
-            }
-        }
-
-        private static void WiredDraftAssignmentReadsAndVerifiesMatrixBeforeMirrorSave()
+        private static void WiredDraftAssignmentReadsAndVerifiesMatrix()
         {
             string candidateDirectory = Path.Combine(
                 Path.GetTempPath(),
@@ -688,12 +483,15 @@ namespace PulseDrive.Core.Tests
                     "the safe assignment reads fingerprint, baseline, and readback");
                 Equal(1, transport.WriteCount,
                     "the safe assignment emits one matrix write");
-                byte[] mirror = File.ReadAllBytes(
-                    Directory.GetFiles(candidateDirectory, "*mirror*.bin")[0]);
+                byte[] candidate =
+                    File.ReadAllBytes(result.CandidateReportPath);
                 Equal((byte)0x05,
-                    mirror[
+                    candidate[
                         8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4 + 3],
-                    "the verified matrix is the only source used for the saved mirror");
+                    "the saved candidate contains the verified requested mapping");
+                Equal(0,
+                    Directory.GetFiles(candidateDirectory, "*mirror*.bin").Length,
+                    "verified writes do not create an unused local mirror");
             }
             finally
             {

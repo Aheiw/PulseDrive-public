@@ -16,6 +16,8 @@ namespace PulseDrive.Core.Tests
         public static int Run()
         {
             _assertions = 0;
+            LegacyEntryUsesVerifiedTransaction();
+            LiveMatrixBaselinePreservesUneditedSlots();
             SuccessfulWriteIsReadBack();
             ExtendedKeyboardUsagePassesThroughVerifiedTransaction();
             KeyboardEditingUsageBatchPassesThroughVerifiedTransaction();
@@ -24,6 +26,78 @@ namespace PulseDrive.Core.Tests
             FailedRollbackReportsUnknownState();
             CancellationRestoresBeforePropagating();
             return _assertions;
+        }
+
+        private static void LegacyEntryUsesVerifiedTransaction()
+        {
+            byte[] original = CreateMatrix();
+            FakeFeatureTransport transport =
+                new FakeFeatureTransport(original);
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87ProWiredKeyAssignmentResult result =
+                    CreateService(transport, directory)
+                        .ApplyDraftAsync(
+                            CreateEndpoint(),
+                            CreateDraft(),
+                            TimeSpan.FromSeconds(3),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+
+                True(result.ReadbackVerified,
+                    "the compatibility entry point requires exact matrix readback");
+                True(!result.UsedLocalMirror,
+                    "the compatibility entry point uses a live matrix baseline");
+                Equal(1, transport.MatrixWriteCount,
+                    "the compatibility entry point sends one verified matrix write");
+                Equal(3, transport.FeatureReadCount,
+                    "the compatibility entry point reads identity, baseline, and readback");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static void LiveMatrixBaselinePreservesUneditedSlots()
+        {
+            byte[] original = CreateMatrix();
+            int untouchedOffset =
+                F87ProWiredKeyAssignmentCodec.GetMatrixSlot(49) * 4;
+            original[untouchedOffset] = 0x81;
+            original[untouchedOffset + 1] = 0x27;
+            original[untouchedOffset + 2] = 0x49;
+            original[untouchedOffset + 3] = 0x63;
+            FakeFeatureTransport transport =
+                new FakeFeatureTransport(original);
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87ProWiredKeyAssignmentResult result =
+                    CreateService(transport, directory)
+                        .ApplyDraftWithReadbackAsync(
+                            CreateEndpoint(),
+                            CreateDraft(),
+                            TimeSpan.FromSeconds(3),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+
+                True(result.ReadbackVerified,
+                    "the live baseline is read back after the edit");
+                for (int index = 0; index < 4; index++)
+                {
+                    Equal(original[untouchedOffset + index],
+                        transport.Matrix[untouchedOffset + index],
+                        "unedited live matrix bytes are preserved");
+                }
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
         }
 
         private static void ExtendedKeyboardUsagePassesThroughVerifiedTransaction()
@@ -548,6 +622,7 @@ namespace PulseDrive.Core.Tests
             public bool FailRollbackWrite;
             public CancellationTokenSource CancelAfterFirstWrite;
             public int MatrixWriteCount;
+            public int FeatureReadCount;
             public TimeSpan RollbackWriteTimeout;
             public bool RollbackUsedUncanceledToken;
 
@@ -564,6 +639,7 @@ namespace PulseDrive.Core.Tests
                 {
                     throw new OperationCanceledException(cancellationToken);
                 }
+                FeatureReadCount++;
                 if (reportId != F87ProWiredFeatureCodec.ReportId ||
                     _pending == null)
                 {
