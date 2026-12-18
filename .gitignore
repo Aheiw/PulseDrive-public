@@ -2,10 +2,19 @@ artifacts/
 bin/
 obj/
 .vs/
+.cache/
 *.user
 *.suo
 *.log
 *.tmp
 *.pdbak
 TestResults/
+.env
+.env.*
+!.env.example
+secrets/
+*.pfx
+*.p12
+*.key
+*.pem
 

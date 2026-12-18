@@ -29,6 +29,10 @@ build.cmd
 - `clean-optimization`：设备官方功能范围内的正确性、结构、性能、稳定性、可访问性和 UI 改进。
 - `experimental-features`：超出官方功能范围的新增功能与高风险实验。未经明确验证的实验不会进入稳定分支。
 
+## GitHub Actions
+
+`Windows checks` 会在推送到 `main`、`clean-optimization` 或 `experimental-features`，以及相关 Pull Request 时自动运行；也可从 Actions 页面手动触发。成功后可从该次运行的 Artifacts 下载 `PulseDrive-Windows-<commit>`（保留 14 天，含应用、核心库、Windows HID 库和测试运行器）。云端只验证 Windows 编译与离线断言；设备通信和键盘写入仍需目标真机验证。
+
 官方驱动本来就有的功能属于本项目的复刻目标，不会被错误归类成“实验功能”。
 
 ## 证据规则
