@@ -238,6 +238,24 @@ namespace PulseDrive.Core.Profiles
             return SelectLayer(layer)[ValidateKeyNumber(keyNumber) - 1];
         }
 
+        public F87KeyAssignment GetCommonAssignment(
+            F87KeyAssignmentLayer layer,
+            IEnumerable<int> keyNumbers)
+        {
+            IList<F87KeyAssignment> assignments = SelectLayer(layer);
+            List<int> indices = ValidateKeyNumbers(keyNumbers);
+            F87KeyAssignment common = assignments[indices[0]];
+            for (int index = 1; index < indices.Count; index++)
+            {
+                if (!common.Equals(assignments[indices[index]]))
+                {
+                    return null;
+                }
+            }
+
+            return common;
+        }
+
         public void Set(
             F87KeyAssignmentLayer layer,
             int keyNumber,
@@ -264,27 +282,8 @@ namespace PulseDrive.Core.Profiles
                 throw new ArgumentNullException("assignment");
             }
 
-            List<int> indices = new List<int>();
-            HashSet<int> seen = new HashSet<int>();
-            foreach (int keyNumber in keyNumbers)
-            {
-                int index = ValidateKeyNumber(keyNumber) - 1;
-                if (!seen.Add(index))
-                {
-                    throw new ArgumentException(
-                        "批量键位列表不能包含重复键。",
-                        "keyNumbers");
-                }
-                indices.Add(index);
-            }
-            if (indices.Count == 0)
-            {
-                throw new ArgumentException(
-                    "至少需要选择一个键位。",
-                    "keyNumbers");
-            }
-
             IList<F87KeyAssignment> assignments = SelectLayer(layer);
+            List<int> indices = ValidateKeyNumbers(keyNumbers);
             foreach (int index in indices)
             {
                 assignments[index] = assignment;
@@ -471,6 +470,37 @@ namespace PulseDrive.Core.Profiles
                 throw new ArgumentOutOfRangeException("keyNumber");
             }
             return keyNumber;
+        }
+
+        private static List<int> ValidateKeyNumbers(
+            IEnumerable<int> keyNumbers)
+        {
+            if (keyNumbers == null)
+            {
+                throw new ArgumentNullException("keyNumbers");
+            }
+
+            List<int> indices = new List<int>();
+            HashSet<int> seen = new HashSet<int>();
+            foreach (int keyNumber in keyNumbers)
+            {
+                int index = ValidateKeyNumber(keyNumber) - 1;
+                if (!seen.Add(index))
+                {
+                    throw new ArgumentException(
+                        "批量键位列表不能包含重复键。",
+                        "keyNumbers");
+                }
+                indices.Add(index);
+            }
+            if (indices.Count == 0)
+            {
+                throw new ArgumentException(
+                    "至少需要选择一个键位。",
+                    "keyNumbers");
+            }
+
+            return indices;
         }
 
         private static void ValidateName(string name)

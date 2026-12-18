@@ -46,6 +46,7 @@ namespace PulseDrive.App
         private F87KeyAssignmentLayer _loadedLayer;
         private int _loadedKeyNumber;
         private bool _hasPendingAssignmentEdits;
+        private bool _hasPendingNameEdit;
         private bool _hasUnsavedDraftChanges;
         private bool _autosaveLoadFailed;
         private bool _restoredDraft;
@@ -139,7 +140,7 @@ namespace PulseDrive.App
                 Margin = new Thickness(8, 0, 8, 0)
             };
             AutomationProperties.SetName(_name, "键位草稿名称");
-            _name.TextChanged += delegate { MarkAssignmentPending(); };
+            _name.TextChanged += delegate { MarkDraftNamePending(); };
             Grid.SetColumn(_name, 1);
             toolbar.Children.Add(_name);
             Button import = Button("导入", "从 .pdassign 文件读取离线草稿");
@@ -354,9 +355,21 @@ namespace PulseDrive.App
                 }
                 _loadedKeyNumbers = selectedKeyNumbers;
                 _name.Text = _draft.Name;
-                F87KeyAssignment assignment = _draft.Get(layer.Layer, key.Key.KeyNumber);
-                SelectKind(assignment.Kind);
-                _value.Text = assignment.Value ?? String.Empty;
+                F87KeyAssignment assignment = selectedKeyNumbers.Count > 1
+                    ? _draft.GetCommonAssignment(layer.Layer, selectedKeyNumbers)
+                    : _draft.Get(layer.Layer, key.Key.KeyNumber);
+                bool mixedAssignment = assignment == null;
+                if (mixedAssignment)
+                {
+                    _kind.SelectedIndex = -1;
+                    _macroValue.SelectedIndex = -1;
+                    _value.Text = String.Empty;
+                }
+                else
+                {
+                    SelectKind(assignment.Kind);
+                    _value.Text = assignment.Value ?? String.Empty;
+                }
                 UpdateValueHint();
                 _official.Text = String.Format(
                     CultureInfo.InvariantCulture,
@@ -370,20 +383,27 @@ namespace PulseDrive.App
                 {
                     _official.Text += String.Format(
                         CultureInfo.InvariantCulture,
-                        "\n本机草稿编辑范围（{0} 键）：{1}\n当前指派值取自 K{2}；应用时会覆盖该范围内当前层的所有键。",
+                        "\n本机草稿编辑范围（{0} 键）：{1}\n{2}",
                         selectedKeyNumbers.Count,
                         DescribeKeyNumbers(selectedKeyNumbers),
-                        key.Key.KeyNumber);
+                        mixedAssignment
+                            ? "所选键位当前指派不同。只改名称不会改动映射；选择新指派后再应用才会统一覆盖。"
+                            : String.Format(
+                                CultureInfo.InvariantCulture,
+                                "当前指派值取自 K{0}；应用时会覆盖该范围内当前层的所有键。",
+                                key.Key.KeyNumber));
                 }
                 _status.Text = String.Format(
                     CultureInfo.InvariantCulture,
-                    "当前草稿：{0} · {1} · {2}",
+                    "当前草稿：{0} · {1} · {2}{3}",
                     _draft.Name,
                     layer.Name,
-                    DescribeSelectedKeyNumbers(selectedKeyNumbers));
+                    DescribeSelectedKeyNumbers(selectedKeyNumbers),
+                    mixedAssignment ? " · 混合指派" : String.Empty);
                 _loadedLayer = layer.Layer;
                 _loadedKeyNumber = key.Key.KeyNumber;
                 _hasPendingAssignmentEdits = false;
+                _hasPendingNameEdit = false;
             }
             finally
             {
@@ -422,7 +442,7 @@ namespace PulseDrive.App
                 return;
             }
 
-            if (!ResolvePendingAssignmentEdits())
+            if (!ResolvePendingEdits())
             {
                 return;
             }
@@ -436,9 +456,9 @@ namespace PulseDrive.App
             LoadSelectedAssignment();
         }
 
-        private bool ResolvePendingAssignmentEdits()
+        private bool ResolvePendingEdits()
         {
-            if (!_hasPendingAssignmentEdits)
+            if (!_hasPendingAssignmentEdits && !_hasPendingNameEdit)
             {
                 return true;
             }
@@ -447,8 +467,13 @@ namespace PulseDrive.App
                 this,
                 String.Format(
                     CultureInfo.InvariantCulture,
-                    "当前编辑会应用到 {0}。选择“是”先应用后切换，“否”丢弃编辑并切换，“取消”留在当前选择。",
-                    DescribeSelectedKeyNumbers(_loadedKeyNumbers)),
+                    "{0}选择“是”先保存后切换，“否”丢弃编辑并切换，“取消”留在当前选择。",
+                    _hasPendingAssignmentEdits
+                        ? String.Format(
+                            CultureInfo.InvariantCulture,
+                            "键位指派会应用到 {0}。",
+                            DescribeSelectedKeyNumbers(_loadedKeyNumbers))
+                        : "只保存草稿名称，不会更改键位指派。"),
                 "未应用的键位编辑",
                 MessageBoxButton.YesNoCancel,
                 MessageBoxImage.Warning);
@@ -459,7 +484,7 @@ namespace PulseDrive.App
             }
             if (choice == MessageBoxResult.Yes)
             {
-                if (!TryApplyAssignment(_loadedLayer, _loadedKeyNumbers))
+                if (!TryApplyPendingEdits(_loadedLayer, _loadedKeyNumbers))
                 {
                     RestoreLoadedSelection();
                     return false;
@@ -468,6 +493,7 @@ namespace PulseDrive.App
             }
 
             _hasPendingAssignmentEdits = false;
+            _hasPendingNameEdit = false;
             return true;
         }
 
@@ -520,6 +546,38 @@ namespace PulseDrive.App
             UpdateDeviceWriteButton();
         }
 
+        private void MarkDraftNamePending()
+        {
+            if (_loading)
+            {
+                return;
+            }
+
+            _hasPendingNameEdit = !String.Equals(
+                GetDraftName(),
+                _draft.Name,
+                StringComparison.Ordinal);
+            if (_hasPendingAssignmentEdits)
+            {
+                _status.Text = String.Format(
+                    CultureInfo.InvariantCulture,
+                    "有未应用指派编辑；应用范围：{0}。切换时可选择应用、丢弃或取消。",
+                    DescribeSelectedKeyNumbers(_loadedKeyNumbers));
+                _status.Foreground = WarningBrush;
+            }
+            else if (_hasPendingNameEdit)
+            {
+                _status.Text = "草稿名称尚未保存；键位指派不会因此改变。";
+                _status.Foreground = WarningBrush;
+            }
+            else
+            {
+                _status.Text = "草稿名称没有未保存修改。";
+                _status.Foreground = MutedBrush;
+            }
+            UpdateApplyAssignmentButton();
+        }
+
         private async System.Threading.Tasks.Task ApplySelectedKeyToDeviceAsync()
         {
             LayerOption layer = _layer.SelectedItem as LayerOption;
@@ -545,8 +603,8 @@ namespace PulseDrive.App
                 _status.Foreground = WarningBrush;
                 return;
             }
-            if (_hasPendingAssignmentEdits &&
-                !TryApplyAssignment(layer.Layer, GetSelectedKeyNumbers()))
+            if ((_hasPendingAssignmentEdits || _hasPendingNameEdit) &&
+                !TryApplyPendingEdits(layer.Layer, GetSelectedKeyNumbers()))
             {
                 return;
             }
@@ -652,7 +710,58 @@ namespace PulseDrive.App
                 return;
             }
 
-            TryApplyAssignment(layer.Layer, GetSelectedKeyNumbers());
+            if (_hasPendingAssignmentEdits)
+            {
+                TryApplyAssignment(layer.Layer, GetSelectedKeyNumbers());
+            }
+            else if (_hasPendingNameEdit)
+            {
+                TryApplyDraftName();
+            }
+            else
+            {
+                TryApplyAssignment(layer.Layer, GetSelectedKeyNumbers());
+            }
+        }
+
+        private bool TryApplyPendingEdits(
+            F87KeyAssignmentLayer layer,
+            IEnumerable<int> keyNumbers)
+        {
+            return _hasPendingAssignmentEdits
+                ? TryApplyAssignment(layer, keyNumbers)
+                : TryApplyDraftName();
+        }
+
+        private bool TryApplyDraftName()
+        {
+            try
+            {
+                _draft = _draft.Rename(GetDraftName());
+                _hasPendingNameEdit = false;
+                _loading = true;
+                try
+                {
+                    _name.Text = _draft.Name;
+                }
+                finally
+                {
+                    _loading = false;
+                }
+                bool saved = SaveAutosavedDraft();
+                _status.Text = saved
+                    ? "已更名并自动保存本机草稿；键位指派保持不变。"
+                    : "草稿名称已更新，但自动保存失败；请先导出草稿再关闭。";
+                _status.Foreground = saved ? AccentBrush : WarningBrush;
+                UpdateApplyAssignmentButton();
+                return true;
+            }
+            catch (ArgumentException error)
+            {
+                _status.Text = "未保存：" + error.Message;
+                _status.Foreground = WarningBrush;
+                return false;
+            }
         }
 
         private bool TryApplyAssignment(
@@ -700,6 +809,16 @@ namespace PulseDrive.App
                 updatedDraft.SetMany(layer, targets, assignment);
                 _draft = updatedDraft;
                 _hasPendingAssignmentEdits = false;
+                _hasPendingNameEdit = false;
+                _loading = true;
+                try
+                {
+                    _name.Text = _draft.Name;
+                }
+                finally
+                {
+                    _loading = false;
+                }
                 bool saved = SaveAutosavedDraft();
                 _status.Text = saved
                     ? String.Format(
@@ -756,7 +875,7 @@ namespace PulseDrive.App
                 _status.Foreground = WarningBrush;
                 return;
             }
-            if (!ResolvePendingAssignmentEdits())
+            if (!ResolvePendingEdits())
             {
                 return;
             }
@@ -788,12 +907,19 @@ namespace PulseDrive.App
             }
 
             LoadSelectedAssignment();
+            LayerOption layer = _layer.SelectedItem as LayerOption;
+            bool mixedAssignment = layer != null &&
+                _draft.GetCommonAssignment(
+                    layer.Layer,
+                    selectedKeyNumbers) == null;
             _status.Text = String.Format(
                 CultureInfo.InvariantCulture,
-                "已选择 {0} 个实体键用于本机草稿：{1}。当前值取自 K{2}；未写入键盘。",
+                "已选择 {0} 个实体键用于本机草稿：{1}。{2}未写入键盘。",
                 selectedKeyNumbers.Count,
                 DescribeKeyNumbers(selectedKeyNumbers),
-                selectedKeyNumbers[0]);
+                mixedAssignment
+                    ? "当前指派不同；仅改名称不会覆盖映射。"
+                    : "当前指派一致。");
             _status.Foreground = AccentBrush;
         }
 
@@ -857,13 +983,24 @@ namespace PulseDrive.App
             }
 
             List<int> keyNumbers = GetSelectedKeyNumbers();
-            _applyAssignmentButton.Content = keyNumbers.Count > 1
+            _applyAssignmentButton.Content =
+                _hasPendingNameEdit && !_hasPendingAssignmentEdits
+                ? "保存草稿名称"
+                : keyNumbers.Count > 1 && _hasPendingAssignmentEdits
                 ? String.Format(
                     CultureInfo.InvariantCulture,
                     "应用到 {0} 键",
                     keyNumbers.Count)
-                : "应用到草稿";
-            _applyAssignmentButton.ToolTip = keyNumbers.Count > 1
+                : keyNumbers.Count > 1
+                    ? String.Format(
+                        CultureInfo.InvariantCulture,
+                        "批量应用到 {0} 键",
+                        keyNumbers.Count)
+                    : "应用到草稿";
+            _applyAssignmentButton.ToolTip =
+                _hasPendingNameEdit && !_hasPendingAssignmentEdits
+                ? "仅保存草稿名称，不修改任何键位指派"
+                : keyNumbers.Count > 1
                 ? String.Format(
                     CultureInfo.InvariantCulture,
                     "仅将当前编辑值批量保存到本机 {0}；不会写入设备",
@@ -875,6 +1012,7 @@ namespace PulseDrive.App
         {
             if ((_draftStore.Exists ||
                 _hasPendingAssignmentEdits ||
+                _hasPendingNameEdit ||
                 _hasUnsavedDraftChanges ||
                 _autosaveLoadFailed) &&
                 MessageBox.Show(
@@ -891,6 +1029,7 @@ namespace PulseDrive.App
 
             _draft = F87KeyAssignmentDraft.CreateOfficialBaseline();
             _hasPendingAssignmentEdits = false;
+            _hasPendingNameEdit = false;
             _autosaveLoadFailed = false;
             _status.Foreground = MutedBrush;
             LoadSelectedAssignment();
@@ -920,6 +1059,7 @@ namespace PulseDrive.App
 
             if ((_draftStore.Exists ||
                 _hasPendingAssignmentEdits ||
+                _hasPendingNameEdit ||
                 _hasUnsavedDraftChanges ||
                 _autosaveLoadFailed) &&
                 MessageBox.Show(
@@ -938,6 +1078,7 @@ namespace PulseDrive.App
             {
                 _draft = F87KeyAssignmentDraftCodec.ReadFile(dialog.FileName);
                 _hasPendingAssignmentEdits = false;
+                _hasPendingNameEdit = false;
                 _autosaveLoadFailed = false;
                 LoadSelectedAssignment();
                 if (SaveAutosavedDraft())
@@ -1012,6 +1153,7 @@ namespace PulseDrive.App
                     exportDraft);
                 _draft = exportDraft;
                 _hasPendingAssignmentEdits = false;
+                _hasPendingNameEdit = false;
                 _autosaveLoadFailed = false;
                 _loading = true;
                 try
@@ -1066,14 +1208,19 @@ namespace PulseDrive.App
 
         private void OnClosing(object sender, CancelEventArgs eventArgs)
         {
-            if (_hasPendingAssignmentEdits)
+            if (_hasPendingAssignmentEdits || _hasPendingNameEdit)
             {
                 MessageBoxResult choice = MessageBox.Show(
                     this,
                     String.Format(
                         CultureInfo.InvariantCulture,
-                        "当前键位或名称有未应用编辑，应用范围为 {0}。选择“是”应用并自动保存，“否”丢弃本次编辑并关闭，“取消”返回。",
-                        DescribeSelectedKeyNumbers(_loadedKeyNumbers)),
+                        "{0}选择“是”应用并自动保存，“否”丢弃本次编辑并关闭，“取消”返回。",
+                        _hasPendingAssignmentEdits
+                            ? String.Format(
+                                CultureInfo.InvariantCulture,
+                                "当前键位指派有未应用编辑，应用范围为 {0}。",
+                                DescribeSelectedKeyNumbers(_loadedKeyNumbers))
+                            : "草稿名称有未保存修改，不会改变任何键位指派。"),
                     "未应用的键位编辑",
                     MessageBoxButton.YesNoCancel,
                     MessageBoxImage.Warning);
@@ -1083,7 +1230,7 @@ namespace PulseDrive.App
                     return;
                 }
                 if (choice == MessageBoxResult.Yes &&
-                    !TryApplyAssignment(_loadedLayer, _loadedKeyNumbers))
+                    !TryApplyPendingEdits(_loadedLayer, _loadedKeyNumbers))
                 {
                     eventArgs.Cancel = true;
                     return;
@@ -1091,6 +1238,7 @@ namespace PulseDrive.App
                 if (choice == MessageBoxResult.No)
                 {
                     _hasPendingAssignmentEdits = false;
+                    _hasPendingNameEdit = false;
                 }
             }
 
@@ -1128,6 +1276,12 @@ namespace PulseDrive.App
             KindOption kind = _kind.SelectedItem as KindOption;
             if (kind == null)
             {
+                _value.Visibility = Visibility.Visible;
+                _value.IsEnabled = false;
+                _value.ToolTip = "所选实体键的指派不同；选择新类别后可批量统一。";
+                _macroValue.Visibility = Visibility.Collapsed;
+                _macroReferenceStatus.Visibility = Visibility.Collapsed;
+                UpdateDeviceWriteButton();
                 return;
             }
             bool isMacro = kind.Kind == F87KeyAssignmentKind.Macro;
@@ -1336,6 +1490,13 @@ namespace PulseDrive.App
         {
             _macroReferenceStatus.Text = message;
             _macroReferenceStatus.ToolTip = message;
+        }
+
+        private string GetDraftName()
+        {
+            return String.IsNullOrWhiteSpace(_name.Text)
+                ? _draft.Name
+                : _name.Text.Trim();
         }
 
         private static void AddEditorRow(

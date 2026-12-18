@@ -89,6 +89,33 @@ namespace PulseDrive.Core.Tests
                 batchDraft.Get(F87KeyAssignmentLayer.Key, 4).Kind ==
                     F87KeyAssignmentKind.OfficialRaw,
                 "F87 multi-key assignment changes only the selected KEY entries.");
+            assert(
+                batchDraft.GetCommonAssignment(
+                    F87KeyAssignmentLayer.Key,
+                    new int[] { 3, 5 }) == repeatedAssignment &&
+                batchDraft.GetCommonAssignment(
+                    F87KeyAssignmentLayer.Key,
+                    new int[] { 3, 4 }) == null,
+                "F87 multi-key query distinguishes common and mixed assignments.");
+            assert(
+                batchDraft.GetCommonAssignment(
+                    F87KeyAssignmentLayer.Key,
+                    new int[] { 3 }) == repeatedAssignment,
+                "F87 single-key common-assignment query returns that key's assignment.");
+            bool emptyCommonSelectionRejected = false;
+            try
+            {
+                batchDraft.GetCommonAssignment(
+                    F87KeyAssignmentLayer.Key,
+                    new int[0]);
+            }
+            catch (ArgumentException)
+            {
+                emptyCommonSelectionRejected = true;
+            }
+            assert(
+                emptyCommonSelectionRejected,
+                "F87 common-assignment query rejects an empty selection.");
             batchDraft.SetMany(
                 F87KeyAssignmentLayer.Fn1,
                 new int[] { 3, 5 },
@@ -169,6 +196,23 @@ namespace PulseDrive.Core.Tests
                 batchRoundTrip.Get(F87KeyAssignmentLayer.Key, 4).Kind ==
                     F87KeyAssignmentKind.OfficialRaw,
                 "F87 multi-key KEY and FN1 draft changes survive JSON export and reload.");
+            F87KeyAssignmentDraft mixedRenameSource =
+                F87KeyAssignmentDraft.CreateOfficialBaseline();
+            F87KeyAssignment firstMixedAssignment =
+                mixedRenameSource.Get(F87KeyAssignmentLayer.Key, 1);
+            F87KeyAssignment secondMixedAssignment =
+                mixedRenameSource.Get(F87KeyAssignmentLayer.Key, 2);
+            F87KeyAssignmentDraft renamedMixedDraft =
+                mixedRenameSource.Rename("Mixed selection");
+            assert(
+                renamedMixedDraft.GetCommonAssignment(
+                    F87KeyAssignmentLayer.Key,
+                    new int[] { 1, 2 }) == null &&
+                renamedMixedDraft.Get(F87KeyAssignmentLayer.Key, 1) ==
+                    firstMixedAssignment &&
+                renamedMixedDraft.Get(F87KeyAssignmentLayer.Key, 2) ==
+                    secondMixedAssignment,
+                "F87 renaming a draft preserves mixed per-key assignments.");
 
             string json = F87KeyAssignmentDraftCodec.Serialize(baseline);
             F87KeyAssignmentDraft roundTrip =
