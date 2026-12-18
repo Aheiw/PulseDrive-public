@@ -66,6 +66,8 @@ namespace PulseDrive.Core.Tests
                 F87ProOfficialAssignmentCatalogTests.Run(True);
                 F87MacroTests.Run(True);
                 F87MacroRecordingTests.Run(True);
+                AtkMouseDpiCodecTests.Run(True);
+                AtkMouseDpiSettingsServiceTests.Run(True);
                 F87MacroLibraryTests.Run(True);
                 F87ProfileTests.Run(True);
                 F87ProfileLibraryTests.Run(True);

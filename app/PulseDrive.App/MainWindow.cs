@@ -44,6 +44,7 @@ namespace PulseDrive.App
         private readonly F87ProWirelessControlService _keyboardControl;
         private readonly F87ProfileLibrary _keyboardProfiles;
         private readonly DragonflyR1SeMouseSettingsService _mouseSettings;
+        private readonly DragonflyR1SeMouseDpiSettingsService _mouseDpiSettings;
         private readonly DesktopShellController _desktopShell;
         private readonly DispatcherTimer _batteryRefreshTimer;
         private readonly Button _mouseNavigation;
@@ -66,6 +67,7 @@ namespace PulseDrive.App
         private readonly Button _deleteKeyboardProfileButton;
         private readonly Button _readMouseSettingsButton;
         private readonly Button _readMouseMacrosButton;
+        private readonly Button _editMouseDpiButton;
         private readonly Button _applyMouseSettingsButton;
         private readonly StackPanel _keyboardSettingsPanel;
         private readonly StackPanel _mouseSettingsPanel;
@@ -146,6 +148,12 @@ namespace PulseDrive.App
                     "PulseDrive",
                     "profiles"));
             _mouseSettings = new DragonflyR1SeMouseSettingsService(
+                _transport,
+                Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "PulseDrive",
+                    "backups"));
+            _mouseDpiSettings = new DragonflyR1SeMouseDpiSettingsService(
                 _transport,
                 Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -815,6 +823,13 @@ namespace PulseDrive.App
             _readMouseSettingsButton.BorderThickness = new Thickness(1);
             _readMouseSettingsButton.Click += async delegate { await ReadMouseSettingsAsync(); };
             mouseSettingActions.Children.Add(_readMouseSettingsButton);
+            _editMouseDpiButton = CreateActionButton("逐档 DPI", WhiteBrush, AccentBrush);
+            _editMouseDpiButton.Margin = new Thickness(8, 0, 0, 0);
+            _editMouseDpiButton.BorderBrush = BorderColorBrush;
+            _editMouseDpiButton.BorderThickness = new Thickness(1);
+            _editMouseDpiButton.ToolTip = "读取并编辑每一档 DPI 数值";
+            _editMouseDpiButton.Click += async delegate { await OpenMouseDpiWindowAsync(); };
+            mouseSettingActions.Children.Add(_editMouseDpiButton);
             _readMouseMacrosButton = CreateActionButton("读取宏槽", WhiteBrush, AccentBrush);
             _readMouseMacrosButton.Margin = new Thickness(8, 0, 0, 0);
             _readMouseMacrosButton.BorderBrush = BorderColorBrush;
@@ -1243,6 +1258,27 @@ namespace PulseDrive.App
                 mouseIdentityMatches &&
                 mouseSettingsCandidates.Count == 1 &&
                 mouseSettingsCandidates[0].ProductId == 0xF58F;
+            bool mouseDpiEndpointAvailable =
+                !keyboard &&
+                !_busy &&
+                _scanError == null &&
+                mouseSettingsCandidates.Count == 1 &&
+                mouseSettingsCandidates[0].ProductId == 0xF58F &&
+                mouseSettingsCandidates[0].FeatureReportLength == 0;
+            _editMouseDpiButton.IsEnabled = mouseDpiEndpointAvailable;
+            _editMouseDpiButton.ToolTip = _busy
+                ? "设备操作进行中"
+                : _scanError != null
+                    ? "扫描失败，请刷新设备后再读取"
+                    : mouseSettingsCandidates.Count == 0
+                        ? "未发现候选接口，请连接设备并刷新"
+                        : mouseSettingsCandidates.Count > 1
+                            ? "发现多个候选接口，为避免选错设备已禁用读取"
+                            : mouseSettingsCandidates[0].ProductId != 0xF58F
+                                ? "无线接收器的逐档 DPI 映射尚未验证，当前仅开放 F58F 有线候选"
+                            : mouseSettingsCandidates[0].FeatureReportLength != 0
+                                ? "此接口同时声明 Feature Report，当前协议证据不覆盖该接口"
+                                : "读取并编辑 ATK R1 SE / R1 SE+ 的逐档 DPI";
             _readMouseMacrosButton.IsEnabled =
                 !keyboard && !_busy && _scanError == null && mouseMacroEndpointMatches;
             _readMouseMacrosButton.ToolTip = _busy
@@ -2598,6 +2634,92 @@ namespace PulseDrive.App
             };
             window.ShowDialog();
             SetFooterMessage("宏槽读取完成 · 原始数据未保存");
+        }
+
+        private async System.Threading.Tasks.Task OpenMouseDpiWindowAsync()
+        {
+            List<HidEndpoint> candidates = GetMouseCandidates();
+            if (_busy ||
+                _scanError != null ||
+                candidates.Count != 1 ||
+                candidates[0].ProductId != 0xF58F ||
+                candidates[0].FeatureReportLength != 0)
+            {
+                return;
+            }
+
+            MessageBoxResult confirmation = MessageBox.Show(
+                this,
+                "将读取设备身份及逐档 DPI EEPROM 数据。DPI 编码依据来自官方程序静态代码，但该接口映射和回包尚未在目标鼠标真机验证。继续读取？",
+                "确认读取 ATK 逐档 DPI",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (confirmation != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            HidEndpoint endpoint = candidates[0];
+            DragonflyR1SeMouseDpiConfiguration configuration;
+            SetBusy(true);
+            SetFooterMessage("正在读取 ATK 逐档 DPI 候选数据");
+            try
+            {
+                configuration = await _mouseDpiSettings.ReadAsync(
+                    endpoint,
+                    TimeSpan.FromSeconds(12),
+                    CancellationToken.None);
+            }
+            catch (Exception error)
+            {
+                SetFooterMessage("ATK 逐档 DPI 读取失败 · " + error.GetType().Name);
+                MessageBox.Show(
+                    this,
+                    "读取失败：" + error.GetType().Name +
+                    "。未执行任何设备写入。",
+                    "ATK 逐档 DPI",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+            finally
+            {
+                SetBusy(false);
+                UpdateSelectedDevice();
+            }
+
+            _mouseIdentity = configuration.Identity;
+            _mouseIdentityObservationPath = endpoint.DevicePath;
+            _mouseIdentityStatus.Text = FormatMouseIdentity(configuration.Identity);
+            _mouseIdentityStatus.Foreground =
+                configuration.Identity.Model == DragonflyR1SeModel.Unknown
+                    ? WarningBrush
+                    : MutedBrush;
+
+            AtkMouseDpiWindow window = new AtkMouseDpiWindow(
+                _mouseDpiSettings,
+                endpoint,
+                configuration)
+            {
+                Owner = this
+            };
+            window.ShowDialog();
+            if (window.RequiresSettingsRefresh)
+            {
+                _mouseSettingsBaseline = null;
+                _mouseSettingsStale = true;
+                _mouseSettingsMessage = window.Changed
+                    ? "逐档 DPI 已写入并读回验证 · 请重新读取其他参数"
+                    : "逐档 DPI 操作结果不确定 · 请重新读取其他参数";
+                SetFooterMessage(window.Changed
+                    ? "逐档 DPI 已写入 · 其他鼠标参数基线已失效"
+                    : "逐档 DPI 操作未完全回滚 · 其他鼠标参数基线已失效");
+            }
+            else
+            {
+                SetFooterMessage("逐档 DPI 查看结束");
+            }
+            UpdateSelectedDevice();
         }
 
         private async System.Threading.Tasks.Task ApplyMouseSettingsAsync()

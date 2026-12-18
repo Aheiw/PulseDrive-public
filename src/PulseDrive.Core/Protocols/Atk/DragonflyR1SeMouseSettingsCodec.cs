@@ -22,7 +22,6 @@ namespace PulseDrive.Core.Protocols.Atk
         public int DpiStageCount { get; private set; }
         public int CurrentDpiStage { get; private set; }
         public int DebounceMilliseconds { get; private set; }
-
         public byte[] CopyMainBlock()
         {
             return (byte[])_mainBlock.Clone();
@@ -100,6 +99,32 @@ namespace PulseDrive.Core.Protocols.Atk
             return true;
         }
 
+        public static bool TryParseDpiReadResponse(
+            byte[] report,
+            int expectedAddress,
+            out byte[] data)
+        {
+            data = null;
+            if (!IsDpiAddress(expectedAddress))
+            {
+                return false;
+            }
+
+            byte[] payload;
+            if (!TryValidateResponse(
+                report,
+                ReadCommand,
+                expectedAddress,
+                8,
+                out payload))
+            {
+                return false;
+            }
+
+            data = payload;
+            return true;
+        }
+
         public static bool IsSuccessfulWriteResponse(
             byte[] report,
             int expectedAddress,
@@ -133,6 +158,32 @@ namespace PulseDrive.Core.Protocols.Atk
 
             settings = new DragonflyR1SeMouseSettings(mainBlock, performanceBlock);
             return true;
+        }
+
+        internal static byte[] CreateDesiredDpiStageCountBlock(
+            byte[] currentMainBlock,
+            int dpiStageCount)
+        {
+            if (!IsValidBlock(currentMainBlock, MainLength))
+            {
+                throw new ArgumentException(
+                    "The mouse main configuration block is invalid.",
+                    "currentMainBlock");
+            }
+            if (dpiStageCount < 1 || dpiStageCount > 8)
+            {
+                throw new ArgumentOutOfRangeException("dpiStageCount");
+            }
+
+            byte[] block = (byte[])currentMainBlock.Clone();
+            block[2] = (byte)dpiStageCount;
+            block[3] = unchecked((byte)(ChecksumTarget - block[2]));
+            if (block[4] >= dpiStageCount)
+            {
+                block[4] = (byte)(dpiStageCount - 1);
+                block[5] = unchecked((byte)(ChecksumTarget - block[4]));
+            }
+            return block;
         }
 
         internal static byte[] CreateDesiredMainBlock(
@@ -294,10 +345,16 @@ namespace PulseDrive.Core.Protocols.Atk
         private static void ValidateBlock(int address, int length)
         {
             if ((address != MainAddress || length != MainLength) &&
-                (address != PerformanceAddress || length != PerformanceLength))
+                (address != PerformanceAddress || length != PerformanceLength) &&
+                (!IsDpiAddress(address) || length != 8))
             {
                 throw new ArgumentException("The requested mouse configuration block is not validated.");
             }
+        }
+
+        private static bool IsDpiAddress(int address)
+        {
+            return address == 12 || address == 20 || address == 28 || address == 36;
         }
     }
 }
