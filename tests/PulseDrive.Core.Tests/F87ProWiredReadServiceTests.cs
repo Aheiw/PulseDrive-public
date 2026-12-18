@@ -934,10 +934,10 @@ namespace PulseDrive.Core.Tests
                 "Ctrl+Shift+A carries the A usage");
             Equal((byte)0x01, twoKeyChord[secondOffset + 1],
                 "Ctrl+A+B carries the Ctrl modifier");
-            Equal((byte)0x04, twoKeyChord[secondOffset + 2],
-                "the first ordinary chord key is preserved");
-            Equal((byte)0x05, twoKeyChord[secondOffset + 3],
-                "the second ordinary chord key is preserved");
+            Equal((byte)0x05, twoKeyChord[secondOffset + 2],
+                "the second ordinary chord key is preserved in the matrix order");
+            Equal((byte)0x04, twoKeyChord[secondOffset + 3],
+                "the first ordinary chord key is preserved in the matrix order");
         }
 
         private static HidEndpoint CreateWiredEndpoint()
