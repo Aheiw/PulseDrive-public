@@ -2,9 +2,12 @@
 
 Updated: 2026-12-18
 
+- Public repository: `Aheiw/PulseDrive-public`, branch `main`.
+- Verified public commit: `8cd5749db8bbb07853a1d279062d56c19bf4a9ea`.
+- GitHub Actions run `50248163102` passed Windows build, manifest, whitespace, artifact checks, and 6,768 offline assertions. Artifact `PulseDrive-Windows-8cd5749db8bbb07853a1d279062d56c19bf4a9ea` is available through 2027-01-01.
 - Purpose: Windows control software for the ATK Dragonfly R1 SE long-battery mouse and AULA F87 Pro keyboard.
 - Current code includes the WPF device panel, offline F87 key/color drafts, macro tools, read-only catalogs, and guarded HID read candidates. These host-side tools are not proof of complete official driver compatibility.
-- Local verification: `cmd.exe /d /c build.cmd` passed with 6,768 assertions on 2026-12-18.
-- Hardware status: target-device HID responses and keyboard write behavior remain unverified. The wired snapshot command is a community protocol candidate; do not send configuration writes without stronger evidence.
-- Next: verify the `Windows checks` run on public `main`, download its `PulseDrive-Windows-<commit>` artifact, then continue keyboard protocol coverage with read-only evidence first.
-- CI builds and tests on Windows; it does not provide physical-device validation. Artifact retention is 14 days.
+- Local and downloaded cloud test runners both passed `6768 assertions`; build command: `cmd.exe /d /c build.cmd`.
+- Incomplete: F87 device-side key mapping, FN2/Tap, macro binding, and real-device validation of the wired snapshot. Target-device HID responses and keyboard writes remain unverified.
+- Next: continue F87 protocol coverage using verified evidence; keep unverified commands read-only and do not claim official feature parity.
+- CI validates Windows compilation and offline tests only; it does not provide physical-device validation. The build artifact is retained for 14 days.
