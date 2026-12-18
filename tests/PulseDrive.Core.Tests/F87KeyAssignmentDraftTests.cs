@@ -81,6 +81,67 @@ namespace PulseDrive.Core.Tests
                 roundTrip.Get(F87KeyAssignmentLayer.Key, 3).Value == "Office",
                 "F87 assignment drafts round-trip a macro reference through the private JSON format.");
 
+            string macroRoot = Path.Combine(
+                Path.GetTempPath(),
+                "PulseDrive-f87-assignment-macro-test-" +
+                Guid.NewGuid().ToString("N"));
+            string macroDirectory = Path.Combine(macroRoot, "library");
+            try
+            {
+                F87MacroLibrary macroLibrary =
+                    new F87MacroLibrary(macroDirectory);
+                F87MacroLibraryEntry officeMacro = macroLibrary.Create(
+                    new F87Macro(
+                        "Office",
+                        250,
+                        F87MacroLoopMode.Once,
+                        1,
+                        new List<F87MacroEvent>()));
+                assert(
+                    baseline.CountUnresolvedMacroReferences(macroLibrary.List()) == 0,
+                    "F87 drafts accept a unique valid macro reference.");
+
+                baseline.Set(
+                    F87KeyAssignmentLayer.Fn1,
+                    4,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.Macro,
+                        "Missing"));
+                assert(
+                    baseline.CountUnresolvedMacroReferences(macroLibrary.List()) == 1,
+                    "F87 draft validation counts missing references across KEY and FN1.");
+
+                string duplicatePath =
+                    Path.Combine(macroDirectory, "duplicate.pdm");
+                F87MacroCodec.WriteFile(
+                    duplicatePath,
+                    new F87Macro(
+                        "OFFICE",
+                        250,
+                        F87MacroLoopMode.Once,
+                        1,
+                        new List<F87MacroEvent>()));
+                assert(
+                    baseline.CountUnresolvedMacroReferences(macroLibrary.List()) == 2,
+                    "F87 draft validation rejects ambiguous names case-insensitively.");
+
+                File.WriteAllText(
+                    Path.Combine(macroDirectory, "broken.pdm"),
+                    "not a macro");
+                File.Delete(officeMacro.Path);
+                File.Delete(duplicatePath);
+                assert(
+                    baseline.CountUnresolvedMacroReferences(macroLibrary.List()) == 2,
+                    "Corrupt macro files do not satisfy draft references.");
+            }
+            finally
+            {
+                if (Directory.Exists(macroRoot))
+                {
+                    Directory.Delete(macroRoot, true);
+                }
+            }
+
             bool invalidKeyboardRejected = false;
             try
             {

@@ -511,7 +511,8 @@ namespace PulseDrive.App
                     _status.Foreground = WarningBrush;
                     return;
                 }
-                int unresolvedMacros = CountUnresolvedMacroReferences(_draft);
+                int unresolvedMacros =
+                    _draft.CountUnresolvedMacroReferences(_macroLibrary.List());
                 if (unresolvedMacros > 0)
                 {
                     _status.Text = String.Format(
@@ -706,49 +707,6 @@ namespace PulseDrive.App
         {
             _macroReferenceStatus.Text = message;
             _macroReferenceStatus.ToolTip = message;
-        }
-
-        private int CountUnresolvedMacroReferences(F87KeyAssignmentDraft draft)
-        {
-            IList<F87MacroLibraryEntry> entries = _macroLibrary.List();
-            Dictionary<string, int> nameCounts =
-                new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (F87MacroLibraryEntry entry in entries)
-            {
-                if (!entry.IsValid)
-                {
-                    continue;
-                }
-
-                int count;
-                nameCounts.TryGetValue(entry.Macro.Name, out count);
-                nameCounts[entry.Macro.Name] = count + 1;
-            }
-
-            int unresolved = 0;
-            for (int index = 0; index < F87KeyAssignmentDraft.KeyCount; index++)
-            {
-                unresolved += IsUnresolvedMacro(
-                    draft.KeyAssignments[index],
-                    nameCounts) ? 1 : 0;
-                unresolved += IsUnresolvedMacro(
-                    draft.Fn1Assignments[index],
-                    nameCounts) ? 1 : 0;
-            }
-            return unresolved;
-        }
-
-        private static bool IsUnresolvedMacro(
-            F87KeyAssignment assignment,
-            IDictionary<string, int> nameCounts)
-        {
-            if (assignment.Kind != F87KeyAssignmentKind.Macro)
-            {
-                return false;
-            }
-
-            int count;
-            return !nameCounts.TryGetValue(assignment.Value, out count) || count != 1;
         }
 
         private static void AddEditorRow(

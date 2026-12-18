@@ -198,6 +198,41 @@ namespace PulseDrive.Core.Profiles
             return Rename(name);
         }
 
+        public int CountUnresolvedMacroReferences(
+            IList<F87MacroLibraryEntry> macroEntries)
+        {
+            if (macroEntries == null)
+            {
+                throw new ArgumentNullException("macroEntries");
+            }
+
+            Dictionary<string, int> nameCounts =
+                new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (F87MacroLibraryEntry entry in macroEntries)
+            {
+                if (entry == null || !entry.IsValid)
+                {
+                    continue;
+                }
+
+                int count;
+                nameCounts.TryGetValue(entry.Macro.Name, out count);
+                nameCounts[entry.Macro.Name] = count + 1;
+            }
+
+            int unresolved = 0;
+            for (int index = 0; index < KeyCount; index++)
+            {
+                unresolved += IsUnresolvedMacroReference(
+                    _keyAssignments[index],
+                    nameCounts) ? 1 : 0;
+                unresolved += IsUnresolvedMacroReference(
+                    _fn1Assignments[index],
+                    nameCounts) ? 1 : 0;
+            }
+            return unresolved;
+        }
+
         public static F87KeyAssignmentDraft CreateOfficialBaseline()
         {
             List<F87KeyAssignment> key = new List<F87KeyAssignment>(KeyCount);
@@ -252,6 +287,20 @@ namespace PulseDrive.Core.Profiles
             }
 
             return copy;
+        }
+
+        private static bool IsUnresolvedMacroReference(
+            F87KeyAssignment assignment,
+            IDictionary<string, int> nameCounts)
+        {
+            if (assignment.Kind != F87KeyAssignmentKind.Macro)
+            {
+                return false;
+            }
+
+            int count;
+            return !nameCounts.TryGetValue(assignment.Value, out count) ||
+                count != 1;
         }
 
         private IList<F87KeyAssignment> SelectLayer(F87KeyAssignmentLayer layer)
