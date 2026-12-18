@@ -26,6 +26,7 @@ namespace PulseDrive.Core.Tests
                     "--test-f87-wired-keyboard",
                     StringComparison.OrdinalIgnoreCase) >= 0)
                 {
+                    _assertions += F87ProWiredReadServiceTests.Run();
                     _assertions +=
                         F87ProWiredKeyAssignmentServiceTests.Run();
                     Console.WriteLine(

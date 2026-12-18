@@ -755,12 +755,16 @@ namespace PulseDrive.Core.Tests
 
                 True(failure != null,
                     "a mismatched matrix readback fails the safe assignment");
+                True(failure.RollbackAttempted && failure.RollbackComplete,
+                    "a mismatched readback requires a verified restoration");
+                True(!failure.DeviceStateUnknown,
+                    "a verified restoration reports a known device state");
                 Equal(2, transport.WriteCount,
                     "a mismatched readback emits one write and one rollback");
-                Equal(5, transport.SetCount,
-                    "rollback is sent within the same read/write transaction");
-                Equal(3, transport.GetCount,
-                    "the failed transaction reads fingerprint, baseline, and readback");
+                Equal(6, transport.SetCount,
+                    "rollback and its verification stay within the same transaction");
+                Equal(4, transport.GetCount,
+                    "the failed transaction reads fingerprint, baseline, candidate, and restored matrices");
                 True(!File.Exists(
                         Path.Combine(
                             candidateDirectory,
