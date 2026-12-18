@@ -493,6 +493,11 @@ namespace PulseDrive.Core.Profiles
                 case "Ctrl": third = 0xE0; return true;
                 case "Shift": third = 0xE1; return true;
                 case "Alt": third = 0xE2; return true;
+                case "LWin": third = 0xE3; return true;
+                case "RCtrl": third = 0xE4; return true;
+                case "RShift": third = 0xE5; return true;
+                case "RAlt": third = 0xE6; return true;
+                case "RWin": third = 0xE7; return true;
                 case "Enter": third = 0x28; return true;
                 case "Escape": third = 0x29; return true;
                 case "Backspace": third = 0x2A; return true;

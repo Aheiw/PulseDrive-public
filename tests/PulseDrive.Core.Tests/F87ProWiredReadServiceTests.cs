@@ -1045,19 +1045,39 @@ namespace PulseDrive.Core.Tests
         {
             byte[] template =
                 F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
-            byte[] report = F87ProWiredKeyAssignmentCodec.Apply(
-                template,
-                F87KeyAssignmentLayer.Key,
-                50,
-                new F87KeyAssignment(
-                    F87KeyAssignmentKind.KeyboardKey,
-                    "Ctrl"));
-            Equal((byte)0x00, report[8 + (9 * 4) + 1],
-                "keyboard modifier mapping keeps the reserved bytes zero");
-            Equal((byte)0x00, report[8 + (9 * 4) + 2],
-                "keyboard modifier mapping keeps the reserved bytes zero");
-            Equal((byte)0xE0, report[8 + (9 * 4) + 3],
-                "left Ctrl is encoded as its keyboard HID usage");
+            string[] names =
+            {
+                "Ctrl", "Shift", "Alt", "LWin",
+                "RCtrl", "RShift", "RAlt", "RWin"
+            };
+            byte[] usages =
+            {
+                0xE0, 0xE1, 0xE2, 0xE3,
+                0xE4, 0xE5, 0xE6, 0xE7
+            };
+
+            for (int index = 0; index < names.Length; index++)
+            {
+                int keyNumber = 50 + index;
+                byte[] report = F87ProWiredKeyAssignmentCodec.Apply(
+                    template,
+                    F87KeyAssignmentLayer.Key,
+                    keyNumber,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        names[index]));
+                int offset =
+                    8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(keyNumber) * 4;
+
+                Equal((byte)0x00, report[offset + 1],
+                    names[index] + " keeps the modifier mask clear");
+                Equal((byte)0x00, report[offset + 2],
+                    names[index] + " keeps the secondary usage clear");
+                Equal(usages[index], report[offset + 3],
+                    names[index] + " maps to its standard keyboard usage");
+                True(F87MacroKeyCatalog.IsSupported(names[index]),
+                    names[index] + " is accepted by the key catalog");
+            }
         }
 
         private static void WiredSingleKeyAssignmentEncodesStandardPunctuationAndKeypad()

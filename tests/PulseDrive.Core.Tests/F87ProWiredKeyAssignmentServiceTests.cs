@@ -46,6 +46,36 @@ namespace PulseDrive.Core.Tests
                     new F87KeyAssignment(
                         F87KeyAssignmentKind.KeyboardKey,
                         "NumEqual"));
+                draft.Set(
+                    F87KeyAssignmentLayer.Key,
+                    52,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "LWin"));
+                draft.Set(
+                    F87KeyAssignmentLayer.Key,
+                    53,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "RCtrl"));
+                draft.Set(
+                    F87KeyAssignmentLayer.Key,
+                    54,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "RShift"));
+                draft.Set(
+                    F87KeyAssignmentLayer.Key,
+                    55,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "RAlt"));
+                draft.Set(
+                    F87KeyAssignmentLayer.Key,
+                    56,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "RWin"));
                 F87ProWiredKeyAssignmentResult result =
                     CreateService(transport, directory)
                         .ApplyDraftWithReadbackAsync(
@@ -59,6 +89,16 @@ namespace PulseDrive.Core.Tests
                     F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4;
                 int keypadEqualOffset =
                     F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4;
+                int leftWinOffset =
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(52) * 4;
+                int rightControlOffset =
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(53) * 4;
+                int rightShiftOffset =
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(54) * 4;
+                int rightAltOffset =
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(55) * 4;
+                int rightWinOffset =
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(56) * 4;
 
                 True(result.ReadbackVerified,
                     "an extended keyboard usage uses the existing exact readback transaction");
@@ -66,8 +106,18 @@ namespace PulseDrive.Core.Tests
                     "F24 reaches the fake KEY matrix as HID usage 0x73");
                 Equal((byte)0x67, transport.Matrix[keypadEqualOffset + 3],
                     "keypad equal reaches the fake KEY matrix as HID usage 0x67");
+                Equal((byte)0xE3, transport.Matrix[leftWinOffset + 3],
+                    "left Win reaches the candidate KEY matrix as HID usage 0xE3");
+                Equal((byte)0xE4, transport.Matrix[rightControlOffset + 3],
+                    "right Ctrl reaches the candidate KEY matrix as HID usage 0xE4");
+                Equal((byte)0xE5, transport.Matrix[rightShiftOffset + 3],
+                    "right Shift reaches the candidate KEY matrix as HID usage 0xE5");
+                Equal((byte)0xE6, transport.Matrix[rightAltOffset + 3],
+                    "right Alt reaches the candidate KEY matrix as HID usage 0xE6");
+                Equal((byte)0xE7, transport.Matrix[rightWinOffset + 3],
+                    "right Win reaches the candidate KEY matrix as HID usage 0xE7");
                 Equal(1, transport.MatrixWriteCount,
-                    "F24 assignment uses one candidate KEY write");
+                    "keyboard assignments use one candidate KEY write");
             }
             finally
             {
