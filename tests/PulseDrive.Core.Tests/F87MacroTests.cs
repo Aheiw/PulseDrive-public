@@ -71,6 +71,97 @@ namespace PulseDrive.Core.Tests
                 restoredLocalActions.Events[3].Action == F87MacroAction.Wait &&
                 restoredLocalActions.Events[3].Value == 30,
                 "Private v2 macro import preserves signed axis values and wait duration.");
+
+            List<F87MacroEvent> editableEvents = new List<F87MacroEvent>
+            {
+                new F87MacroEvent(0, F87MacroAction.KeyDown, "A"),
+                new F87MacroEvent(100, F87MacroAction.KeyUp, "A"),
+                new F87MacroEvent(150, F87MacroAction.KeyDown, "B")
+            };
+            int insertedEventIndex = F87MacroEventEditing.InsertSorted(
+                editableEvents,
+                new F87MacroEvent(100, F87MacroAction.KeyDown, "B"));
+            assert(insertedEventIndex == 2 &&
+                editableEvents[1].Action == F87MacroAction.KeyUp &&
+                editableEvents[2].Action == F87MacroAction.KeyDown,
+                "Macro event insertion preserves order and places equal-time events after existing ones.");
+            assert(!F87MacroEventEditing.HasUniqueKeyStartTime(
+                    editableEvents,
+                    -1,
+                    new F87MacroEvent(100, F87MacroAction.KeyDown, "C")) &&
+                F87MacroEventEditing.HasUniqueKeyStartTime(
+                    editableEvents,
+                    2,
+                    new F87MacroEvent(100, F87MacroAction.KeyDown, "C")),
+                "Macro start-time diagnostics detect conflicts and can ignore the edited row.");
+            assert(F87MacroEventEditing.HasUniqueKeyStartTime(
+                    editableEvents,
+                    -1,
+                    new F87MacroEvent(100, F87MacroAction.KeyUp, "C")),
+                "Macro start-time diagnostics do not treat key releases as key starts.");
+            int eventCountBeforeRejectedInsert = editableEvents.Count;
+            Rejects(assert, delegate
+            {
+                F87MacroEventEditing.InsertSorted(
+                    editableEvents,
+                    new F87MacroEvent(100, F87MacroAction.KeyDown, "C"));
+            }, "Macro event insertion rejects a duplicate key start time.");
+            assert(editableEvents.Count == eventCountBeforeRejectedInsert &&
+                editableEvents[2].TimeMilliseconds == 100 &&
+                editableEvents[2].Action == F87MacroAction.KeyDown &&
+                editableEvents[2].Key == "B",
+                "A rejected duplicate start-time insertion leaves the timeline unchanged.");
+            Rejects(assert, delegate
+            {
+                F87MacroEventEditing.ReplaceSorted(
+                    editableEvents,
+                    0,
+                    new F87MacroEvent(100, F87MacroAction.KeyDown, "C"));
+            }, "Macro event replacement rejects a duplicate key start time.");
+            assert(editableEvents.Count == eventCountBeforeRejectedInsert &&
+                editableEvents[0].TimeMilliseconds == 0 &&
+                editableEvents[0].Action == F87MacroAction.KeyDown,
+                "A rejected duplicate start-time replacement preserves the original row.");
+            int insertedReleaseIndex = F87MacroEventEditing.InsertSorted(
+                editableEvents,
+                new F87MacroEvent(100, F87MacroAction.KeyUp, "C"));
+            assert(insertedReleaseIndex == 3 &&
+                editableEvents[1].TimeMilliseconds == 100 &&
+                editableEvents[1].Action == F87MacroAction.KeyUp &&
+                editableEvents[2].Action == F87MacroAction.KeyDown &&
+                editableEvents[3].Action == F87MacroAction.KeyUp,
+                "A key release can share a timestamp with a key start.");
+            int sameStartReplacementIndex = F87MacroEventEditing.ReplaceSorted(
+                editableEvents,
+                2,
+                new F87MacroEvent(100, F87MacroAction.KeyDown, "C"));
+            assert(sameStartReplacementIndex == 3 &&
+                editableEvents[3].TimeMilliseconds == 100 &&
+                editableEvents[3].Key == "C" &&
+                editableEvents.Count == eventCountBeforeRejectedInsert + 1,
+                "Editing a key start at its existing timestamp ignores the selected row.");
+            int replacedEventIndex = F87MacroEventEditing.ReplaceSorted(
+                editableEvents,
+                0,
+                new F87MacroEvent(125, F87MacroAction.KeyUp, "B"));
+            assert(replacedEventIndex == 3 &&
+                editableEvents[0].TimeMilliseconds == 100 &&
+                editableEvents[1].TimeMilliseconds == 100 &&
+                editableEvents[2].TimeMilliseconds == 100 &&
+                editableEvents[3].TimeMilliseconds == 125 &&
+                editableEvents[4].TimeMilliseconds == 150,
+                "Editing a macro event repositions it at its new timestamp.");
+            Rejects(assert, delegate
+            {
+                F87MacroEventEditing.ReplaceSorted(
+                    editableEvents,
+                    editableEvents.Count,
+                    new F87MacroEvent(200, F87MacroAction.KeyDown, "A"));
+            }, "Macro event editing rejects a missing selected row.");
+            assert(editableEvents.Count == 5 &&
+                editableEvents[3].TimeMilliseconds == 125,
+                "A rejected macro event edit leaves the timeline unchanged.");
+
             Rejects(assert, delegate
             {
                 F87MacroCodec.Deserialize(localActionsDocument.Replace("|X|15", "|Q|15"));
@@ -230,6 +321,25 @@ namespace PulseDrive.Core.Tests
                         new F87MacroEvent(50, F87MacroAction.KeyUp, "A")
                     });
             }, "F87 macros reject events ordered before earlier events.");
+            Rejects(assert, delegate
+            {
+                new F87Macro(
+                    "重复开始时间",
+                    250,
+                    F87MacroLoopMode.Once,
+                    1,
+                    new List<F87MacroEvent>
+                    {
+                        new F87MacroEvent(100, F87MacroAction.KeyDown, "A"),
+                        new F87MacroEvent(100, F87MacroAction.KeyDown, "B")
+                    });
+            }, "F87 macro validation rejects duplicate key start times.");
+            Rejects(assert, delegate
+            {
+                F87MacroCodec.Deserialize(document.Replace(
+                    "120|U|QQ==",
+                    "0|D|Qg=="));
+            }, "F87 macro import rejects duplicate key start times.");
 
             VerifyFileRoundTrip(assert, macro, document);
         }

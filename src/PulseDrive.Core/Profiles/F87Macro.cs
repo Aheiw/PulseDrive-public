@@ -82,6 +82,116 @@ namespace PulseDrive.Core.Profiles
         }
     }
 
+    public static class F87MacroEventEditing
+    {
+        public static int InsertSorted(
+            IList<F87MacroEvent> events,
+            F87MacroEvent macroEvent)
+        {
+            if (events == null)
+            {
+                throw new ArgumentNullException("events");
+            }
+            if (macroEvent == null)
+            {
+                throw new ArgumentNullException("macroEvent");
+            }
+            if (events.Count >= F87Macro.MaximumEventCount)
+            {
+                throw new ArgumentOutOfRangeException(
+                    "events",
+                    "宏最多支持 1024 个事件。");
+            }
+            EnsureUniqueKeyStartTime(events, -1, macroEvent);
+            int insertionIndex = FindInsertionIndex(events, macroEvent);
+            events.Insert(insertionIndex, macroEvent);
+            return insertionIndex;
+        }
+
+        public static int ReplaceSorted(
+            IList<F87MacroEvent> events,
+            int index,
+            F87MacroEvent macroEvent)
+        {
+            if (events == null)
+            {
+                throw new ArgumentNullException("events");
+            }
+            if (macroEvent == null)
+            {
+                throw new ArgumentNullException("macroEvent");
+            }
+            if (index < 0 || index >= events.Count)
+            {
+                throw new ArgumentOutOfRangeException("index");
+            }
+            EnsureUniqueKeyStartTime(events, index, macroEvent);
+            events.RemoveAt(index);
+            return InsertSorted(events, macroEvent);
+        }
+
+        private static void EnsureUniqueKeyStartTime(
+            IList<F87MacroEvent> events,
+            int ignoredIndex,
+            F87MacroEvent macroEvent)
+        {
+            if (!HasUniqueKeyStartTime(events, ignoredIndex, macroEvent))
+            {
+                throw new ArgumentException(
+                    "按键开始时间必须唯一。",
+                    "macroEvent");
+            }
+        }
+
+        public static bool HasUniqueKeyStartTime(
+            IList<F87MacroEvent> events,
+            int ignoredIndex,
+            F87MacroEvent macroEvent)
+        {
+            if (events == null)
+            {
+                throw new ArgumentNullException("events");
+            }
+            if (macroEvent == null)
+            {
+                throw new ArgumentNullException("macroEvent");
+            }
+            if (ignoredIndex < -1 || ignoredIndex >= events.Count)
+            {
+                throw new ArgumentOutOfRangeException("ignoredIndex");
+            }
+            if (macroEvent.Action != F87MacroAction.KeyDown)
+            {
+                return true;
+            }
+
+            for (int index = 0; index < events.Count; index++)
+            {
+                if (index != ignoredIndex &&
+                    events[index].Action == F87MacroAction.KeyDown &&
+                    events[index].TimeMilliseconds == macroEvent.TimeMilliseconds)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static int FindInsertionIndex(
+            IList<F87MacroEvent> events,
+            F87MacroEvent macroEvent)
+        {
+            int index = events.Count - 1;
+            while (index >= 0 &&
+                   events[index].TimeMilliseconds > macroEvent.TimeMilliseconds)
+            {
+                index--;
+            }
+            return index + 1;
+        }
+    }
+
     public static class F87MacroKeyCatalog
     {
         private static readonly HashSet<string> SupportedKeys = CreateSupportedKeys();
@@ -241,6 +351,7 @@ namespace PulseDrive.Core.Profiles
             }
 
             List<F87MacroEvent> copy = new List<F87MacroEvent>(events.Count);
+            HashSet<int> keyDownTimes = new HashSet<int>();
             int previousTime = -1;
             foreach (F87MacroEvent macroEvent in events)
             {
@@ -260,6 +371,11 @@ namespace PulseDrive.Core.Profiles
                     (long)macroEvent.TimeMilliseconds + macroEvent.Value > durationMilliseconds)
                 {
                     throw new ArgumentException("本机等待草稿不能超出宏总时长。", "events");
+                }
+                if (macroEvent.Action == F87MacroAction.KeyDown &&
+                    !keyDownTimes.Add(macroEvent.TimeMilliseconds))
+                {
+                    throw new ArgumentException("按键开始时间必须唯一。", "events");
                 }
                 previousTime = macroEvent.TimeMilliseconds;
                 copy.Add(macroEvent);

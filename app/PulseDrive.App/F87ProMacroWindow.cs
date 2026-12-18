@@ -38,6 +38,7 @@ namespace PulseDrive.App
         private readonly ListView _previewView;
         private readonly TextBlock _status;
         private readonly Button _recordButton;
+        private readonly Button _eventButton;
         private readonly Button _openButton;
         private readonly DispatcherTimer _recordingTimer;
         private readonly List<F87MacroEvent> _events = new List<F87MacroEvent>();
@@ -46,8 +47,10 @@ namespace PulseDrive.App
         private Stopwatch _recordingWatch;
         private F87MacroLibrary _library;
         private string _currentPath;
+        private int _selectedEventIndex = -1;
         private bool _dirty;
         private bool _loadingMacro;
+        private bool _loadingEvent;
 
         public F87ProMacroWindow()
         {
@@ -233,10 +236,22 @@ namespace PulseDrive.App
             };
             AutomationProperties.SetName(_action, "本机草稿事件动作");
             eventEditor.Children.Add(_action);
+            _eventTime.KeyDown += OnEventEditorKeyDown;
+            _eventValue.KeyDown += OnEventEditorKeyDown;
+            _action.KeyDown += OnEventEditorKeyDown;
+            _key.KeyDown += OnEventEditorKeyDown;
 
-            Button addEvent = CreateButton("添加事件", AccentBrush, WhiteBrush);
-            addEvent.Click += delegate { AddEvent(); };
-            eventEditor.Children.Add(addEvent);
+            _eventButton = CreateButton("添加事件", AccentBrush, WhiteBrush);
+            _eventButton.Click += delegate { SaveEvent(); };
+            AutomationProperties.SetName(_eventButton, "添加或更新本机宏事件");
+            eventEditor.Children.Add(_eventButton);
+            Button newEvent = CreateButton("新增", WhiteBrush, AccentBrush);
+            newEvent.Margin = new Thickness(6, 0, 0, 0);
+            newEvent.BorderBrush = MacroBorderBrush;
+            newEvent.BorderThickness = new Thickness(1);
+            newEvent.ToolTip = "取消当前选择，开始编辑一条新事件";
+            newEvent.Click += delegate { ResetEventEditor(); };
+            eventEditor.Children.Add(newEvent);
             Button removeEvent = CreateButton("删除选中", WhiteBrush, AccentBrush);
             removeEvent.Margin = new Thickness(6, 0, 0, 0);
             removeEvent.BorderBrush = MacroBorderBrush;
@@ -273,6 +288,16 @@ namespace PulseDrive.App
                 Margin = new Thickness(0, 0, 0, 12)
             };
             _eventsView = CreateListView();
+            _eventsView.SelectionChanged += delegate { LoadSelectedEvent(); };
+            _eventsView.MouseDoubleClick += delegate
+            {
+                if (_eventsView.SelectedIndex >= 0)
+                {
+                    LoadSelectedEvent();
+                    _eventTime.Focus();
+                    _eventTime.SelectAll();
+                }
+            };
             _previewView = CreateListView();
             tabs.Items.Add(new TabItem { Header = "事件", Content = _eventsView });
             tabs.Items.Add(new TabItem { Header = "预览", Content = _previewView });
@@ -313,7 +338,9 @@ namespace PulseDrive.App
             _name.TextChanged += delegate { MarkDirty(); };
             _duration.TextChanged += delegate { MarkDirty(); };
             _executionCount.TextChanged += delegate { MarkDirty(); };
+            _eventTime.TextChanged += delegate { MarkDirty(); };
             _eventValue.TextChanged += delegate { MarkDirty(); };
+            _key.SelectionChanged += delegate { MarkDirty(); };
             _loopMode.SelectionChanged += delegate { MarkDirty(); };
             _triggerKey.SelectionChanged += delegate { MarkDirty(); };
             _recordingTimer = new DispatcherTimer
@@ -349,6 +376,7 @@ namespace PulseDrive.App
             _currentPath = path;
             _openButton.IsEnabled = false;
             LoadMacro(macro);
+            SetStatus("已打开本机宏 · 未写入设备。", false);
         }
 
         private static TextBox CreateTextBox(string value)
@@ -457,8 +485,14 @@ namespace PulseDrive.App
             return false;
         }
 
-        private void AddEvent()
+        private void SaveEvent()
         {
+            if (_recordingBuffer != null)
+            {
+                SetStatus("录制期间不能编辑宏事件。", true);
+                return;
+            }
+
             int time;
             if (!TryReadInteger(_eventTime.Text, out time) ||
                 time < 0 ||
@@ -486,6 +520,7 @@ namespace PulseDrive.App
             }
 
             F87MacroEvent macroEvent;
+            int value = 0;
             try
             {
                 if (IsKeyAction(action))
@@ -500,7 +535,6 @@ namespace PulseDrive.App
                 }
                 else
                 {
-                    int value;
                     if (!TryReadSignedInteger(_eventValue.Text, out value))
                     {
                         SetStatus("动作数值必须是有效整数。", true);
@@ -515,16 +549,50 @@ namespace PulseDrive.App
                 return;
             }
 
-            int insertionIndex = _events.FindLastIndex(
-                delegate(F87MacroEvent existing)
-                {
-                    return existing.TimeMilliseconds <= macroEvent.TimeMilliseconds;
-                }) + 1;
-            _events.Insert(insertionIndex, macroEvent);
+            if (action == F87MacroAction.Wait &&
+                (long)time + value > duration)
+            {
+                SetStatus("等待结束时间不能超过宏总时长。", true);
+                return;
+            }
+
+            bool replacing = _selectedEventIndex >= 0 &&
+                _selectedEventIndex < _events.Count;
+            int insertionIndex;
+            try
+            {
+                insertionIndex = replacing
+                    ? F87MacroEventEditing.ReplaceSorted(
+                        _events,
+                        _selectedEventIndex,
+                        macroEvent)
+                    : F87MacroEventEditing.InsertSorted(_events, macroEvent);
+            }
+            catch (ArgumentException error)
+            {
+                SetStatus(error.Message, true);
+                return;
+            }
+
             RefreshEvents();
             _eventsView.SelectedIndex = insertionIndex;
             MarkDirty();
-            SetStatus("事件已加入本地草稿。", false);
+            SetStatus(
+                replacing ? "事件已更新本地草稿。" : "事件已加入本地草稿。",
+                false);
+        }
+
+        private void OnEventEditorKeyDown(
+            object sender,
+            System.Windows.Input.KeyEventArgs eventArgs)
+        {
+            if (eventArgs.Key != System.Windows.Input.Key.Enter)
+            {
+                return;
+            }
+
+            SaveEvent();
+            eventArgs.Handled = true;
         }
 
         private void RemoveSelectedEvent()
@@ -536,12 +604,79 @@ namespace PulseDrive.App
             }
             _events.RemoveAt(selectedIndex);
             RefreshEvents();
+            ResetEventEditor();
             MarkDirty();
             SetStatus("事件已删除。", false);
         }
 
+        private void LoadSelectedEvent()
+        {
+            int selectedIndex = _eventsView.SelectedIndex;
+            if (selectedIndex < 0 || selectedIndex >= _events.Count)
+            {
+                _selectedEventIndex = -1;
+                _eventButton.Content = "添加事件";
+                return;
+            }
+
+            _selectedEventIndex = selectedIndex;
+            F87MacroEvent macroEvent = _events[selectedIndex];
+            _loadingEvent = true;
+            try
+            {
+                _eventTime.Text = macroEvent.TimeMilliseconds.ToString(
+                    CultureInfo.InvariantCulture);
+                foreach (ComboBoxItem item in _action.Items)
+                {
+                    if (item.Tag is F87MacroAction &&
+                        (F87MacroAction)item.Tag == macroEvent.Action)
+                    {
+                        _action.SelectedItem = item;
+                        break;
+                    }
+                }
+
+                if (IsKeyAction(macroEvent.Action))
+                {
+                    _key.SelectedItem = macroEvent.Key;
+                }
+                else
+                {
+                    _eventValue.Text = macroEvent.Value.ToString(
+                        CultureInfo.InvariantCulture);
+                }
+            }
+            finally
+            {
+                _loadingEvent = false;
+            }
+            UpdateEventControls();
+            _eventButton.Content = "更新事件";
+        }
+
+        private void ResetEventEditor()
+        {
+            _loadingEvent = true;
+            try
+            {
+                _eventsView.SelectedIndex = -1;
+                _selectedEventIndex = -1;
+                _eventTime.Text = "0";
+                _action.SelectedIndex = 0;
+                _key.SelectedItem = "A";
+                _eventValue.Text = "10";
+            }
+            finally
+            {
+                _loadingEvent = false;
+            }
+            UpdateEventControls();
+            _eventButton.Content = "添加事件";
+        }
+
         private void RefreshEvents()
         {
+            _selectedEventIndex = -1;
             _eventsView.Items.Clear();
             for (int index = 0; index < _events.Count; index++)
             {
@@ -735,6 +870,7 @@ namespace PulseDrive.App
                 _events.Clear();
                 _events.AddRange(macro.Events);
                 RefreshEvents();
+                ResetEventEditor();
                 _previewView.Items.Clear();
             }
             finally
@@ -936,6 +1072,7 @@ namespace PulseDrive.App
                 _events.AddRange(recordedEvents);
                 _duration.Text = Math.Max(1, elapsed).ToString(CultureInfo.InvariantCulture);
                 RefreshEvents();
+                ResetEventEditor();
                 _previewView.Items.Clear();
                 _dirty = true;
             }
@@ -981,7 +1118,7 @@ namespace PulseDrive.App
 
         private void MarkDirty()
         {
-            if (_loadingMacro || _dirty)
+            if (_loadingMacro || _loadingEvent || _dirty)
             {
                 return;
             }
@@ -1074,8 +1211,32 @@ namespace PulseDrive.App
 
         private void SetStatus(string value, bool isError)
         {
-            _status.Text = value;
+            string display = value;
+            bool hasDuplicateStartTime = HasDuplicateKeyStartTimes();
+            if (!isError && hasDuplicateStartTime)
+            {
+                display = "重复开始时间 · " + display;
+            }
+            _status.Text = display;
             _status.Foreground = isError ? Brush("#A13F35") : MutedBrush;
+            _status.ToolTip = hasDuplicateStartTime
+                ? "官方驱动文案提示按键开始时间应不同。本机草稿保留现有事件；规则与设备宏语义尚未验证。"
+                : null;
+        }
+
+        private bool HasDuplicateKeyStartTimes()
+        {
+            HashSet<int> startTimes = new HashSet<int>();
+            for (int index = 0; index < _events.Count; index++)
+            {
+                F87MacroEvent macroEvent = _events[index];
+                if (macroEvent.Action == F87MacroAction.KeyDown &&
+                    !startTimes.Add(macroEvent.TimeMilliseconds))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static Brush Brush(string value)
