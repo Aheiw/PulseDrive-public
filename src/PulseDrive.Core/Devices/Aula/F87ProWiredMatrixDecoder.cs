@@ -631,6 +631,7 @@ namespace PulseDrive.Core.Devices.Aula
             usages[0x62] = "Num 0";
             usages[0x63] = "Num .";
             usages[0x64] = "\\(ISO)";
+            usages[0x67] = "Num =";
             usages[0x65] = "App";
             usages[0x68] = "F13";
             for (int index = 0; index < 11; index++)

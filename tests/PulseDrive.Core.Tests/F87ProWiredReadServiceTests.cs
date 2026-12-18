@@ -1078,6 +1078,13 @@ namespace PulseDrive.Core.Tests
                 new F87KeyAssignment(
                     F87KeyAssignmentKind.KeyboardKey,
                     "Num7"));
+            byte[] keypadEqual = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                52,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "NumEqual"));
             Equal((byte)0x33,
                 punctuation[8 +
                     F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4 + 3],
@@ -1086,8 +1093,13 @@ namespace PulseDrive.Core.Tests
                 keypad[8 +
                     F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4 + 3],
                 "keypad seven uses the HID keypad usage");
+            Equal((byte)0x67,
+                keypadEqual[8 +
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(52) * 4 + 3],
+                "keypad equal uses the HID keypad equal usage");
             True(F87MacroKeyCatalog.IsSupported("PrintScreen") &&
                 F87MacroKeyCatalog.IsSupported("NumDecimal") &&
+                F87MacroKeyCatalog.IsSupported("NumEqual") &&
                 F87MacroKeyCatalog.IsSupported("BackslashIso"),
                 "the editor catalog exposes the newly supported standard keys");
         }

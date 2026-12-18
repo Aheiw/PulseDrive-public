@@ -40,6 +40,12 @@ namespace PulseDrive.Core.Tests
                     new F87KeyAssignment(
                         F87KeyAssignmentKind.KeyboardKey,
                         "F24"));
+                draft.Set(
+                    F87KeyAssignmentLayer.Key,
+                    51,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "NumEqual"));
                 F87ProWiredKeyAssignmentResult result =
                     CreateService(transport, directory)
                         .ApplyDraftWithReadbackAsync(
@@ -51,11 +57,15 @@ namespace PulseDrive.Core.Tests
                         .GetResult();
                 int offset =
                     F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4;
+                int keypadEqualOffset =
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4;
 
                 True(result.ReadbackVerified,
                     "an extended keyboard usage uses the existing exact readback transaction");
                 Equal((byte)0x73, transport.Matrix[offset + 3],
                     "F24 reaches the fake KEY matrix as HID usage 0x73");
+                Equal((byte)0x67, transport.Matrix[keypadEqualOffset + 3],
+                    "keypad equal reaches the fake KEY matrix as HID usage 0x67");
                 Equal(1, transport.MatrixWriteCount,
                     "F24 assignment uses one candidate KEY write");
             }

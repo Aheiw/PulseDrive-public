@@ -541,6 +541,7 @@ namespace PulseDrive.Core.Profiles
                 case "Num9": third = 0x61; return true;
                 case "Num0": third = 0x62; return true;
                 case "NumDecimal": third = 0x63; return true;
+                case "NumEqual": third = 0x67; return true;
                 case "BackslashIso": third = 0x64; return true;
                 case "Application": third = 0x65; return true;
                 case "NumComma": third = 0x85; return true;

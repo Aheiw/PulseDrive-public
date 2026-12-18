@@ -916,7 +916,7 @@ namespace PulseDrive.App
                 isMacro ? Visibility.Visible : Visibility.Collapsed;
             _value.IsEnabled = kind.Kind != F87KeyAssignmentKind.Unassigned;
             _value.ToolTip = kind.Kind == F87KeyAssignmentKind.KeyboardKey
-                ? "使用本机键名，例如 Escape、A、F1、F13"
+                ? "使用本机键名，例如 Escape、A、F24、NumEqual"
                 : kind.Kind == F87KeyAssignmentKind.MouseButton
                     ? "使用 Left、Right、Middle、Back、Forward、WheelUp 或 WheelDown"
                     : kind.Kind == F87KeyAssignmentKind.Media

@@ -32,6 +32,7 @@ namespace PulseDrive.Core.Tests
             Set(matrix, 13, 0x00, 0x00, 0x00, 0x68);
             Set(matrix, 14, 0x00, 0x00, 0x00, 0x69);
             Set(matrix, 15, 0x00, 0x00, 0x00, 0x73);
+            Set(matrix, 16, 0x00, 0x00, 0x00, 0x67);
 
             IList<F87ProWiredMatrixSlot> slots =
                 F87ProWiredMatrixDecoder.DecodeLayer(0, matrix);
@@ -83,6 +84,10 @@ namespace PulseDrive.Core.Tests
                 slots[15].Description == "键盘：F24" &&
                 slots[15].IsFullyDecoded,
                 "F24 usage is decoded.");
+            assert(slots[16].Kind == F87ProWiredMatrixValueKind.Keyboard &&
+                slots[16].Description == "键盘：Num =" &&
+                slots[16].IsFullyDecoded,
+                "keypad equal usage is decoded.");
             assert(slots[8].Kind == F87ProWiredMatrixValueKind.Mouse &&
                 slots[8].Description == "鼠标滚轮上" &&
                 slots[8].IsFullyDecoded,
