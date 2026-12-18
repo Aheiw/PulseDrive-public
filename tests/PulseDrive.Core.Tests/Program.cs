@@ -77,6 +77,7 @@ namespace PulseDrive.Core.Tests
                 F87ProWiredFeatureCodecTests.Run(True);
                 F87ProWiredFeatureReaderTests.Run(True);
                 _assertions += F87ProWiredReadServiceTests.Run();
+                _assertions += F87ProWiredLightingServiceTests.Run();
                 F87ProWiredMatrixDecoderTests.Run(True);
                 F87ProOfficialLightingCatalogTests.Run(True);
                 F87ProOfficialFeatureCatalogTests.Run(True);

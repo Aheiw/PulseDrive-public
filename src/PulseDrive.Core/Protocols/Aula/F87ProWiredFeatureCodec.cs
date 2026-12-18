@@ -282,7 +282,7 @@ namespace PulseDrive.Core.Protocols.Aula
             return next[0x03] <= 4 &&
                    next[0x0A] >= 1 &&
                    next[0x0A] <= 18 &&
-                   IsSupportedSleepValue(next[0x18]) &&
+                   IsSupportedSleepMinutes(next[0x18]) &&
                    AreLedSlotsInRange(next);
         }
 
@@ -461,7 +461,7 @@ namespace PulseDrive.Core.Protocols.Aula
             return true;
         }
 
-        private static bool IsSupportedSleepValue(byte value)
+        public static bool IsSupportedSleepMinutes(int value)
         {
             switch (value)
             {

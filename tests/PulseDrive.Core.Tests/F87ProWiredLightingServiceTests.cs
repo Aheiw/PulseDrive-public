@@ -1,0 +1,656 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using PulseDrive.Core.Devices.Aula;
+using PulseDrive.Core.Protocols.Aula;
+using PulseDrive.Core.Transport;
+
+namespace PulseDrive.Core.Tests
+{
+    internal static class F87ProWiredLightingServiceTests
+    {
+        private static int _assertions;
+
+        public static int Run()
+        {
+            _assertions = 0;
+            CandidateChangesOnlyObservedFields();
+            CandidateRejectsUnsupportedValues();
+            EndpointAndFingerprintAreGates();
+            StaleBaselineDoesNotWrite();
+            UnchangedCandidateDoesNotWrite();
+            SuccessfulWriteBacksUpAndReadsBack();
+            MismatchedReadbackRollsBack();
+            FailedRollbackReportsUnknownState();
+            return _assertions;
+        }
+
+        private static void CandidateChangesOnlyObservedFields()
+        {
+            byte[] current = CreateLedBlock();
+            byte[] candidate =
+                F87ProWiredLightingService.CreateCandidate(
+                    current,
+                    4,
+                    18,
+                    30);
+
+            Equal((byte)4, candidate[0x03],
+                "the LED candidate changes the observed debounce field");
+            Equal((byte)18, candidate[0x0A],
+                "the LED candidate changes the observed effect field");
+            Equal((byte)30, candidate[0x18],
+                "the LED candidate changes the observed sleep field");
+            Equal((byte)0x5A, candidate[0x7E],
+                "the LED candidate preserves the first block signature byte");
+            Equal((byte)0xA5, candidate[0x7F],
+                "the LED candidate preserves the second block signature byte");
+            for (int index = 0; index < candidate.Length; index++)
+            {
+                if (index == 0x03 || index == 0x0A || index == 0x18)
+                {
+                    continue;
+                }
+                Equal(current[index], candidate[index],
+                    "the LED candidate leaves unedited bytes unchanged");
+            }
+        }
+
+        private static void CandidateRejectsUnsupportedValues()
+        {
+            byte[] current = CreateLedBlock();
+            Throws<ArgumentOutOfRangeException>(
+                delegate
+                {
+                    F87ProWiredLightingService.CreateCandidate(
+                        current,
+                        null,
+                        0,
+                        null);
+                },
+                "effect zero is not an observed writable value");
+            Throws<ArgumentOutOfRangeException>(
+                delegate
+                {
+                    F87ProWiredLightingService.CreateCandidate(
+                        current,
+                        null,
+                        19,
+                        null);
+                },
+                "effect values above the observed range are rejected");
+            Throws<ArgumentOutOfRangeException>(
+                delegate
+                {
+                    F87ProWiredLightingService.CreateCandidate(
+                        current,
+                        5,
+                        null,
+                        null);
+                },
+                "debounce values above the observed range are rejected");
+            Throws<ArgumentOutOfRangeException>(
+                delegate
+                {
+                    F87ProWiredLightingService.CreateCandidate(
+                        current,
+                        null,
+                        null,
+                        5);
+                },
+                "unsupported sleep values are rejected");
+        }
+
+        private static void EndpointAndFingerprintAreGates()
+        {
+            FakeFeatureTransport transport = new FakeFeatureTransport(
+                CreateLedBlock());
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87ProWiredLightingService service =
+                    new F87ProWiredLightingService(transport, directory);
+                byte[] current = CreateLedBlock();
+                byte[] candidate =
+                    F87ProWiredLightingService.CreateCandidate(
+                        current,
+                        null,
+                        4,
+                        null);
+
+                Throws<ArgumentException>(
+                    delegate
+                    {
+                        service.ApplyAsync(
+                            CreateWrongEndpoint(),
+                            current,
+                            candidate,
+                            TimeSpan.FromSeconds(2),
+                            CancellationToken.None)
+                            .GetAwaiter()
+                            .GetResult();
+                    },
+                    "the LED service rejects an unrelated HID collection");
+                Equal(0, transport.SetCount + transport.GetCount,
+                    "wrong endpoints never reach the transport");
+
+                transport.Fingerprint = new byte[]
+                {
+                    0x03, 0x00, 0x00, 0x00, 0x01, 0x0C
+                };
+                Throws<InvalidDataException>(
+                    delegate
+                    {
+                        service.ApplyAsync(
+                            CreateEndpoint(),
+                            current,
+                            candidate,
+                            TimeSpan.FromSeconds(2),
+                            CancellationToken.None)
+                            .GetAwaiter()
+                            .GetResult();
+                    },
+                    "a fingerprint mismatch stops before LED reads and writes");
+                Equal(0, transport.WriteCount,
+                    "a fingerprint mismatch never sends SetLed");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static void StaleBaselineDoesNotWrite()
+        {
+            byte[] current = CreateLedBlock();
+            byte[] stale = (byte[])current.Clone();
+            stale[0x0A] = 2;
+            byte[] candidate =
+                F87ProWiredLightingService.CreateCandidate(
+                    stale,
+                    null,
+                    4,
+                    null);
+            FakeFeatureTransport transport = new FakeFeatureTransport(current);
+            string directory = CreateTempDirectory();
+            try
+            {
+                Throws<InvalidOperationException>(
+                    delegate
+                    {
+                        new F87ProWiredLightingService(transport, directory)
+                            .ApplyAsync(
+                                CreateEndpoint(),
+                                stale,
+                                candidate,
+                                TimeSpan.FromSeconds(2),
+                                CancellationToken.None)
+                            .GetAwaiter()
+                            .GetResult();
+                    },
+                    "a changed LED baseline is rejected before writing");
+                Equal(0, transport.WriteCount,
+                    "a stale LED baseline never sends SetLed");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static void UnchangedCandidateDoesNotWrite()
+        {
+            byte[] current = CreateLedBlock();
+            FakeFeatureTransport transport = new FakeFeatureTransport(current);
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87ProWiredLightingResult result =
+                    new F87ProWiredLightingService(transport, directory)
+                        .ApplyAsync(
+                            CreateEndpoint(),
+                            current,
+                            current,
+                            TimeSpan.FromSeconds(2),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                True(!result.Changed && result.ReadbackVerified,
+                    "an unchanged candidate completes without a write");
+                Equal(0, transport.WriteCount,
+                    "an unchanged candidate does not send SetLed");
+                True(String.IsNullOrEmpty(result.BackupPath),
+                    "an unchanged candidate does not create a backup");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static void SuccessfulWriteBacksUpAndReadsBack()
+        {
+            byte[] current = CreateLedBlock();
+            byte[] candidate =
+                F87ProWiredLightingService.CreateCandidate(
+                    current,
+                    3,
+                    9,
+                    20);
+            FakeFeatureTransport transport = new FakeFeatureTransport(current);
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87ProWiredLightingResult result =
+                    new F87ProWiredLightingService(transport, directory)
+                        .ApplyAsync(
+                            CreateEndpoint(),
+                            current,
+                            candidate,
+                            TimeSpan.FromSeconds(3),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                True(result.Changed && result.ReadbackVerified,
+                    "a successful LED transaction reports a verified change");
+                Equal(1, transport.WriteCount,
+                    "a successful LED transaction sends one SetLed frame");
+                True(ArraysEqual(candidate, transport.LedPayload),
+                    "the fake device retains the candidate LED block");
+                True(File.Exists(result.BackupPath),
+                    "a successful LED transaction writes a backup");
+                True(ArraysEqual(
+                    current,
+                    File.ReadAllBytes(result.BackupPath)),
+                    "the backup contains the original LED block");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static void MismatchedReadbackRollsBack()
+        {
+            byte[] current = CreateLedBlock();
+            byte[] candidate =
+                F87ProWiredLightingService.CreateCandidate(
+                    current,
+                    null,
+                    12,
+                    null);
+            FakeFeatureTransport transport = new FakeFeatureTransport(current)
+            {
+                CorruptReadbackAfterWrite = true
+            };
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87ProWiredLightingException error = Throws<
+                    F87ProWiredLightingException>(
+                    delegate
+                    {
+                        new F87ProWiredLightingService(
+                            transport,
+                            directory)
+                            .ApplyAsync(
+                                CreateEndpoint(),
+                                current,
+                                candidate,
+                                TimeSpan.FromSeconds(3),
+                                CancellationToken.None)
+                            .GetAwaiter()
+                            .GetResult();
+                    },
+                    "a mismatched LED readback raises a transaction exception");
+                True(error.RollbackComplete,
+                    "a mismatched LED readback is followed by a verified rollback");
+                Equal(2, transport.WriteCount,
+                    "a mismatched LED readback sends one write and one rollback");
+                True(ArraysEqual(current, transport.LedPayload),
+                    "a verified rollback restores the original LED block");
+                True(File.Exists(error.BackupPath),
+                    "a failed LED transaction keeps the backup path");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static void FailedRollbackReportsUnknownState()
+        {
+            byte[] current = CreateLedBlock();
+            byte[] candidate =
+                F87ProWiredLightingService.CreateCandidate(
+                    current,
+                    null,
+                    13,
+                    null);
+            FakeFeatureTransport transport = new FakeFeatureTransport(current)
+            {
+                CorruptReadbackAfterWrite = true,
+                FailWriteNumber = 2
+            };
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87ProWiredLightingException error = Throws<
+                    F87ProWiredLightingException>(
+                    delegate
+                    {
+                        new F87ProWiredLightingService(
+                            transport,
+                            directory)
+                            .ApplyAsync(
+                                CreateEndpoint(),
+                                current,
+                                candidate,
+                                TimeSpan.FromSeconds(3),
+                                CancellationToken.None)
+                            .GetAwaiter()
+                            .GetResult();
+                    },
+                    "a failed LED rollback raises a transaction exception");
+                True(!error.RollbackComplete,
+                    "a failed rollback leaves the device state explicitly unknown");
+                True(ArraysEqual(candidate, transport.LedPayload),
+                    "a failed rollback preserves the candidate state in the fake device");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static HidEndpoint CreateEndpoint()
+        {
+            return new HidEndpoint(
+                "f87-wired-lighting-test",
+                0x258A,
+                0x010C,
+                0xFF00,
+                0x0001,
+                0,
+                0,
+                F87ProWiredFeatureCodec.FullRequestLength);
+        }
+
+        private static HidEndpoint CreateWrongEndpoint()
+        {
+            return new HidEndpoint(
+                "f87-wrong-lighting-test",
+                0x258A,
+                0x010C,
+                0xFF02,
+                0x0002,
+                20,
+                20,
+                0);
+        }
+
+        private static byte[] CreateLedBlock()
+        {
+            byte[] led = new byte[F87ProWiredFeatureCodec.LedLength];
+            led[0x03] = 2;
+            led[0x0A] = 3;
+            led[0x18] = 10;
+            led[0x7E] = 0x5A;
+            led[0x7F] = 0xA5;
+            return led;
+        }
+
+        private static string CreateTempDirectory()
+        {
+            string path = Path.Combine(
+                Path.GetTempPath(),
+                "pulsedrive-f87-wired-led-" +
+                Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(path);
+            return path;
+        }
+
+        private static void DeleteDirectory(string path)
+        {
+            try
+            {
+                if (Directory.Exists(path))
+                {
+                    Directory.Delete(path, true);
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
+        private static bool ArraysEqual(byte[] left, byte[] right)
+        {
+            if (left == null || right == null || left.Length != right.Length)
+            {
+                return false;
+            }
+            for (int index = 0; index < left.Length; index++)
+            {
+                if (left[index] != right[index])
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static void True(bool condition, string message)
+        {
+            _assertions++;
+            if (!condition)
+            {
+                throw new InvalidOperationException(
+                    "Assertion failed: " + message);
+            }
+        }
+
+        private static void Equal<T>(
+            T expected,
+            T actual,
+            string message)
+        {
+            _assertions++;
+            if (!Object.Equals(expected, actual))
+            {
+                throw new InvalidOperationException(
+                    "Assertion failed: " + message +
+                    "; expected " + expected + ", actual " + actual);
+            }
+        }
+
+        private static TException Throws<TException>(
+            Action action,
+            string message)
+            where TException : Exception
+        {
+            _assertions++;
+            try
+            {
+                action();
+            }
+            catch (TException error)
+            {
+                return error;
+            }
+            throw new InvalidOperationException(
+                "Assertion failed: " + message +
+                "; expected " + typeof(TException).Name);
+        }
+
+        private sealed class FakeFeatureTransport :
+            IHidFeatureReportTransport
+        {
+            public FakeFeatureTransport(byte[] ledPayload)
+            {
+                LedPayload = (byte[])ledPayload.Clone();
+                Fingerprint = new byte[]
+                {
+                    0x03, 0x00, 0x00, 0x00, 0x01, 0x0B
+                };
+            }
+
+            public byte[] Fingerprint;
+            public byte[] LedPayload;
+            public bool CorruptReadbackAfterWrite;
+            public int? FailWriteNumber;
+            public int SetCount;
+            public int GetCount;
+            public int WriteCount;
+
+            private byte[] _pending;
+            private F87ProWiredFeatureCommand _pendingCommand;
+
+            public Task<byte[]> GetFeatureReportAsync(
+                HidEndpoint endpoint,
+                byte reportId,
+                TimeSpan timeout,
+                CancellationToken cancellationToken)
+            {
+                GetCount++;
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return Task.FromCanceled<byte[]>(
+                        cancellationToken);
+                }
+                if (reportId != F87ProWiredFeatureCodec.ReportId ||
+                    _pending == null)
+                {
+                    return Task.FromException<byte[]>(
+                        new InvalidDataException("Unexpected feature read."));
+                }
+
+                byte[] result = (byte[])_pending.Clone();
+                _pending = null;
+                if (_pendingCommand == F87ProWiredFeatureCommand.GetLed &&
+                    CorruptReadbackAfterWrite &&
+                    WriteCount > 0)
+                {
+                    CorruptReadbackAfterWrite = false;
+                    result[8 + 0x0A] ^= 0x01;
+                }
+                return Task.FromResult(result);
+            }
+
+            public Task SetFeatureReportAsync(
+                HidEndpoint endpoint,
+                byte[] report,
+                TimeSpan timeout,
+                CancellationToken cancellationToken)
+            {
+                SetCount++;
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return Task.FromCanceled(cancellationToken);
+                }
+                if (report == null ||
+                    report.Length != F87ProWiredFeatureCodec.FullRequestLength ||
+                    report[0] != F87ProWiredFeatureCodec.ReportId)
+                {
+                    return Task.FromException(
+                        new InvalidDataException("Invalid feature request."));
+                }
+
+                byte[] body = new byte[
+                    F87ProWiredFeatureCodec.RequestBodyLength];
+                Buffer.BlockCopy(report, 1, body, 0, body.Length);
+                F87ProWiredFeatureCommand command =
+                    (F87ProWiredFeatureCommand)body[0];
+                byte sub = body[1];
+                if (command == F87ProWiredFeatureCommand.SetLed)
+                {
+                    if (sub != 0 ||
+                        body[2] != 0 ||
+                        body[3] != 1 ||
+                        body[4] != 0 ||
+                        body[5] != F87ProWiredFeatureCodec.LedLength ||
+                        body[6] != 0)
+                    {
+                        return Task.FromException(
+                            new InvalidDataException(
+                                "Unexpected SetLed header."));
+                    }
+                    WriteCount++;
+                    if (FailWriteNumber.HasValue &&
+                        FailWriteNumber.Value == WriteCount)
+                    {
+                        return Task.FromException(
+                            new IOException("Simulated SetLed failure."));
+                    }
+                    Buffer.BlockCopy(
+                        body,
+                        F87ProWiredFeatureCodec.HeaderLength,
+                        LedPayload,
+                        0,
+                        LedPayload.Length);
+                    return Task.FromResult(0);
+                }
+
+                int length;
+                byte[] payload;
+                if (command == F87ProWiredFeatureCommand.GetFingerprint &&
+                    sub == 1)
+                {
+                    length = F87ProWiredFeatureCodec.FingerprintLength;
+                    payload = Fingerprint;
+                }
+                else if (command == F87ProWiredFeatureCommand.GetLed &&
+                    sub == 0)
+                {
+                    length = F87ProWiredFeatureCodec.LedLength;
+                    payload = LedPayload;
+                }
+                else
+                {
+                    return Task.FromException(
+                        new InvalidDataException(
+                            "Unexpected F87 lighting command."));
+                }
+
+                byte[] expected = F87ProWiredFeatureCodec.CreateReadFrame(
+                    command,
+                    sub,
+                    length,
+                    0);
+                if (!ArraysEqual(body, expected))
+                {
+                    return Task.FromException(
+                        new InvalidDataException(
+                            "Unexpected F87 lighting read frame."));
+                }
+                _pendingCommand = command;
+                _pending = CreateReply(command, sub, payload);
+                return Task.FromResult(0);
+            }
+
+            private static byte[] CreateReply(
+                F87ProWiredFeatureCommand command,
+                byte sub,
+                byte[] payload)
+            {
+                byte[] report = new byte[
+                    F87ProWiredFeatureCodec.FullRequestLength];
+                report[0] = F87ProWiredFeatureCodec.ReportId;
+                report[1] = (byte)command;
+                report[2] = sub;
+                report[3] = 0;
+                report[4] = 1;
+                report[5] = 0;
+                report[6] = (byte)payload.Length;
+                report[7] = (byte)(payload.Length >> 8);
+                Buffer.BlockCopy(payload, 0, report, 8, payload.Length);
+                return report;
+            }
+        }
+    }
+}
