@@ -29,8 +29,8 @@ namespace PulseDrive.Core.Tests
             ReadStopsBeforeNextBlockWhenCancellationFollowsFirstGet();
             ReadStopsAfterDeadlineBeforeNextBlock();
             WiredFactoryTemplateMatchesPinnedCapture();
-            WiredSingleKeyAssignmentBuildsFactoryLayerReport();
-            WiredSingleKeyAssignmentRejectsUnsupportedValuesBeforeTransport();
+            WiredDraftAssignmentBuildsCompleteLayerReport();
+            WiredDraftAssignmentRejectsUnsupportedValuesBeforeTransport();
             WiredSingleKeyAssignmentUsesKeyboardUsageForModifiers();
             return _assertions;
         }
@@ -417,7 +417,7 @@ namespace PulseDrive.Core.Tests
                 "an expired deadline prevents the next configuration block");
         }
 
-        private static void WiredSingleKeyAssignmentBuildsFactoryLayerReport()
+        private static void WiredDraftAssignmentBuildsCompleteLayerReport()
         {
             string candidateDirectory = Path.Combine(
                 Path.GetTempPath(),
@@ -425,17 +425,27 @@ namespace PulseDrive.Core.Tests
             FakeFeatureTransport transport = new FakeFeatureTransport();
             try
             {
+                F87KeyAssignmentDraft draft =
+                    F87KeyAssignmentDraft.CreateOfficialBaseline();
+                draft.Set(
+                    F87KeyAssignmentLayer.Key,
+                    50,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "B"));
+                draft.Set(
+                    F87KeyAssignmentLayer.Key,
+                    51,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "C"));
                 F87ProWiredKeyAssignmentResult result =
                     new F87ProWiredKeyAssignmentService(
                         transport,
                         candidateDirectory)
-                    .ApplySingleKeyAsync(
+                    .ApplyDraftAsync(
                         CreateWiredEndpoint(),
-                        F87KeyAssignmentLayer.Key,
-                        50,
-                        new F87KeyAssignment(
-                            F87KeyAssignmentKind.KeyboardKey,
-                            "B"),
+                        draft,
                         TimeSpan.FromSeconds(3),
                         CancellationToken.None)
                     .GetAwaiter()
@@ -444,9 +454,12 @@ namespace PulseDrive.Core.Tests
                 byte[] report = File.ReadAllBytes(result.CandidateReportPath);
                 byte[] template =
                     F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
-                int slotOffset = 8 + (9 * 4);
-                Equal(9, result.MatrixSlot,
-                    "physical key K50 maps to the captured keybind LED slot");
+                int firstSlotOffset = 8 +
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4;
+                int secondSlotOffset = 8 +
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4;
+                Equal(2, result.AppliedKeyCount,
+                    "all supported KEY draft assignments are included");
                 Equal(520, report.Length,
                     "the candidate is one complete Windows Feature Report");
                 Equal((byte)0x06, report[0],
@@ -459,20 +472,27 @@ namespace PulseDrive.Core.Tests
                     "template firmware flags are copied unchanged");
                 Equal(template[7], report[7],
                     "template firmware flags are copied unchanged");
-                Equal((byte)0x05, report[slotOffset + 3],
-                    "the selected key carries the HID usage for B");
+                Equal((byte)0x05, report[firstSlotOffset + 3],
+                    "the first draft key carries the HID usage for B");
+                Equal((byte)0x06, report[secondSlotOffset + 3],
+                    "the second draft key carries the HID usage for C");
                 Equal((byte)0x29, report[8 + 3],
-                    "the factory Escape mapping is retained");
+                    "official raw baseline rows retain the factory mapping");
                 Equal((byte)0x5A, report[518],
                     "the captured report trailer is preserved");
                 Equal((byte)0xA5, report[519],
                     "the captured report trailer is preserved");
                 for (int index = 0; index < report.Length; index++)
                 {
-                    if (index < slotOffset || index >= slotOffset + 4)
+                    bool isEditedSlot =
+                        (index >= firstSlotOffset &&
+                            index < firstSlotOffset + 4) ||
+                        (index >= secondSlotOffset &&
+                            index < secondSlotOffset + 4);
+                    if (!isEditedSlot)
                     {
                         Equal(template[index], report[index],
-                            "all non-selected report bytes remain factory-template bytes");
+                            "all unedited report bytes remain factory-template bytes");
                     }
                 }
                 True(File.Exists(result.CandidateReportPath),
@@ -508,7 +528,7 @@ namespace PulseDrive.Core.Tests
                 "the embedded base template matches the pinned captured asset");
         }
 
-        private static void WiredSingleKeyAssignmentRejectsUnsupportedValuesBeforeTransport()
+        private static void WiredDraftAssignmentRejectsUnsupportedValuesBeforeTransport()
         {
             True(F87ProWiredKeyAssignmentCodec.CanApply(
                     50,
@@ -545,44 +565,68 @@ namespace PulseDrive.Core.Tests
                 "pulsedrive-f87-reject-test-" + Guid.NewGuid().ToString("N"));
             try
             {
+                F87KeyAssignmentDraft macroDraft =
+                    F87KeyAssignmentDraft.CreateOfficialBaseline();
+                macroDraft.Set(
+                    F87KeyAssignmentLayer.Key,
+                    50,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.Macro,
+                        "Office"));
                 Throws<NotSupportedException>(
                     delegate
                     {
                         new F87ProWiredKeyAssignmentService(
                             transport,
                             backupDirectory)
-                        .ApplySingleKeyAsync(
+                        .ApplyDraftAsync(
                             CreateWiredEndpoint(),
-                            F87KeyAssignmentLayer.Key,
-                            50,
-                            new F87KeyAssignment(
-                                F87KeyAssignmentKind.Macro,
-                                "Office"),
+                            macroDraft,
                             TimeSpan.FromSeconds(1),
                             CancellationToken.None)
                         .GetAwaiter()
                         .GetResult();
                     },
-                    "macro drafts are rejected before device access");
+                    "macro entries block the whole-layer candidate before device access");
+
+                F87KeyAssignmentDraft rawDraft =
+                    F87KeyAssignmentDraft.CreateOfficialBaseline();
+                rawDraft.Set(
+                    F87KeyAssignmentLayer.Key,
+                    50,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.OfficialRaw,
+                        "0x99"));
                 Throws<NotSupportedException>(
                     delegate
                     {
                         new F87ProWiredKeyAssignmentService(
                             transport,
                             backupDirectory)
-                        .ApplySingleKeyAsync(
+                        .ApplyDraftAsync(
                             CreateWiredEndpoint(),
-                            F87KeyAssignmentLayer.Fn1,
-                            50,
-                            new F87KeyAssignment(
-                                F87KeyAssignmentKind.KeyboardKey,
-                                "B"),
+                            rawDraft,
                             TimeSpan.FromSeconds(1),
                             CancellationToken.None)
                         .GetAwaiter()
                         .GetResult();
                     },
-                    "FN1 writes are disabled until a matching layer template is verified");
+                    "non-baseline raw values block the candidate rather than being dropped");
+                Throws<NotSupportedException>(
+                    delegate
+                    {
+                        new F87ProWiredKeyAssignmentService(
+                            transport,
+                            backupDirectory)
+                        .ApplyDraftAsync(
+                            CreateWiredEndpoint(),
+                            F87KeyAssignmentDraft.CreateOfficialBaseline(),
+                            TimeSpan.FromSeconds(1),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                    },
+                    "an empty draft cannot send a factory-only layer");
                 Equal(0, transport.SetCount + transport.GetCount,
                     "unsupported mappings never reach the HID transport");
             }

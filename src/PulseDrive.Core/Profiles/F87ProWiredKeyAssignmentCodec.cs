@@ -34,6 +34,64 @@ namespace PulseDrive.Core.Profiles
             return report;
         }
 
+        public static byte[] CreateDraftReport(
+            F87KeyAssignmentDraft draft,
+            out int appliedKeyCount)
+        {
+            if (draft == null)
+            {
+                throw new ArgumentNullException("draft");
+            }
+
+            byte[] report = CreateFactoryBaseReport();
+            appliedKeyCount = 0;
+            foreach (F87ProKeyboardLayoutKey key in
+                F87ProKeyboardLayout.Official.Keys)
+            {
+                F87KeyAssignment assignment = draft.Get(
+                    F87KeyAssignmentLayer.Key,
+                    key.KeyNumber);
+
+                if (assignment.Kind == F87KeyAssignmentKind.OfficialRaw)
+                {
+                    if (!String.Equals(
+                        assignment.Value,
+                        key.OfficialCode,
+                        StringComparison.Ordinal))
+                    {
+                        throw new NotSupportedException(
+                            "K" + key.KeyNumber.ToString(
+                                CultureInfo.InvariantCulture) +
+                            " has a non-baseline raw value that cannot be encoded.");
+                    }
+                    continue;
+                }
+
+                if (!CanApply(key.KeyNumber, assignment))
+                {
+                    throw new NotSupportedException(
+                        "K" + key.KeyNumber.ToString(
+                            CultureInfo.InvariantCulture) +
+                        " uses a mapping that the wired KEY report cannot encode.");
+                }
+
+                report = Apply(
+                    report,
+                    F87KeyAssignmentLayer.Key,
+                    key.KeyNumber,
+                    assignment);
+                appliedKeyCount++;
+            }
+
+            if (appliedKeyCount == 0)
+            {
+                throw new NotSupportedException(
+                    "The draft has no writable KEY assignments; refusing to send a factory-only layer.");
+            }
+
+            return report;
+        }
+
         public static byte[] Apply(
             byte[] currentReport,
             F87KeyAssignmentLayer layer,

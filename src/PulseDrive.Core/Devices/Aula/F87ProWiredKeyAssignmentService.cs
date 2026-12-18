@@ -11,14 +11,14 @@ namespace PulseDrive.Core.Devices.Aula
     public sealed class F87ProWiredKeyAssignmentResult
     {
         internal F87ProWiredKeyAssignmentResult(
-            int matrixSlot,
+            int appliedKeyCount,
             string candidateReportPath)
         {
-            MatrixSlot = matrixSlot;
+            AppliedKeyCount = appliedKeyCount;
             CandidateReportPath = candidateReportPath;
         }
 
-        public int MatrixSlot { get; private set; }
+        public int AppliedKeyCount { get; private set; }
         public string CandidateReportPath { get; private set; }
     }
 
@@ -61,11 +61,9 @@ namespace PulseDrive.Core.Devices.Aula
             _candidateDirectory = candidateDirectory;
         }
 
-        public async Task<F87ProWiredKeyAssignmentResult> ApplySingleKeyAsync(
+        public async Task<F87ProWiredKeyAssignmentResult> ApplyDraftAsync(
             HidEndpoint endpoint,
-            F87KeyAssignmentLayer layer,
-            int keyNumber,
-            F87KeyAssignment assignment,
+            F87KeyAssignmentDraft draft,
             TimeSpan timeout,
             CancellationToken cancellationToken)
         {
@@ -74,22 +72,10 @@ namespace PulseDrive.Core.Devices.Aula
             {
                 throw new ArgumentOutOfRangeException("timeout");
             }
-            if (layer != F87KeyAssignmentLayer.Key)
-            {
-                throw new NotSupportedException(
-                    "Only a factory-template-based KEY layer candidate is supported.");
-            }
-            if (!F87ProWiredKeyAssignmentCodec.CanApply(keyNumber, assignment))
-            {
-                throw new NotSupportedException(
-                    "Only supported basic keys on unlocked physical keys can be written.");
-            }
-
-            byte[] report = F87ProWiredKeyAssignmentCodec.Apply(
-                F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport(),
-                layer,
-                keyNumber,
-                assignment);
+            int appliedKeyCount;
+            byte[] report = F87ProWiredKeyAssignmentCodec.CreateDraftReport(
+                draft,
+                out appliedKeyCount);
             string candidatePath = SaveCandidateReport(report);
             try
             {
@@ -117,7 +103,7 @@ namespace PulseDrive.Core.Devices.Aula
             }
 
             return new F87ProWiredKeyAssignmentResult(
-                F87ProWiredKeyAssignmentCodec.GetMatrixSlot(keyNumber),
+                appliedKeyCount,
                 candidatePath);
         }
 

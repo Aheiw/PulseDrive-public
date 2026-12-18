@@ -112,7 +112,7 @@ namespace PulseDrive.App
             });
             heading.Children.Add(new TextBlock
             {
-                Text = "离线编辑 KEY / FN1；本机自动保存，不会写入键盘",
+                Text = "编辑 KEY / FN1 离线草稿；有线 KEY 层发送需单独确认",
                 FontSize = 12,
                 Foreground = MutedBrush,
                 Margin = new Thickness(0, 3, 0, 0)
@@ -240,7 +240,7 @@ namespace PulseDrive.App
             description.Children.Add(_official);
             TextBlock boundary = new TextBlock
             {
-                Text = "有线 KEY 层改单键使用社区抓包的 520 字节候选报文与工厂基线模板；每次会重写整层，未读取键盘当前映射，也没有设备 ACK、读回或回滚。可能覆盖原有自定义键位。仅支持普通键值；FN1、无线、宏、鼠标、多媒体和 FN2 / Tap 不写入。目标键盘尚未连接验证。",
+                Text = "有线 KEY 层发送会把草稿里所有可编码的普通键值合成一份 520 字节整层报文；其余官方基线值沿用社区工厂模板。整层会覆盖键盘当前映射，未读取设备现状，也没有设备 ACK、读回或回滚；无法编码的宏、组合键、鼠标、多媒体或非基线原始值会阻止发送。仅 KEY 有线候选开放；目标键盘尚未连接验证。",
                 FontSize = 12,
                 Foreground = WarningBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -260,8 +260,8 @@ namespace PulseDrive.App
             apply.Click += delegate { ApplyAssignment(); };
             assignmentActions.Children.Add(apply);
             _writeDeviceButton = Button(
-                "发送 KEY 层候选报文",
-                "按抓包模板重写整个 KEY 层；没有设备读回或回滚");
+                "发送 KEY 草稿层",
+                "发送当前草稿中所有可编码普通键值；会重写整个 KEY 层");
             _writeDeviceButton.Margin = new Thickness(8, 0, 0, 0);
             _writeDeviceButton.Click += async delegate
             {
@@ -485,14 +485,17 @@ namespace PulseDrive.App
                 return;
             }
 
-            F87KeyAssignment assignment = _draft.Get(
-                layer.Layer,
-                key.Key.KeyNumber);
-            if (!F87ProWiredKeyAssignmentCodec.CanApply(
-                key.Key.KeyNumber,
-                assignment))
+            int appliedKeyCount;
+            try
             {
-                _status.Text = "当前指派不支持写入；仅支持普通键值或清空，且 F1–F12 / Fn 保持锁定。";
+                F87ProWiredKeyAssignmentCodec.CreateDraftReport(
+                    _draft,
+                    out appliedKeyCount);
+            }
+            catch (NotSupportedException error)
+            {
+                _status.Text = "草稿层包含当前协议不能编码的项目，未发送：" +
+                    error.Message;
                 _status.Foreground = WarningBrush;
                 return;
             }
@@ -502,9 +505,9 @@ namespace PulseDrive.App
                 : "FN1 层";
             MessageBoxResult confirmation = MessageBox.Show(
                 this,
-                "即将通过 USB 有线候选通道发送 " + layerName + " 的 K" +
-                    key.Key.KeyNumber.ToString(CultureInfo.InvariantCulture) +
-                    "（" + key.Key.Label + "）。报文基于社区逆向抓包和工厂 KEY 层模板，不是 AULA 厂商确认，也尚未在本机真机验证。它会重写整个 KEY 层：除所选键外，其余映射来自工厂模板，可能覆盖键盘上已有自定义键位。程序不会读取设备当前映射；保存的 .bin 是待发送报文，不是设备备份。SET_REPORT 成功只表示 Windows HID 调用返回成功，不代表键盘已应用；没有设备 ACK、读回或回滚。继续？",
+                "即将通过 USB 有线候选通道发送 " + layerName + " 草稿中的 " +
+                    appliedKeyCount.ToString(CultureInfo.InvariantCulture) +
+                    " 个可编码键位。协议来自社区逆向抓包和工厂 KEY 层模板，并非 AULA 厂商确认或本机真机验证。报文会重写整个 KEY 层；未在草稿中编码的其他映射将回到模板值，可能覆盖键盘上已有自定义键位。程序不会读取设备当前映射；保存的 .bin 是待发送报文，不是设备备份。SET_REPORT 成功只表示 Windows HID 调用返回成功，不代表键盘已应用；没有设备 ACK、读回或回滚。继续？",
                 "确认发送有线 KEY 层报文",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
@@ -520,17 +523,15 @@ namespace PulseDrive.App
             try
             {
                 F87ProWiredKeyAssignmentResult result =
-                    await _wiredAssignmentService.ApplySingleKeyAsync(
+                    await _wiredAssignmentService.ApplyDraftAsync(
                         _wiredEndpoint,
-                        layer.Layer,
-                        key.Key.KeyNumber,
-                        assignment,
+                        _draft,
                         TimeSpan.FromSeconds(8),
                         CancellationToken.None);
                 _status.Text =
-                    "Windows HID 已接受 SET_REPORT 调用；键盘是否应用未验证。矩阵槽 " +
-                        result.MatrixSlot.ToString(CultureInfo.InvariantCulture) +
-                        "。候选报文：" + result.CandidateReportPath;
+                    "Windows HID 已接受 SET_REPORT 调用；键盘是否应用未验证。候选报文含 " +
+                        result.AppliedKeyCount.ToString(CultureInfo.InvariantCulture) +
+                        " 个草稿键位。候选报文：" + result.CandidateReportPath;
                 _status.Foreground = WarningBrush;
             }
             catch (F87ProWiredKeyAssignmentException error)
@@ -957,6 +958,20 @@ namespace PulseDrive.App
                     supported = false;
                 }
             }
+            if (_draft != null)
+            {
+                try
+                {
+                    int appliedKeyCount;
+                    F87ProWiredKeyAssignmentCodec.CreateDraftReport(
+                        _draft,
+                        out appliedKeyCount);
+                    supported = true;
+                }
+                catch (NotSupportedException)
+                {
+                }
+            }
 
             _writeDeviceButton.IsEnabled =
                 _wiredEndpoint != null &&
@@ -970,7 +985,7 @@ namespace PulseDrive.App
                 : layer != null && layer.Layer != F87KeyAssignmentLayer.Key
                     ? "FN1 没有匹配的可靠模板，设备写入保持禁用"
                     : supported
-                        ? "发送一条基于工厂模板的 520 字节 KEY 层报文；整层其他映射会回到模板值，设备应用未验证"
+                        ? "发送当前草稿中的所有可编码普通键值；整层报文仍以工厂模板为基线，设备应用未验证"
                         : "仅支持普通键值或清空；F1–F12、Fn 以及宏/鼠标/多媒体不开放";
         }
 

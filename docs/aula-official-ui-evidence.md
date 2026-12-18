@@ -78,6 +78,6 @@
 
 ## 工程实现边界
 
-F87 键位映射仍未由官方协议确认。PulseDrive 现提供一个受限的有线 KEY 层单键 SET_REPORT 候选：以社区抓包的工厂模板为整层基线，不读取设备现状；它可能覆盖设备自定义映射，且没有 ACK、读回或回滚。FN1、宏绑定、无线键位、灯效、RGB 和固件写入仍待协议与目标硬件验证。
+F87 键位映射仍未由官方协议确认。PulseDrive 现提供一个受限的有线 KEY 层整层 SET_REPORT 候选：把草稿中的普通键值合并到社区抓包工厂模板上，不读取设备现状；未表达的键位会沿用模板值，可能覆盖设备自定义映射。无法编码的非基线原始值、宏、组合键、鼠标或多媒体映射会阻止发送。此功能没有 ACK、读回或回滚。FN1、宏绑定、无线键位、灯效、RGB 和固件写入仍待协议与目标硬件验证。
 
 PulseDrive 已加入通用 Windows HID Feature Report 传输接口；它按枚举到的 Feature 报告长度处理包含 Report ID 的整帧，并与同设备路径的 Input/Output 交换串行化。微软文档说明 [HidD_GetFeature](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_getfeature) 与 [HidD_SetFeature](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_setfeature) 的缓冲区首字节是 Report ID，长度需容纳整个 Feature Report。PulseDrive 另实现了社区逆向候选的有线读取入口和上述 KEY 层候选写入入口；二者均非官方命令映射，也不代表目标键盘真机已验证。
