@@ -45,6 +45,7 @@ namespace PulseDrive.App
         private readonly F87MacroLibrary _macroLibrary;
         private IList<F87MacroLibraryEntry> _macroEntries =
             new List<F87MacroLibraryEntry>();
+        private string _macroLibraryLoadError;
         private readonly F87KeyAssignmentDraftStore _draftStore;
         private readonly F87KeyAssignmentProfileLibrary _profileLibrary;
         private readonly F87ProWiredKeyAssignmentService _wiredAssignmentService;
@@ -1721,21 +1722,26 @@ namespace PulseDrive.App
             if (_autosaveLoadFailed)
             {
                 _hasUnsavedDraftChanges = true;
+                UpdateMacroReferencePreview();
                 return false;
             }
 
+            bool saved;
             try
             {
                 _draftStore.Save(_draft);
                 _hasUnsavedDraftChanges = false;
-                return true;
+                saved = true;
             }
             catch (Exception error)
             {
                 _hasUnsavedDraftChanges = true;
                 _autosaveLoadError = error.Message;
-                return false;
+                saved = false;
             }
+
+            UpdateMacroReferencePreview();
+            return saved;
         }
 
         private void OnClosing(object sender, CancelEventArgs eventArgs)
@@ -1942,10 +1948,12 @@ namespace PulseDrive.App
         private void RefreshMacroChoices(string selectedName)
         {
             _updatingMacroValue = true;
+            _macroValue.IsEnabled = false;
             try
             {
                 _macroValue.Items.Clear();
                 _macroEntries = _macroLibrary.List();
+                _macroLibraryLoadError = null;
                 HashSet<string> seen = new HashSet<string>(
                     StringComparer.OrdinalIgnoreCase);
                 HashSet<string> duplicates = new HashSet<string>(
@@ -1988,17 +1996,21 @@ namespace PulseDrive.App
                         break;
                     }
                 }
-
+                _macroValue.IsEnabled = true;
             }
             catch (IOException error)
             {
-                SetMacroReferenceStatus("读取本机宏库失败：" + error.Message);
-                return;
+                _macroEntries = null;
+                _macroLibraryLoadError = error.Message;
+                _macroValue.Items.Clear();
+                _macroValue.SelectedIndex = -1;
             }
             catch (UnauthorizedAccessException error)
             {
-                SetMacroReferenceStatus("读取本机宏库失败：" + error.Message);
-                return;
+                _macroEntries = null;
+                _macroLibraryLoadError = error.Message;
+                _macroValue.Items.Clear();
+                _macroValue.SelectedIndex = -1;
             }
             finally
             {
@@ -2051,6 +2063,12 @@ namespace PulseDrive.App
                 SetMacroReferenceStatus("先选择一个或多个键位。");
                 return;
             }
+            if (_macroLibraryLoadError != null)
+            {
+                SetMacroReferenceStatus(
+                    "读取本机宏库失败：" + _macroLibraryLoadError);
+                return;
+            }
 
             string pendingMacroName = _hasPendingAssignmentEdits
                 ? _pendingMacroReferenceName
@@ -2075,6 +2093,9 @@ namespace PulseDrive.App
                     return;
                 case F87MacroReferencePreviewState.NoReference:
                     SetMacroReferenceStatus("请选择宏库中的有效且名称唯一的宏。");
+                    return;
+                case F87MacroReferencePreviewState.LibraryUnavailable:
+                    SetMacroReferenceStatus("本机宏库当前不可用，不能预览宏详情。");
                     return;
                 case F87MacroReferencePreviewState.Missing:
                     SetMacroReferenceStatus(String.Format(

@@ -8,6 +8,7 @@ namespace PulseDrive.Core.Profiles
         NotMacro,
         MixedSelection,
         NoReference,
+        LibraryUnavailable,
         Missing,
         Ambiguous,
         Resolved
@@ -56,13 +57,24 @@ namespace PulseDrive.Core.Profiles
             {
                 throw new ArgumentNullException("keyNumbers");
             }
-            if (macroEntries == null)
-            {
-                throw new ArgumentNullException("macroEntries");
-            }
-
             F87KeyAssignment commonAssignment =
                 draft.GetCommonAssignment(layer, keyNumbers);
+            if (macroEntries == null)
+            {
+                return new F87MacroReferencePreview(
+                    F87MacroReferencePreviewState.LibraryUnavailable,
+                    pendingMacroName ??
+                        (commonAssignment != null &&
+                         commonAssignment.Kind == F87KeyAssignmentKind.Macro
+                            ? commonAssignment.Value
+                            : null),
+                    null,
+                    keyNumbers.Count,
+                    0,
+                    0,
+                    !String.IsNullOrWhiteSpace(pendingMacroName));
+            }
+
             string macroName = pendingMacroName;
             bool isPending = !String.IsNullOrWhiteSpace(pendingMacroName);
             if (!isPending)

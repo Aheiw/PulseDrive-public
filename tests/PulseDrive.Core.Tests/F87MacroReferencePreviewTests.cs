@@ -163,11 +163,22 @@ namespace PulseDrive.Core.Tests
                         new int[] { 1 },
                         library.List(),
                         "Missing");
+                F87MacroReferencePreview unavailable =
+                    F87MacroReferencePreview.Resolve(
+                        draft,
+                        F87KeyAssignmentLayer.Key,
+                        new int[] { 1 },
+                        null,
+                        null);
                 assert(
                     notMacro.State == F87MacroReferencePreviewState.NotMacro &&
                     missing.State == F87MacroReferencePreviewState.Missing &&
-                    missing.Macro == null,
-                    "Non-macro assignments and absent macro names are reported without inventing details.");
+                    missing.Macro == null &&
+                    unavailable.State ==
+                        F87MacroReferencePreviewState.LibraryUnavailable &&
+                    unavailable.Macro == null &&
+                    unavailable.MacroName == "Office",
+                    "Non-macro, missing, and unavailable-library states never invent macro details.");
 
                 string corruptPath = Path.Combine(root, "corrupt.pdm");
                 File.WriteAllText(corruptPath, "not a macro");
