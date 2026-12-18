@@ -8,5 +8,5 @@ Updated: 2026-12-18
 - The `.bin` saved by this path is the outgoing candidate report, not a device backup. The candidate has no device ACK, GET-based backup, readback, or rollback. FN1, wireless, macros, mouse/media outputs, FN2/Tap, and firmware are not enabled by this path.
 - Local `cmd.exe /d /c build.cmd` passed 7,319 assertions, including the pinned template SHA-256, multi-key draft report bytes, key usage encoding, and unsupported-value gates. These are offline/fake-transport tests only.
 - Hardware status: current PnP check found no `258A:010C` F87 wired keyboard. No F87 HID write or response was observed; real-device application is unverified.
-- Cloud status: `Windows checks` run `50280552836` is green for `83d960746da9f32e8ee81c0fc43f92263e7537bf` and uploaded artifact `PulseDrive-Windows-83d960746da9f32e8ee81c0fc43f92263e7537bf` (293,257 bytes). This worktree has newer unpushed multi-key draft changes; run same-SHA CI after the next commit. CI checks compilation and offline assertions only.
-- Next: push and run same-SHA CI for the multi-key draft candidate; hardware validation still requires the target F87 Pro wired device.
+- Cloud status: `Windows checks` run `50283719057` is green for `24f1e555c5e3ef6d4d94b174cb60de68ff52f3cb` and uploaded artifact `PulseDrive-Windows-24f1e555c5e3ef6d4d94b174cb60de68ff52f3cb` (293,778 bytes). CI checks compilation and offline assertions only.
+- Next: hardware validation still requires the target F87 Pro wired device; do not treat the green CI run as device ACK or key-effect proof.
