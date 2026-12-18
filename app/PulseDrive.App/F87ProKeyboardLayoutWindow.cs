@@ -25,8 +25,10 @@ namespace PulseDrive.App
         private readonly F87ProKeyboardLayout _layout;
         private readonly Dictionary<int, Button> _keyButtons = new Dictionary<int, Button>();
         private readonly Dictionary<int, Button> _fn1Buttons = new Dictionary<int, Button>();
-        private readonly HashSet<int> _selectedKeyNumbers = new HashSet<int> { 1 };
+        private readonly HashSet<int> _selectedKeyNumbers =
+            new HashSet<int>();
         private readonly TextBlock _selectionDetails;
+        private readonly Button _confirmSelectionButton;
         private Canvas _dragBoard;
         private Rectangle _selectionRectangle;
         private Point _dragStart;
@@ -34,10 +36,37 @@ namespace PulseDrive.App
         private bool _dragExceededClickThreshold;
 
         public F87ProKeyboardLayoutWindow()
+            : this(false, null)
+        {
+        }
+
+        internal F87ProKeyboardLayoutWindow(bool selectionOnly)
+            : this(selectionOnly, null)
+        {
+        }
+
+        internal F87ProKeyboardLayoutWindow(
+            bool selectionOnly,
+            IEnumerable<int> initialSelection)
         {
             _layout = F87ProKeyboardLayout.Official;
+            if (initialSelection != null)
+            {
+                foreach (int keyNumber in initialSelection)
+                {
+                    if (keyNumber >= 1 &&
+                        keyNumber <= F87ProKeyboardLayout.OfficialKeyCount)
+                    {
+                        _selectedKeyNumbers.Add(keyNumber);
+                    }
+                }
+            }
+            else if (!selectionOnly)
+            {
+                _selectedKeyNumbers.Add(1);
+            }
 
-            Title = "F87 Pro 键位布局";
+            Title = selectionOnly ? "选择 F87 Pro 实体键" : "F87 Pro 键位布局";
             Width = 980;
             Height = 520;
             MinWidth = 820;
@@ -59,7 +88,9 @@ namespace PulseDrive.App
             heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             TextBlock title = new TextBlock
             {
-                Text = "F87 Pro 键位布局",
+                Text = selectionOnly
+                    ? "选择要批量编辑的实体键"
+                    : "F87 Pro 键位布局",
                 FontSize = 20,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = TextBrush,
@@ -116,19 +147,62 @@ namespace PulseDrive.App
             Grid.SetRow(detailsViewport, 2);
             root.Children.Add(detailsViewport);
 
-            TextBlock footer = new TextBlock
+            Grid footer = new Grid();
+            footer.ColumnDefinitions.Add(
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footer.ColumnDefinitions.Add(
+                new ColumnDefinition { Width = GridLength.Auto });
+            TextBlock footerText = new TextBlock
             {
-                Text = "静态默认布局，不代表设备当前设置；FN1 未列出项的行为未确认。",
+                Text = selectionOnly
+                    ? "多选只决定本机草稿编辑范围；不代表设备当前配置，也不会写入键盘。"
+                    : "静态默认布局，不代表设备当前设置；FN1 未列出项的行为未确认。",
                 FontSize = 11,
                 Foreground = MutedBrush,
                 TextWrapping = TextWrapping.Wrap
             };
+            footer.Children.Add(footerText);
+            _confirmSelectionButton = selectionOnly
+                ? new Button
+                {
+                    Content = "使用所选按键",
+                    IsDefault = true,
+                    MinWidth = 130,
+                    MinHeight = 34,
+                    Margin = new Thickness(12, 0, 0, 0),
+                    Padding = new Thickness(10, 6, 10, 6),
+                    Background = SelectedBorderBrush,
+                    Foreground = Brushes.White
+                }
+                : null;
+            if (_confirmSelectionButton != null)
+            {
+                _confirmSelectionButton.Click += delegate
+                {
+                    if (_selectedKeyNumbers.Count > 0)
+                    {
+                        DialogResult = true;
+                    }
+                };
+                Grid.SetColumn(_confirmSelectionButton, 1);
+                footer.Children.Add(_confirmSelectionButton);
+            }
             Grid.SetRow(footer, 3);
             root.Children.Add(footer);
 
             layers.SelectionChanged += delegate { CancelActiveDrag(); };
             Closed += delegate { CancelActiveDrag(); };
             UpdateSelection();
+        }
+
+        internal IList<int> SelectedKeyNumbers
+        {
+            get
+            {
+                List<int> selected = new List<int>(_selectedKeyNumbers);
+                selected.Sort();
+                return selected.AsReadOnly();
+            }
         }
 
         private TabItem CreateLayerTab(string header, bool fn1)
@@ -347,6 +421,13 @@ namespace PulseDrive.App
 
             UpdateButtonSelection(_keyButtons);
             UpdateButtonSelection(_fn1Buttons);
+            if (_confirmSelectionButton != null)
+            {
+                _confirmSelectionButton.Content = String.Format(
+                    "使用所选按键 ({0})",
+                    selected.Count);
+                _confirmSelectionButton.IsEnabled = selected.Count > 0;
+            }
         }
 
         private void UpdateButtonSelection(IDictionary<int, Button> buttons)

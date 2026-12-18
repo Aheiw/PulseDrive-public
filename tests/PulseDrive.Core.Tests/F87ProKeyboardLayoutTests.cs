@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using PulseDrive.Core.Devices.Aula;
+using PulseDrive.Core.Profiles;
 using PulseDrive.Core.Protocols.Aula;
 
 namespace PulseDrive.Core.Tests
@@ -118,6 +119,26 @@ namespace PulseDrive.Core.Tests
                 forwardSelection[0].KeyNumber == 1 &&
                 forwardSelection[1].KeyNumber == 14,
                 "F87 box selection includes partially intersected keys in K order.");
+            F87KeyAssignmentDraft layoutDraft =
+                F87KeyAssignmentDraft.CreateOfficialBaseline();
+            List<int> selectedKeyNumbers = new List<int>();
+            foreach (F87ProKeyboardLayoutKey selectedKey in forwardSelection)
+            {
+                selectedKeyNumbers.Add(selectedKey.KeyNumber);
+            }
+            F87KeyAssignment selectedAssignment = new F87KeyAssignment(
+                F87KeyAssignmentKind.KeyboardKey,
+                "Escape");
+            layoutDraft.SetMany(
+                F87KeyAssignmentLayer.Key,
+                selectedKeyNumbers,
+                selectedAssignment);
+            assert(
+                layoutDraft.Get(F87KeyAssignmentLayer.Key, 1) == selectedAssignment &&
+                layoutDraft.Get(F87KeyAssignmentLayer.Key, 14) == selectedAssignment &&
+                layoutDraft.Get(F87KeyAssignmentLayer.Key, 2).Kind ==
+                    F87KeyAssignmentKind.OfficialRaw,
+                "F87 layout box selection can batch-assign exactly its intersected physical keys.");
 
             IList<F87ProKeyboardLayoutKey> reverseSelection =
                 F87ProKeyboardLayoutSelection.SelectIntersecting(layout, 50, 60, 40, 44);

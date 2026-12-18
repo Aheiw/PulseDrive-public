@@ -74,6 +74,102 @@ namespace PulseDrive.Core.Tests
                 baseline.Get(F87KeyAssignmentLayer.Key, 3).Value == "Office",
                 "F87 assignment edits update only the selected layer and key.");
 
+            F87KeyAssignmentDraft batchDraft =
+                F87KeyAssignmentDraft.CreateOfficialBaseline();
+            F87KeyAssignment repeatedAssignment = new F87KeyAssignment(
+                F87KeyAssignmentKind.KeyboardKey,
+                "Escape");
+            batchDraft.SetMany(
+                F87KeyAssignmentLayer.Key,
+                new int[] { 5, 3 },
+                repeatedAssignment);
+            assert(
+                batchDraft.Get(F87KeyAssignmentLayer.Key, 3) == repeatedAssignment &&
+                batchDraft.Get(F87KeyAssignmentLayer.Key, 5) == repeatedAssignment &&
+                batchDraft.Get(F87KeyAssignmentLayer.Key, 4).Kind ==
+                    F87KeyAssignmentKind.OfficialRaw,
+                "F87 multi-key assignment changes only the selected KEY entries.");
+            batchDraft.SetMany(
+                F87KeyAssignmentLayer.Fn1,
+                new int[] { 3, 5 },
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Unassigned,
+                    null));
+            assert(
+                batchDraft.Get(F87KeyAssignmentLayer.Fn1, 3).IsUnassigned &&
+                batchDraft.Get(F87KeyAssignmentLayer.Fn1, 5).IsUnassigned &&
+                batchDraft.Get(F87KeyAssignmentLayer.Key, 3) == repeatedAssignment,
+                "F87 multi-key assignment targets only the selected layer.");
+
+            F87KeyAssignment unchangedAssignment =
+                batchDraft.Get(F87KeyAssignmentLayer.Key, 8);
+            bool invalidBatchRejected = false;
+            try
+            {
+                batchDraft.SetMany(
+                    F87KeyAssignmentLayer.Key,
+                    new int[] { 8, 88 },
+                    repeatedAssignment);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                invalidBatchRejected = true;
+            }
+            assert(
+                invalidBatchRejected &&
+                batchDraft.Get(F87KeyAssignmentLayer.Key, 8) == unchangedAssignment,
+                "F87 invalid multi-key selection is rejected before any assignment changes.");
+
+            bool duplicateBatchRejected = false;
+            try
+            {
+                batchDraft.SetMany(
+                    F87KeyAssignmentLayer.Key,
+                    new int[] { 8, 8 },
+                    repeatedAssignment);
+            }
+            catch (ArgumentException)
+            {
+                duplicateBatchRejected = true;
+            }
+            assert(
+                duplicateBatchRejected,
+                "F87 multi-key assignment rejects duplicate key numbers.");
+
+            F87KeyAssignment unchangedAfterEmptyBatch =
+                batchDraft.Get(F87KeyAssignmentLayer.Key, 3);
+            bool emptyBatchRejected = false;
+            try
+            {
+                batchDraft.SetMany(
+                    F87KeyAssignmentLayer.Key,
+                    new int[0],
+                    repeatedAssignment);
+            }
+            catch (ArgumentException)
+            {
+                emptyBatchRejected = true;
+            }
+            assert(
+                emptyBatchRejected &&
+                batchDraft.Get(F87KeyAssignmentLayer.Key, 3) ==
+                    unchangedAfterEmptyBatch,
+                "F87 multi-key assignment rejects an empty selection without changing the draft.");
+
+            string batchJson = F87KeyAssignmentDraftCodec.Serialize(batchDraft);
+            F87KeyAssignmentDraft batchRoundTrip =
+                F87KeyAssignmentDraftCodec.Deserialize(batchJson);
+            assert(
+                batchRoundTrip.Get(F87KeyAssignmentLayer.Key, 3).Equals(
+                    repeatedAssignment) &&
+                batchRoundTrip.Get(F87KeyAssignmentLayer.Key, 5).Equals(
+                    repeatedAssignment) &&
+                batchRoundTrip.Get(F87KeyAssignmentLayer.Fn1, 3).IsUnassigned &&
+                batchRoundTrip.Get(F87KeyAssignmentLayer.Fn1, 5).IsUnassigned &&
+                batchRoundTrip.Get(F87KeyAssignmentLayer.Key, 4).Kind ==
+                    F87KeyAssignmentKind.OfficialRaw,
+                "F87 multi-key KEY and FN1 draft changes survive JSON export and reload.");
+
             string json = F87KeyAssignmentDraftCodec.Serialize(baseline);
             F87KeyAssignmentDraft roundTrip =
                 F87KeyAssignmentDraftCodec.Deserialize(json);

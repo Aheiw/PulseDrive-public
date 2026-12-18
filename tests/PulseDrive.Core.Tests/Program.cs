@@ -49,6 +49,17 @@ namespace PulseDrive.Core.Tests
                     return 0;
                 }
                 if (Environment.CommandLine.IndexOf(
+                    "--test-f87-key-assignment",
+                    StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    F87ProKeyboardLayoutTests.Run(True);
+                    F87KeyAssignmentDraftTests.Run(True);
+                    Console.WriteLine(
+                        "PASS: {0} F87 key assignment assertions",
+                        _assertions);
+                    return 0;
+                }
+                if (Environment.CommandLine.IndexOf(
                     "--test-f87-macro",
                     StringComparison.OrdinalIgnoreCase) >= 0)
                 {

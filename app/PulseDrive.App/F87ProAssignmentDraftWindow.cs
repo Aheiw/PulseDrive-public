@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
@@ -33,10 +34,14 @@ namespace PulseDrive.App
         private readonly TextBlock _official;
         private readonly TextBlock _status;
         private readonly Button _writeDeviceButton;
+        private readonly Button _applyAssignmentButton;
         private readonly F87MacroLibrary _macroLibrary;
         private readonly F87KeyAssignmentDraftStore _draftStore;
         private readonly F87ProWiredKeyAssignmentService _wiredAssignmentService;
         private readonly HidEndpoint _wiredEndpoint;
+        private readonly HashSet<int> _selectedKeyNumbers =
+            new HashSet<int> { 1 };
+        private List<int> _loadedKeyNumbers = new List<int>();
         private F87KeyAssignmentDraft _draft;
         private F87KeyAssignmentLayer _loadedLayer;
         private int _loadedKeyNumber;
@@ -257,12 +262,20 @@ namespace PulseDrive.App
                 Orientation = Orientation.Horizontal,
                 Margin = new Thickness(8)
             };
-            Button apply = Button("应用到草稿", "校验并更新当前本机草稿");
-            apply.Click += delegate { ApplyAssignment(); };
-            assignmentActions.Children.Add(apply);
+            _applyAssignmentButton = Button(
+                "应用到草稿",
+                "校验后仅更新当前本机 KEY / FN1 草稿");
+            _applyAssignmentButton.Click += delegate { ApplyAssignment(); };
+            assignmentActions.Children.Add(_applyAssignmentButton);
+            Button selectFromLayout = Button(
+                "布局多选",
+                "从官方 F87 键盘布局中点击或框选多个实体键");
+            selectFromLayout.Margin = new Thickness(8, 0, 0, 0);
+            selectFromLayout.Click += delegate { SelectKeysFromLayout(); };
+            assignmentActions.Children.Add(selectFromLayout);
             _writeDeviceButton = Button(
                 "发送 KEY 草稿层",
-                "仅发送 KEY 默认层候选；FN1 设备写入尚未验证");
+                "发送前仍会单独审阅整个 KEY 层；批量选择时禁用");
             _writeDeviceButton.Margin = new Thickness(8, 0, 0, 0);
             _writeDeviceButton.Click += async delegate
             {
@@ -333,6 +346,13 @@ namespace PulseDrive.App
             _loading = true;
             try
             {
+                List<int> selectedKeyNumbers = GetSelectedKeyNumbers();
+                if (selectedKeyNumbers.Count == 0)
+                {
+                    selectedKeyNumbers.Add(key.Key.KeyNumber);
+                    _selectedKeyNumbers.Add(key.Key.KeyNumber);
+                }
+                _loadedKeyNumbers = selectedKeyNumbers;
                 _name.Text = _draft.Name;
                 F87KeyAssignment assignment = _draft.Get(layer.Layer, key.Key.KeyNumber);
                 SelectKind(assignment.Kind);
@@ -346,12 +366,21 @@ namespace PulseDrive.App
                     key.Key.LedIndex,
                     key.Key.OfficialCode,
                     key.Key.HasFn1Mapping ? key.Key.Fn1RawValue : "未列出");
+                if (selectedKeyNumbers.Count > 1)
+                {
+                    _official.Text += String.Format(
+                        CultureInfo.InvariantCulture,
+                        "\n本机草稿编辑范围（{0} 键）：{1}\n当前指派值取自 K{2}；应用时会覆盖该范围内当前层的所有键。",
+                        selectedKeyNumbers.Count,
+                        DescribeKeyNumbers(selectedKeyNumbers),
+                        key.Key.KeyNumber);
+                }
                 _status.Text = String.Format(
                     CultureInfo.InvariantCulture,
-                    "当前草稿：{0} · {1} K{2}",
+                    "当前草稿：{0} · {1} · {2}",
                     _draft.Name,
                     layer.Name,
-                    key.Key.KeyNumber);
+                    DescribeSelectedKeyNumbers(selectedKeyNumbers));
                 _loadedLayer = layer.Layer;
                 _loadedKeyNumber = key.Key.KeyNumber;
                 _hasPendingAssignmentEdits = false;
@@ -361,6 +390,7 @@ namespace PulseDrive.App
                 _loading = false;
             }
             UpdateValueHint();
+            UpdateApplyAssignmentButton();
             UpdateDeviceWriteButton();
         }
 
@@ -384,42 +414,71 @@ namespace PulseDrive.App
                 LoadSelectedAssignment();
                 return;
             }
+            bool keyChanged = Object.ReferenceEquals(sender, _key);
             if (layer.Layer == _loadedLayer &&
-                key.Key.KeyNumber == _loadedKeyNumber)
+                key.Key.KeyNumber == _loadedKeyNumber &&
+                !keyChanged)
             {
                 return;
             }
 
-            if (_hasPendingAssignmentEdits)
+            if (!ResolvePendingAssignmentEdits())
             {
-                MessageBoxResult choice = MessageBox.Show(
-                    this,
-                    "当前键位有未应用的编辑。选择“是”先应用后切换，“否”丢弃编辑并切换，“取消”留在当前键位。",
-                    "未应用的键位编辑",
-                    MessageBoxButton.YesNoCancel,
-                    MessageBoxImage.Warning);
-                if (choice == MessageBoxResult.Cancel)
-                {
-                    RestoreLoadedSelection();
-                    return;
-                }
-                if (choice == MessageBoxResult.Yes &&
-                    !TryApplyAssignment(_loadedLayer, _loadedKeyNumber))
-                {
-                    RestoreLoadedSelection();
-                    return;
-                }
-                if (choice == MessageBoxResult.No)
-                {
-                    _hasPendingAssignmentEdits = false;
-                }
+                return;
+            }
+
+            if (keyChanged)
+            {
+                _selectedKeyNumbers.Clear();
+                _selectedKeyNumbers.Add(key.Key.KeyNumber);
             }
 
             LoadSelectedAssignment();
         }
 
+        private bool ResolvePendingAssignmentEdits()
+        {
+            if (!_hasPendingAssignmentEdits)
+            {
+                return true;
+            }
+
+            MessageBoxResult choice = MessageBox.Show(
+                this,
+                String.Format(
+                    CultureInfo.InvariantCulture,
+                    "当前编辑会应用到 {0}。选择“是”先应用后切换，“否”丢弃编辑并切换，“取消”留在当前选择。",
+                    DescribeSelectedKeyNumbers(_loadedKeyNumbers)),
+                "未应用的键位编辑",
+                MessageBoxButton.YesNoCancel,
+                MessageBoxImage.Warning);
+            if (choice == MessageBoxResult.Cancel)
+            {
+                RestoreLoadedSelection();
+                return false;
+            }
+            if (choice == MessageBoxResult.Yes)
+            {
+                if (!TryApplyAssignment(_loadedLayer, _loadedKeyNumbers))
+                {
+                    RestoreLoadedSelection();
+                    return false;
+                }
+                return true;
+            }
+
+            _hasPendingAssignmentEdits = false;
+            return true;
+        }
+
         private void RestoreLoadedSelection()
         {
+            _selectedKeyNumbers.Clear();
+            foreach (int keyNumber in _loadedKeyNumbers)
+            {
+                _selectedKeyNumbers.Add(keyNumber);
+            }
+
             _loading = true;
             try
             {
@@ -440,6 +499,8 @@ namespace PulseDrive.App
             {
                 _loading = false;
             }
+            UpdateApplyAssignmentButton();
+            UpdateDeviceWriteButton();
         }
 
         private void MarkAssignmentPending()
@@ -450,8 +511,12 @@ namespace PulseDrive.App
             }
 
             _hasPendingAssignmentEdits = true;
-            _status.Text = "有未应用的键位或名称编辑；切换键位时可选择应用、丢弃或取消。";
+            _status.Text = String.Format(
+                CultureInfo.InvariantCulture,
+                "有未应用编辑；应用范围：{0}。切换时可选择应用、丢弃或取消。",
+                DescribeSelectedKeyNumbers(GetSelectedKeyNumbers()));
             _status.Foreground = WarningBrush;
+            UpdateApplyAssignmentButton();
             UpdateDeviceWriteButton();
         }
 
@@ -459,6 +524,12 @@ namespace PulseDrive.App
         {
             LayerOption layer = _layer.SelectedItem as LayerOption;
             KeyOption key = _key.SelectedItem as KeyOption;
+            if (_selectedKeyNumbers.Count != 1)
+            {
+                _status.Text = "多键范围仅用于本机草稿；设备写入只允许单键审阅。";
+                _status.Foreground = WarningBrush;
+                return;
+            }
             if (_wiredEndpoint == null ||
                 _wiredAssignmentService == null ||
                 layer == null ||
@@ -475,7 +546,7 @@ namespace PulseDrive.App
                 return;
             }
             if (_hasPendingAssignmentEdits &&
-                !TryApplyAssignment(layer.Layer, key.Key.KeyNumber))
+                !TryApplyAssignment(layer.Layer, GetSelectedKeyNumbers()))
             {
                 return;
             }
@@ -581,15 +652,23 @@ namespace PulseDrive.App
                 return;
             }
 
-            TryApplyAssignment(layer.Layer, key.Key.KeyNumber);
+            TryApplyAssignment(layer.Layer, GetSelectedKeyNumbers());
         }
 
         private bool TryApplyAssignment(
             F87KeyAssignmentLayer layer,
-            int keyNumber)
+            IEnumerable<int> keyNumbers)
         {
             try
             {
+                List<int> targets = new List<int>(keyNumbers);
+                if (targets.Count == 0)
+                {
+                    _status.Text = "未选择键位，草稿未更改。";
+                    _status.Foreground = WarningBrush;
+                    return false;
+                }
+
                 KindOption kind = _kind.SelectedItem as KindOption;
                 if (kind == null)
                 {
@@ -618,19 +697,20 @@ namespace PulseDrive.App
                     ? _draft.Name
                     : _name.Text.Trim();
                 F87KeyAssignmentDraft updatedDraft = _draft.Rename(name);
-                updatedDraft.Set(layer, keyNumber, assignment);
+                updatedDraft.SetMany(layer, targets, assignment);
                 _draft = updatedDraft;
                 _hasPendingAssignmentEdits = false;
                 bool saved = SaveAutosavedDraft();
                 _status.Text = saved
                     ? String.Format(
                         CultureInfo.InvariantCulture,
-                        "已更新并自动保存本机草稿：{0} · {1} K{2}",
+                        "已更新并自动保存本机草稿：{0} · {1} · {2}",
                         _draft.Name,
                         layer == F87KeyAssignmentLayer.Key ? "KEY" : "FN1",
-                        keyNumber)
+                        DescribeSelectedKeyNumbers(targets))
                     : "草稿已更新，但自动保存失败；请先导出草稿再关闭。";
                 _status.Foreground = saved ? AccentBrush : WarningBrush;
+                UpdateApplyAssignmentButton();
                 return true;
             }
             catch (ArgumentException error)
@@ -651,6 +731,144 @@ namespace PulseDrive.App
                 _status.Foreground = WarningBrush;
                 return false;
             }
+        }
+
+        private void SelectKeysFromLayout()
+        {
+            F87ProKeyboardLayoutWindow picker =
+                new F87ProKeyboardLayoutWindow(
+                    true,
+                    GetSelectedKeyNumbers())
+                {
+                    Owner = this
+                };
+            if (picker.ShowDialog() != true)
+            {
+                return;
+            }
+
+            List<int> selectedKeyNumbers =
+                new List<int>(picker.SelectedKeyNumbers);
+            if (selectedKeyNumbers.Count == 0 ||
+                !IsValidSelection(selectedKeyNumbers))
+            {
+                _status.Text = "布局选择无效；当前草稿和选择均未更改。";
+                _status.Foreground = WarningBrush;
+                return;
+            }
+            if (!ResolvePendingAssignmentEdits())
+            {
+                return;
+            }
+
+            _selectedKeyNumbers.Clear();
+            foreach (int keyNumber in selectedKeyNumbers)
+            {
+                _selectedKeyNumbers.Add(keyNumber);
+            }
+            selectedKeyNumbers.Sort();
+
+            _loading = true;
+            try
+            {
+                for (int index = 0; index < _key.Items.Count; index++)
+                {
+                    KeyOption option = _key.Items[index] as KeyOption;
+                    if (option != null &&
+                        option.Key.KeyNumber == selectedKeyNumbers[0])
+                    {
+                        _key.SelectedIndex = index;
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                _loading = false;
+            }
+
+            LoadSelectedAssignment();
+            _status.Text = String.Format(
+                CultureInfo.InvariantCulture,
+                "已选择 {0} 个实体键用于本机草稿：{1}。当前值取自 K{2}；未写入键盘。",
+                selectedKeyNumbers.Count,
+                DescribeKeyNumbers(selectedKeyNumbers),
+                selectedKeyNumbers[0]);
+            _status.Foreground = AccentBrush;
+        }
+
+        private static bool IsValidSelection(IList<int> keyNumbers)
+        {
+            HashSet<int> unique = new HashSet<int>();
+            foreach (int keyNumber in keyNumbers)
+            {
+                if (keyNumber < 1 ||
+                    keyNumber > F87KeyAssignmentDraft.KeyCount ||
+                    !unique.Add(keyNumber))
+                {
+                    return false;
+                }
+            }
+
+            return keyNumbers.Count > 0;
+        }
+
+        private List<int> GetSelectedKeyNumbers()
+        {
+            List<int> keyNumbers = new List<int>(_selectedKeyNumbers);
+            keyNumbers.Sort();
+            return keyNumbers;
+        }
+
+        private static string DescribeSelectedKeyNumbers(
+            IList<int> keyNumbers)
+        {
+            if (keyNumbers == null || keyNumbers.Count == 0)
+            {
+                return "无键位";
+            }
+            return keyNumbers.Count == 1
+                ? "K" + keyNumbers[0].ToString(CultureInfo.InvariantCulture)
+                : keyNumbers.Count.ToString(CultureInfo.InvariantCulture) + " 个键";
+        }
+
+        private static string DescribeKeyNumbers(IList<int> keyNumbers)
+        {
+            StringBuilder description = new StringBuilder();
+            for (int index = 0; index < keyNumbers.Count; index++)
+            {
+                if (index > 0)
+                {
+                    description.Append("、");
+                }
+                description.Append("K");
+                description.Append(keyNumbers[index].ToString(
+                    CultureInfo.InvariantCulture));
+            }
+
+            return description.ToString();
+        }
+
+        private void UpdateApplyAssignmentButton()
+        {
+            if (_applyAssignmentButton == null)
+            {
+                return;
+            }
+
+            List<int> keyNumbers = GetSelectedKeyNumbers();
+            _applyAssignmentButton.Content = keyNumbers.Count > 1
+                ? String.Format(
+                    CultureInfo.InvariantCulture,
+                    "应用到 {0} 键",
+                    keyNumbers.Count)
+                : "应用到草稿";
+            _applyAssignmentButton.ToolTip = keyNumbers.Count > 1
+                ? String.Format(
+                    CultureInfo.InvariantCulture,
+                    "仅将当前编辑值批量保存到本机 {0}；不会写入设备",
+                    DescribeSelectedKeyNumbers(keyNumbers))
+                : "校验后仅更新当前本机 KEY / FN1 草稿";
         }
 
         private void ResetDraft()
@@ -852,7 +1070,10 @@ namespace PulseDrive.App
             {
                 MessageBoxResult choice = MessageBox.Show(
                     this,
-                    "当前键位或名称有未应用编辑。选择“是”应用并自动保存，“否”丢弃本次编辑并关闭，“取消”返回。",
+                    String.Format(
+                        CultureInfo.InvariantCulture,
+                        "当前键位或名称有未应用编辑，应用范围为 {0}。选择“是”应用并自动保存，“否”丢弃本次编辑并关闭，“取消”返回。",
+                        DescribeSelectedKeyNumbers(_loadedKeyNumbers)),
                     "未应用的键位编辑",
                     MessageBoxButton.YesNoCancel,
                     MessageBoxImage.Warning);
@@ -862,7 +1083,7 @@ namespace PulseDrive.App
                     return;
                 }
                 if (choice == MessageBoxResult.Yes &&
-                    !TryApplyAssignment(_loadedLayer, _loadedKeyNumber))
+                    !TryApplyAssignment(_loadedLayer, _loadedKeyNumbers))
                 {
                     eventArgs.Cancel = true;
                     return;
@@ -993,9 +1214,12 @@ namespace PulseDrive.App
                 _wiredAssignmentService != null &&
                 layer != null &&
                 layer.Layer == F87KeyAssignmentLayer.Key &&
+                _selectedKeyNumbers.Count == 1 &&
                 supported &&
                 !_deviceWriteInProgress;
-            _writeDeviceButton.ToolTip = _wiredEndpoint == null
+            _writeDeviceButton.ToolTip = _selectedKeyNumbers.Count != 1
+                ? "多键选择仅用于本机草稿；请单选后再进入设备写入审阅"
+                : _wiredEndpoint == null
                 ? "需要唯一的 258A:010C / FF00:0001 / 520 字节 Feature 接口"
                 : layer != null && layer.Layer == F87KeyAssignmentLayer.Fn1
                     ? "FN1 可离线编辑；设备写入禁用，直到层命令得到验证"

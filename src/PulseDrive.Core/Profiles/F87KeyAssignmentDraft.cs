@@ -250,6 +250,47 @@ namespace PulseDrive.Core.Profiles
             SelectLayer(layer)[ValidateKeyNumber(keyNumber) - 1] = assignment;
         }
 
+        public void SetMany(
+            F87KeyAssignmentLayer layer,
+            IEnumerable<int> keyNumbers,
+            F87KeyAssignment assignment)
+        {
+            if (keyNumbers == null)
+            {
+                throw new ArgumentNullException("keyNumbers");
+            }
+            if (assignment == null)
+            {
+                throw new ArgumentNullException("assignment");
+            }
+
+            List<int> indices = new List<int>();
+            HashSet<int> seen = new HashSet<int>();
+            foreach (int keyNumber in keyNumbers)
+            {
+                int index = ValidateKeyNumber(keyNumber) - 1;
+                if (!seen.Add(index))
+                {
+                    throw new ArgumentException(
+                        "批量键位列表不能包含重复键。",
+                        "keyNumbers");
+                }
+                indices.Add(index);
+            }
+            if (indices.Count == 0)
+            {
+                throw new ArgumentException(
+                    "至少需要选择一个键位。",
+                    "keyNumbers");
+            }
+
+            IList<F87KeyAssignment> assignments = SelectLayer(layer);
+            foreach (int index in indices)
+            {
+                assignments[index] = assignment;
+            }
+        }
+
         public F87KeyAssignmentDraft Rename(string name)
         {
             return new F87KeyAssignmentDraft(name, _keyAssignments, _fn1Assignments);
