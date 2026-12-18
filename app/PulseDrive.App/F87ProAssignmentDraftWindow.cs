@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -10,6 +11,7 @@ using System.Windows.Media;
 using Microsoft.Win32;
 using PulseDrive.Core.Devices.Aula;
 using PulseDrive.Core.Profiles;
+using PulseDrive.Core.Transport;
 
 namespace PulseDrive.App
 {
@@ -30,8 +32,11 @@ namespace PulseDrive.App
         private readonly TextBox _name;
         private readonly TextBlock _official;
         private readonly TextBlock _status;
+        private readonly Button _writeDeviceButton;
         private readonly F87MacroLibrary _macroLibrary;
         private readonly F87KeyAssignmentDraftStore _draftStore;
+        private readonly F87ProWiredKeyAssignmentService _wiredAssignmentService;
+        private readonly HidEndpoint _wiredEndpoint;
         private F87KeyAssignmentDraft _draft;
         private F87KeyAssignmentLayer _loadedLayer;
         private int _loadedKeyNumber;
@@ -42,9 +47,14 @@ namespace PulseDrive.App
         private string _autosaveLoadError;
         private bool _loading;
         private bool _updatingMacroValue;
+        private bool _deviceWriteInProgress;
 
-        internal F87ProAssignmentDraftWindow()
+        internal F87ProAssignmentDraftWindow(
+            F87ProWiredKeyAssignmentService wiredAssignmentService,
+            HidEndpoint wiredEndpoint)
         {
+            _wiredAssignmentService = wiredAssignmentService;
+            _wiredEndpoint = wiredEndpoint;
             _draft = F87KeyAssignmentDraft.CreateOfficialBaseline();
             string localData = Environment.GetFolderPath(
                 Environment.SpecialFolder.LocalApplicationData);
@@ -230,7 +240,7 @@ namespace PulseDrive.App
             description.Children.Add(_official);
             TextBlock boundary = new TextBlock
             {
-                Text = "值只作为本机草稿文本保存。鼠标、多媒体、宏和高级动作没有被推导成设备编码；FN2 / Tap 仍没有官方映射数据。",
+                Text = "有线 KEY 层改单键使用社区抓包的 520 字节候选报文与工厂基线模板；每次会重写整层，未读取键盘当前映射，也没有设备 ACK、读回或回滚。可能覆盖原有自定义键位。仅支持普通键值；FN1、无线、宏、鼠标、多媒体和 FN2 / Tap 不写入。目标键盘尚未连接验证。",
                 FontSize = 12,
                 Foreground = WarningBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -241,13 +251,26 @@ namespace PulseDrive.App
             Grid.SetColumnSpan(description, 2);
             editor.Children.Add(description);
 
+            StackPanel assignmentActions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(8)
+            };
             Button apply = Button("应用到草稿", "校验并更新当前本机草稿");
-            apply.HorizontalAlignment = HorizontalAlignment.Left;
-            apply.Margin = new Thickness(8);
             apply.Click += delegate { ApplyAssignment(); };
-            Grid.SetRow(apply, 5);
-            Grid.SetColumnSpan(apply, 2);
-            editor.Children.Add(apply);
+            assignmentActions.Children.Add(apply);
+            _writeDeviceButton = Button(
+                "发送 KEY 层候选报文",
+                "按抓包模板重写整个 KEY 层；没有设备读回或回滚");
+            _writeDeviceButton.Margin = new Thickness(8, 0, 0, 0);
+            _writeDeviceButton.Click += async delegate
+            {
+                await ApplySelectedKeyToDeviceAsync();
+            };
+            assignmentActions.Children.Add(_writeDeviceButton);
+            Grid.SetRow(assignmentActions, 5);
+            Grid.SetColumnSpan(assignmentActions, 2);
+            editor.Children.Add(assignmentActions);
             Grid.SetRow(editor, 2);
             root.Children.Add(editor);
 
@@ -337,6 +360,7 @@ namespace PulseDrive.App
                 _loading = false;
             }
             UpdateValueHint();
+            UpdateDeviceWriteButton();
         }
 
         private void OnTargetSelectionChanged(
@@ -427,6 +451,119 @@ namespace PulseDrive.App
             _hasPendingAssignmentEdits = true;
             _status.Text = "有未应用的键位或名称编辑；切换键位时可选择应用、丢弃或取消。";
             _status.Foreground = WarningBrush;
+            UpdateDeviceWriteButton();
+        }
+
+        private async System.Threading.Tasks.Task ApplySelectedKeyToDeviceAsync()
+        {
+            LayerOption layer = _layer.SelectedItem as LayerOption;
+            KeyOption key = _key.SelectedItem as KeyOption;
+            if (_wiredEndpoint == null ||
+                _wiredAssignmentService == null ||
+                layer == null ||
+                key == null ||
+                _deviceWriteInProgress)
+            {
+                return;
+            }
+            if (layer.Layer != F87KeyAssignmentLayer.Key)
+            {
+                _status.Text = "FN1 当前没有匹配的可靠层模板，已禁用设备写入。";
+                _status.Foreground = WarningBrush;
+                return;
+            }
+
+            if (_hasPendingAssignmentEdits &&
+                !TryApplyAssignment(layer.Layer, key.Key.KeyNumber))
+            {
+                return;
+            }
+            if (!SaveAutosavedDraft())
+            {
+                _status.Text = "本机草稿未能保存，已取消设备写入。";
+                _status.Foreground = WarningBrush;
+                return;
+            }
+
+            F87KeyAssignment assignment = _draft.Get(
+                layer.Layer,
+                key.Key.KeyNumber);
+            if (!F87ProWiredKeyAssignmentCodec.CanApply(
+                key.Key.KeyNumber,
+                assignment))
+            {
+                _status.Text = "当前指派不支持写入；仅支持普通键值或清空，且 F1–F12 / Fn 保持锁定。";
+                _status.Foreground = WarningBrush;
+                return;
+            }
+
+            string layerName = layer.Layer == F87KeyAssignmentLayer.Key
+                ? "KEY 默认层"
+                : "FN1 层";
+            MessageBoxResult confirmation = MessageBox.Show(
+                this,
+                "即将通过 USB 有线候选通道发送 " + layerName + " 的 K" +
+                    key.Key.KeyNumber.ToString(CultureInfo.InvariantCulture) +
+                    "（" + key.Key.Label + "）。报文基于社区逆向抓包和工厂 KEY 层模板，不是 AULA 厂商确认，也尚未在本机真机验证。它会重写整个 KEY 层：除所选键外，其余映射来自工厂模板，可能覆盖键盘上已有自定义键位。程序不会读取设备当前映射；保存的 .bin 是待发送报文，不是设备备份。SET_REPORT 成功只表示 Windows HID 调用返回成功，不代表键盘已应用；没有设备 ACK、读回或回滚。继续？",
+                "确认发送有线 KEY 层报文",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (confirmation != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            _deviceWriteInProgress = true;
+            UpdateDeviceWriteButton();
+            _status.Text = "正在生成候选报文并调用 USB 有线 SET_REPORT……";
+            _status.Foreground = MutedBrush;
+            try
+            {
+                F87ProWiredKeyAssignmentResult result =
+                    await _wiredAssignmentService.ApplySingleKeyAsync(
+                        _wiredEndpoint,
+                        layer.Layer,
+                        key.Key.KeyNumber,
+                        assignment,
+                        TimeSpan.FromSeconds(8),
+                        CancellationToken.None);
+                _status.Text =
+                    "Windows HID 已接受 SET_REPORT 调用；键盘是否应用未验证。矩阵槽 " +
+                        result.MatrixSlot.ToString(CultureInfo.InvariantCulture) +
+                        "。候选报文：" + result.CandidateReportPath;
+                _status.Foreground = WarningBrush;
+            }
+            catch (F87ProWiredKeyAssignmentException error)
+            {
+                _status.Text = error.Message + " 候选报文：" +
+                    error.CandidateReportPath;
+                _status.Foreground = WarningBrush;
+                MessageBox.Show(
+                    this,
+                    error.Message + Environment.NewLine +
+                        "候选报文：" + error.CandidateReportPath,
+                    "F87 Pro 有线键位写入",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+            catch (Exception error)
+            {
+                _status.Text = "有线候选报文未确认发送，设备状态未知：" +
+                    error.GetType().Name;
+                _status.Foreground = WarningBrush;
+                MessageBox.Show(
+                    this,
+                    "键位 SET_REPORT 失败或已取消：" + error.GetType().Name +
+                        "。没有设备回包；请勿将 Windows 调用结果或离线测试当作真机应用成功。",
+                    "F87 Pro 有线键位写入",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+            finally
+            {
+                _deviceWriteInProgress = false;
+                UpdateDeviceWriteButton();
+            }
         }
 
         private void ApplyAssignment()
@@ -785,6 +922,56 @@ namespace PulseDrive.App
             {
                 RefreshMacroChoices(_value.Text);
             }
+            UpdateDeviceWriteButton();
+        }
+
+        private void UpdateDeviceWriteButton()
+        {
+            if (_writeDeviceButton == null ||
+                _layer == null ||
+                _key == null ||
+                _kind == null)
+            {
+                return;
+            }
+
+            LayerOption layer = _layer.SelectedItem as LayerOption;
+            KeyOption key = _key.SelectedItem as KeyOption;
+            KindOption kind = _kind.SelectedItem as KindOption;
+            bool supported = false;
+            if (layer != null && key != null && kind != null)
+            {
+                try
+                {
+                    F87KeyAssignment assignment = new F87KeyAssignment(
+                        kind.Kind,
+                        kind.Kind == F87KeyAssignmentKind.Unassigned
+                            ? null
+                            : _value.Text.Trim());
+                    supported = F87ProWiredKeyAssignmentCodec.CanApply(
+                        key.Key.KeyNumber,
+                        assignment);
+                }
+                catch (ArgumentException)
+                {
+                    supported = false;
+                }
+            }
+
+            _writeDeviceButton.IsEnabled =
+                _wiredEndpoint != null &&
+                _wiredAssignmentService != null &&
+                layer != null &&
+                layer.Layer == F87KeyAssignmentLayer.Key &&
+                supported &&
+                !_deviceWriteInProgress;
+            _writeDeviceButton.ToolTip = _wiredEndpoint == null
+                ? "需要唯一的 258A:010C / FF00:0001 / 520 字节 Feature 接口"
+                : layer != null && layer.Layer != F87KeyAssignmentLayer.Key
+                    ? "FN1 没有匹配的可靠模板，设备写入保持禁用"
+                    : supported
+                        ? "发送一条基于工厂模板的 520 字节 KEY 层报文；整层其他映射会回到模板值，设备应用未验证"
+                        : "仅支持普通键值或清空；F1–F12、Fn 以及宏/鼠标/多媒体不开放";
         }
 
         private void RefreshMacroChoices(string selectedName)

@@ -43,6 +43,7 @@ namespace PulseDrive.App
         private readonly F87ProWirelessBatteryReader _keyboardBattery;
         private readonly F87ProWirelessControlService _keyboardControl;
         private readonly F87ProWiredReadService _keyboardWiredRead;
+        private readonly F87ProWiredKeyAssignmentService _keyboardWiredAssignment;
         private readonly F87ProfileLibrary _keyboardProfiles;
         private readonly DragonflyR1SeMouseSettingsService _mouseSettings;
         private readonly DragonflyR1SeMouseDpiSettingsService _mouseDpiSettings;
@@ -148,6 +149,12 @@ namespace PulseDrive.App
                     "PulseDrive",
                     "backups"));
             _keyboardWiredRead = new F87ProWiredReadService(_transport);
+            _keyboardWiredAssignment = new F87ProWiredKeyAssignmentService(
+                _transport,
+                Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "PulseDrive",
+                    "candidates"));
             _keyboardProfiles = new F87ProfileLibrary(
                 Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -550,11 +557,17 @@ namespace PulseDrive.App
             assignmentDraftButton.HorizontalAlignment = HorizontalAlignment.Left;
             assignmentDraftButton.Margin = new Thickness(0, 0, 0, 8);
             assignmentDraftButton.ToolTip =
-                "离线编辑 KEY / FN1 键位草稿；不会写入键盘";
+                "编辑 KEY / FN1 键位；USB 有线候选仅支持单个普通键值写入";
             assignmentDraftButton.Click += delegate
             {
+                List<HidEndpoint> wiredCandidates =
+                    GetWiredKeyboardFeatureCandidates();
                 F87ProAssignmentDraftWindow window =
-                    new F87ProAssignmentDraftWindow
+                    new F87ProAssignmentDraftWindow(
+                        _keyboardWiredAssignment,
+                        wiredCandidates.Count == 1
+                            ? wiredCandidates[0]
+                            : null)
                     {
                         Owner = this
                     };

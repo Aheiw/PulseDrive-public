@@ -2,11 +2,11 @@
 
 Updated: 2026-12-18
 
-- Public repository: `Aheiw/PulseDrive-public`, branch `main`.
-- Last verified public base before the current change: `84c8e9ad1fa2c383ff26b70de393a54eec9ab410`; Windows checks run `50262903934` passed and uploaded artifact `PulseDrive-Windows-84c8e9ad1fa2c383ff26b70de393a54eec9ab410` (284,503 bytes).
+- Public repository: `Aheiw/PulseDrive-public`; feature branch: `feature/f87-wired-single-key`; base `main`: `702aa15ea5f84fd13d4594290b789872ea4fb8b4`.
 - Purpose: Windows control software for the ATK Dragonfly R1 SE long-battery mouse and AULA F87 Pro keyboard.
-- The current keyboard change auto-saves and restores the private F87 KEY/FN1 assignment draft at `%LOCALAPPDATA%\PulseDrive\keyboard\current.pdassign`. Import, reset, apply, and export update the local copy; corrupt recovery data is not overwritten silently, and close warns about unapplied or unsaved edits. This remains an offline draft and does not write to the keyboard.
-- Local `build.cmd` passed 6,778 assertions, including draft-store recovery and corrupt-file rejection. Cloud validation for the current change is pending until it is pushed.
-- Build and test: `cmd.exe /d /c build.cmd`. CI validates Windows compilation and offline tests only.
-- Incomplete: device-side F87 key mapping, FN2/Tap, macro binding, and real-device validation. The macro selector only stores a local draft reference; it does not bind or write to the keyboard. Target-device HID responses and keyboard writes remain unverified.
-- Next: verify the same-SHA GitHub Actions run for this draft-persistence change, then continue protocol-backed F87 coverage without unverified device writes.
+- F87 keyboard assignment remains mostly a local draft. This branch adds an experimental wired KEY-layer single-key SET_REPORT candidate: it builds a complete 520-byte report from a pinned community factory-base template and changes one basic keyboard usage. It rewrites the whole layer; other keys come from the factory template, so existing custom mappings may be overwritten.
+- The `.bin` saved by this path is the outgoing candidate report, not a device backup. The candidate has no device ACK, GET-based backup, readback, or rollback. FN1, wireless, macros, mouse/media outputs, FN2/Tap, and firmware are not enabled by this path.
+- Local `cmd.exe /d /c build.cmd` passed 7,321 assertions, including the pinned template SHA-256, report bytes, key usage encoding, and unsupported-value gates. These are offline/fake-transport tests only.
+- Hardware status: current PnP check found no `258A:010C` F87 wired keyboard. No F87 HID write or response was observed; real-device application is unverified.
+- Cloud status: `Windows checks` is available by `workflow_dispatch`; run it on the pushed feature branch and confirm the same SHA plus the Windows artifact. CI checks compilation and offline assertions only.
+- Next: publish the feature branch and run same-SHA CI; hardware validation still requires the target F87 Pro wired device.

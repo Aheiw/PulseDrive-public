@@ -78,6 +78,6 @@
 
 ## 工程实现边界
 
-当前 PulseDrive 的 F87 键位映射和宏设备写入仍标记为待协议。社区协议资料的设备标识和只写限制与目标无线接收器不一致，不能用来替代官方目标型号抓包。完成设备侧复刻前，仍需取得目标模式下的可读备份、对应操作报文、响应及可验证恢复路径。
+F87 键位映射仍未由官方协议确认。PulseDrive 现提供一个受限的有线 KEY 层单键 SET_REPORT 候选：以社区抓包的工厂模板为整层基线，不读取设备现状；它可能覆盖设备自定义映射，且没有 ACK、读回或回滚。FN1、宏绑定、无线键位、灯效、RGB 和固件写入仍待协议与目标硬件验证。
 
-PulseDrive 已加入通用 Windows HID Feature Report 传输接口；它按枚举到的 Feature 报告长度处理包含 Report ID 的整帧，并与同设备路径的 Input/Output 交换串行化。微软文档说明 [HidD_GetFeature](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_getfeature) 与 [HidD_SetFeature](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_setfeature) 的缓冲区首字节是 Report ID，长度需容纳整个 Feature Report。PulseDrive 另实现了社区逆向候选的有线读取入口：程序通过 `SetFeatureReport` 发送候选 Get 命令并读取 Feature 回包；这不是官方命令映射，也不代表目标键盘真机已验证，配置与固件写入仍未开放。
+PulseDrive 已加入通用 Windows HID Feature Report 传输接口；它按枚举到的 Feature 报告长度处理包含 Report ID 的整帧，并与同设备路径的 Input/Output 交换串行化。微软文档说明 [HidD_GetFeature](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_getfeature) 与 [HidD_SetFeature](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_setfeature) 的缓冲区首字节是 Report ID，长度需容纳整个 Feature Report。PulseDrive 另实现了社区逆向候选的有线读取入口和上述 KEY 层候选写入入口；二者均非官方命令映射，也不代表目标键盘真机已验证。

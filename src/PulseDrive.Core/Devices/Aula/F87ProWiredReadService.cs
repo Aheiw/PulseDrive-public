@@ -304,7 +304,7 @@ namespace PulseDrive.Core.Devices.Aula
             }
         }
 
-        private async Task<byte[]> ReadPayloadAsync(
+        internal async Task<byte[]> ReadPayloadAsync(
             HidEndpoint endpoint,
             F87ProWiredFeatureCommand command,
             byte sub,
@@ -399,7 +399,7 @@ namespace PulseDrive.Core.Devices.Aula
             return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
         }
 
-        private static void ValidateEndpoint(HidEndpoint endpoint)
+        internal static void ValidateEndpoint(HidEndpoint endpoint)
         {
             if (endpoint == null)
             {

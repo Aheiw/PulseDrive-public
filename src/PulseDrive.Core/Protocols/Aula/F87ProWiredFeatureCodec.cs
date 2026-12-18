@@ -480,7 +480,7 @@ namespace PulseDrive.Core.Protocols.Aula
             }
         }
 
-        private static bool IsWritableMatrixSlot(int slot)
+        public static bool IsWritableMatrixSlot(int slot)
         {
             for (int index = 0; index < WritableMatrixSlots.Length; index++)
             {

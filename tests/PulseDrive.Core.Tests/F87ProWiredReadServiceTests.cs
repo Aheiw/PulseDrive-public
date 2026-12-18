@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using PulseDrive.Core.Devices.Aula;
+using PulseDrive.Core.Profiles;
 using PulseDrive.Core.Protocols.Aula;
 using PulseDrive.Core.Transport;
 
@@ -26,6 +28,10 @@ namespace PulseDrive.Core.Tests
             ReadStopsAfterCancellationRaisedByFirstSet();
             ReadStopsBeforeNextBlockWhenCancellationFollowsFirstGet();
             ReadStopsAfterDeadlineBeforeNextBlock();
+            WiredFactoryTemplateMatchesPinnedCapture();
+            WiredSingleKeyAssignmentBuildsFactoryLayerReport();
+            WiredSingleKeyAssignmentRejectsUnsupportedValuesBeforeTransport();
+            WiredSingleKeyAssignmentUsesKeyboardUsageForModifiers();
             return _assertions;
         }
 
@@ -411,6 +417,203 @@ namespace PulseDrive.Core.Tests
                 "an expired deadline prevents the next configuration block");
         }
 
+        private static void WiredSingleKeyAssignmentBuildsFactoryLayerReport()
+        {
+            string candidateDirectory = Path.Combine(
+                Path.GetTempPath(),
+                "pulsedrive-f87-wired-test-" + Guid.NewGuid().ToString("N"));
+            FakeFeatureTransport transport = new FakeFeatureTransport();
+            try
+            {
+                F87ProWiredKeyAssignmentResult result =
+                    new F87ProWiredKeyAssignmentService(
+                        transport,
+                        candidateDirectory)
+                    .ApplySingleKeyAsync(
+                        CreateWiredEndpoint(),
+                        F87KeyAssignmentLayer.Key,
+                        50,
+                        new F87KeyAssignment(
+                            F87KeyAssignmentKind.KeyboardKey,
+                            "B"),
+                        TimeSpan.FromSeconds(3),
+                        CancellationToken.None)
+                    .GetAwaiter()
+                    .GetResult();
+
+                byte[] report = File.ReadAllBytes(result.CandidateReportPath);
+                byte[] template =
+                    F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+                int slotOffset = 8 + (9 * 4);
+                Equal(9, result.MatrixSlot,
+                    "physical key K50 maps to the captured keybind LED slot");
+                Equal(520, report.Length,
+                    "the candidate is one complete Windows Feature Report");
+                Equal((byte)0x06, report[0],
+                    "the complete report starts with Report ID 0x06");
+                Equal((byte)0x03, report[1],
+                    "the report uses the captured keybind command");
+                Equal((byte)0x00, report[2],
+                    "the report selects the base KEY layer");
+                Equal(template[6], report[6],
+                    "template firmware flags are copied unchanged");
+                Equal(template[7], report[7],
+                    "template firmware flags are copied unchanged");
+                Equal((byte)0x05, report[slotOffset + 3],
+                    "the selected key carries the HID usage for B");
+                Equal((byte)0x29, report[8 + 3],
+                    "the factory Escape mapping is retained");
+                Equal((byte)0x5A, report[518],
+                    "the captured report trailer is preserved");
+                Equal((byte)0xA5, report[519],
+                    "the captured report trailer is preserved");
+                for (int index = 0; index < report.Length; index++)
+                {
+                    if (index < slotOffset || index >= slotOffset + 4)
+                    {
+                        Equal(template[index], report[index],
+                            "all non-selected report bytes remain factory-template bytes");
+                    }
+                }
+                True(File.Exists(result.CandidateReportPath),
+                    "the exact candidate report is saved before transport");
+                True(ArraysEqual(report, transport.Requests[0]),
+                    "the HID transport receives the saved candidate unchanged");
+                Equal(1, transport.WriteCount,
+                    "one remap emits exactly one complete SET_REPORT");
+                Equal(0, transport.GetCount,
+                    "the candidate does not claim an unreliable GET as a backup");
+            }
+            finally
+            {
+                if (Directory.Exists(candidateDirectory))
+                {
+                    Directory.Delete(candidateDirectory, true);
+                }
+            }
+        }
+
+        private static void WiredFactoryTemplateMatchesPinnedCapture()
+        {
+            byte[] report =
+                F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+            byte[] hash;
+            using (SHA256 algorithm = SHA256.Create())
+            {
+                hash = algorithm.ComputeHash(report);
+            }
+            Equal(
+                "A5C1B631C7935CB986FD305F5357AD1AE0407D80D81060AB632007728DC27D55",
+                ToHex(hash),
+                "the embedded base template matches the pinned captured asset");
+        }
+
+        private static void WiredSingleKeyAssignmentRejectsUnsupportedValuesBeforeTransport()
+        {
+            True(F87ProWiredKeyAssignmentCodec.CanApply(
+                    50,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "B")),
+                "a basic keyboard key is supported");
+            True(!F87ProWiredKeyAssignmentCodec.CanApply(
+                    2,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "B")),
+                "function-row keys remain locked");
+            True(!F87ProWiredKeyAssignmentCodec.CanApply(
+                    83,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        "B")),
+                "the Fn key remains locked");
+            True(!F87ProWiredKeyAssignmentCodec.IsValidReport(
+                    new byte[520],
+                    F87KeyAssignmentLayer.Key),
+                "an invalid keybind report is not accepted");
+            True(!F87ProWiredKeyAssignmentCodec.CanApply(
+                    50,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.Chord,
+                        "Ctrl+B")),
+                "unsupported chord values are not silently encoded");
+
+            FakeFeatureTransport transport = new FakeFeatureTransport();
+            string backupDirectory = Path.Combine(
+                Path.GetTempPath(),
+                "pulsedrive-f87-reject-test-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Throws<NotSupportedException>(
+                    delegate
+                    {
+                        new F87ProWiredKeyAssignmentService(
+                            transport,
+                            backupDirectory)
+                        .ApplySingleKeyAsync(
+                            CreateWiredEndpoint(),
+                            F87KeyAssignmentLayer.Key,
+                            50,
+                            new F87KeyAssignment(
+                                F87KeyAssignmentKind.Macro,
+                                "Office"),
+                            TimeSpan.FromSeconds(1),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                    },
+                    "macro drafts are rejected before device access");
+                Throws<NotSupportedException>(
+                    delegate
+                    {
+                        new F87ProWiredKeyAssignmentService(
+                            transport,
+                            backupDirectory)
+                        .ApplySingleKeyAsync(
+                            CreateWiredEndpoint(),
+                            F87KeyAssignmentLayer.Fn1,
+                            50,
+                            new F87KeyAssignment(
+                                F87KeyAssignmentKind.KeyboardKey,
+                                "B"),
+                            TimeSpan.FromSeconds(1),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                    },
+                    "FN1 writes are disabled until a matching layer template is verified");
+                Equal(0, transport.SetCount + transport.GetCount,
+                    "unsupported mappings never reach the HID transport");
+            }
+            finally
+            {
+                if (Directory.Exists(backupDirectory))
+                {
+                    Directory.Delete(backupDirectory, true);
+                }
+            }
+        }
+
+        private static void WiredSingleKeyAssignmentUsesKeyboardUsageForModifiers()
+        {
+            byte[] template =
+                F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+            byte[] report = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                50,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "Ctrl"));
+            Equal((byte)0x00, report[8 + (9 * 4) + 1],
+                "keyboard modifier mapping keeps the reserved bytes zero");
+            Equal((byte)0x00, report[8 + (9 * 4) + 2],
+                "keyboard modifier mapping keeps the reserved bytes zero");
+            Equal((byte)0xE0, report[8 + (9 * 4) + 3],
+                "left Ctrl is encoded as its keyboard HID usage");
+        }
+
         private static HidEndpoint CreateWiredEndpoint()
         {
             return new HidEndpoint(
@@ -465,6 +668,27 @@ namespace PulseDrive.Core.Tests
             }
         }
 
+        private static bool ArraysEqual(byte[] left, byte[] right)
+        {
+            if (left == null || right == null || left.Length != right.Length)
+            {
+                return false;
+            }
+            for (int index = 0; index < left.Length; index++)
+            {
+                if (left[index] != right[index])
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static string ToHex(byte[] bytes)
+        {
+            return BitConverter.ToString(bytes).Replace("-", String.Empty);
+        }
+
         private static void Equal<T>(T expected, T actual, string message)
         {
             _assertions++;
@@ -506,6 +730,7 @@ namespace PulseDrive.Core.Tests
             public TimeSpan GetDelay;
             public int SetCount;
             public int GetCount;
+            public int WriteCount;
 
             public void Add(
                 F87ProWiredFeatureCommand command,
@@ -577,6 +802,24 @@ namespace PulseDrive.Core.Tests
                 F87ProWiredFeatureCommand command =
                     (F87ProWiredFeatureCommand)body[0];
                 byte sub = body[1];
+                if (command == F87ProWiredFeatureCommand.SetMatrix)
+                {
+                    if (body[2] != 0 ||
+                        body[3] != 1 ||
+                        body[4] != 0 ||
+                        body[5] != 0 ||
+                        body[6] != 2 ||
+                        sub != 0)
+                    {
+                        return Task.FromException(new InvalidDataException(
+                            "Unexpected AULA keybind SET_REPORT header."));
+                    }
+
+                    Requests.Add((byte[])report.Clone());
+                    WriteCount++;
+                    return Task.FromResult(0);
+                }
+
                 int totalLength = PayloadLength(command);
                 byte[] frame = F87ProWiredFeatureCodec.CreateReadFrame(
                     command,
