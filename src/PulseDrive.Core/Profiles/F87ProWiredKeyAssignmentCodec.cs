@@ -509,6 +509,12 @@ namespace PulseDrive.Core.Profiles
                 case "Alt":
                     modifier = 0x04;
                     return true;
+                case "LWin":
+                    modifier = 0x08;
+                    return true;
+                case "RWin":
+                    modifier = 0x80;
+                    return true;
                 default:
                     modifier = 0;
                     return false;

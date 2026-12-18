@@ -7,7 +7,7 @@ PulseDrive 的“键位指派草稿”是主机侧私有编辑功能，不是 AU
 - `KEY` 默认层和 `FN1` 层各 87 个物理 `K` 编号。
 - 官方 `KB.ini` 的 KEY/FN1 原始值会作为 `OfficialRaw` 保留。
 - 本机草稿可选择未指派、键盘键、鼠标按键、多媒体、组合键、宏名称和官方原始值。
-- 组合键使用 `Ctrl+Alt+Delete` 形式，并要求每个键是 PulseDrive 本机支持的键名。
+- 组合键使用 `Ctrl+Alt+Delete` 或 `LWin+RWin+A` 形式，并要求每个键是 PulseDrive 本机支持的键名。
 
 ## 文件边界
 

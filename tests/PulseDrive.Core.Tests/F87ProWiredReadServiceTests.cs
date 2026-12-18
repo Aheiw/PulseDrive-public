@@ -1095,6 +1095,19 @@ namespace PulseDrive.Core.Tests
                 "the second ordinary chord key is preserved in the matrix order");
             Equal((byte)0x04, twoKeyChord[secondOffset + 3],
                 "the first ordinary chord key is preserved in the matrix order");
+            byte[] windowsChord = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                52,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Chord,
+                    "LWin+RWin+A"));
+            int windowsOffset =
+                8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(52) * 4;
+            Equal((byte)0x88, windowsChord[windowsOffset + 1],
+                "observed left and right Windows modifiers use their HID mask bits");
+            Equal((byte)0x04, windowsChord[windowsOffset + 3],
+                "Windows modifier chords preserve the ordinary key usage");
         }
 
         private static HidEndpoint CreateWiredEndpoint()
