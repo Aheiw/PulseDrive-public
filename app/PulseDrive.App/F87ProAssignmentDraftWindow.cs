@@ -1,0 +1,620 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Microsoft.Win32;
+using PulseDrive.Core.Devices.Aula;
+using PulseDrive.Core.Profiles;
+
+namespace PulseDrive.App
+{
+    internal sealed class F87ProAssignmentDraftWindow : Window
+    {
+        private static readonly Brush TextBrush = Brush("#1E2924");
+        private static readonly Brush MutedBrush = Brush("#66736C");
+        private static readonly Brush BorderColorBrush = Brush("#DCE4DF");
+        private static readonly Brush AccentBrush = Brush("#16845B");
+        private static readonly Brush WarningBrush = Brush("#9A5C13");
+
+        private readonly ComboBox _layer;
+        private readonly ComboBox _key;
+        private readonly ComboBox _kind;
+        private readonly TextBox _value;
+        private readonly TextBox _name;
+        private readonly TextBlock _official;
+        private readonly TextBlock _status;
+        private F87KeyAssignmentDraft _draft;
+        private F87KeyAssignmentLayer _loadedLayer;
+        private int _loadedKeyNumber;
+        private bool _hasPendingAssignmentEdits;
+        private bool _loading;
+
+        internal F87ProAssignmentDraftWindow()
+        {
+            _draft = F87KeyAssignmentDraft.CreateOfficialBaseline();
+
+            Title = "F87 Pro 键位指派草稿";
+            Width = 780;
+            Height = 560;
+            MinWidth = 640;
+            MinHeight = 460;
+            WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            Background = Brush("#F3F6F4");
+            Foreground = TextBrush;
+            FontFamily = new FontFamily("Segoe UI");
+
+            Grid root = new Grid { Margin = new Thickness(22) };
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Content = root;
+
+            StackPanel heading = new StackPanel
+            {
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            heading.Children.Add(new TextBlock
+            {
+                Text = "F87 Pro 键位指派草稿",
+                FontSize = 20,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = TextBrush
+            });
+            heading.Children.Add(new TextBlock
+            {
+                Text = "离线编辑 KEY / FN1；保存的是 PulseDrive 私有草稿，不会写入键盘",
+                FontSize = 12,
+                Foreground = MutedBrush,
+                Margin = new Thickness(0, 3, 0, 0)
+            });
+            Grid.SetRow(heading, 0);
+            root.Children.Add(heading);
+
+            Grid toolbar = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+            toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            toolbar.Children.Add(Label("草稿名称", 0));
+            _name = new TextBox
+            {
+                Height = 30,
+                Padding = new Thickness(7, 4, 7, 4),
+                Text = _draft.Name,
+                Margin = new Thickness(8, 0, 8, 0)
+            };
+            AutomationProperties.SetName(_name, "键位草稿名称");
+            Grid.SetColumn(_name, 1);
+            toolbar.Children.Add(_name);
+            Button import = Button("导入", "从 .pdassign 文件读取离线草稿");
+            import.Click += delegate { ImportDraft(); };
+            Grid.SetColumn(import, 2);
+            toolbar.Children.Add(import);
+            Button export = Button("导出", "将当前离线草稿写入 .pdassign 文件");
+            export.Margin = new Thickness(8, 0, 0, 0);
+            export.Click += delegate { ExportDraft(); };
+            Grid.SetColumn(export, 3);
+            toolbar.Children.Add(export);
+            Grid.SetRow(toolbar, 1);
+            root.Children.Add(toolbar);
+
+            Grid editor = new Grid
+            {
+                Background = Brushes.White,
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            editor.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+            editor.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            editor.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            editor.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            editor.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            editor.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            editor.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            editor.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            _layer = new ComboBox { Height = 30, Margin = new Thickness(8) };
+            _layer.Items.Add(new LayerOption("KEY 默认层", F87KeyAssignmentLayer.Key));
+            _layer.Items.Add(new LayerOption("FN1 层", F87KeyAssignmentLayer.Fn1));
+            _layer.SelectedIndex = 0;
+            _layer.SelectionChanged += OnTargetSelectionChanged;
+            AddEditorRow(editor, 0, "层", _layer);
+
+            _key = new ComboBox { Height = 30, Margin = new Thickness(8) };
+            foreach (F87ProKeyboardLayoutKey key in F87ProKeyboardLayout.Official.Keys)
+            {
+                _key.Items.Add(new KeyOption(key));
+            }
+            _key.SelectedIndex = 0;
+            _key.SelectionChanged += OnTargetSelectionChanged;
+            AutomationProperties.SetName(_key, "物理键");
+            AddEditorRow(editor, 1, "物理键", _key);
+
+            _kind = new ComboBox { Height = 30, Margin = new Thickness(8) };
+            _kind.Items.Add(new KindOption("未指派", F87KeyAssignmentKind.Unassigned));
+            _kind.Items.Add(new KindOption("键盘键", F87KeyAssignmentKind.KeyboardKey));
+            _kind.Items.Add(new KindOption("鼠标按键", F87KeyAssignmentKind.MouseButton));
+            _kind.Items.Add(new KindOption("多媒体", F87KeyAssignmentKind.Media));
+            _kind.Items.Add(new KindOption("组合键", F87KeyAssignmentKind.Chord));
+            _kind.Items.Add(new KindOption("宏（本机名称）", F87KeyAssignmentKind.Macro));
+            _kind.Items.Add(new KindOption("官方原始值", F87KeyAssignmentKind.OfficialRaw));
+            _kind.SelectionChanged += delegate
+            {
+                UpdateValueHint();
+                MarkAssignmentPending();
+            };
+            AutomationProperties.SetName(_kind, "指派类别");
+            AddEditorRow(editor, 2, "指派类别", _kind);
+
+            _value = new TextBox
+            {
+                Height = 30,
+                Margin = new Thickness(8),
+                Padding = new Thickness(7, 4, 7, 4)
+            };
+            AutomationProperties.SetName(_value, "指派值");
+            _value.TextChanged += delegate { MarkAssignmentPending(); };
+            AddEditorRow(editor, 3, "指派值", _value);
+
+            StackPanel description = new StackPanel
+            {
+                Margin = new Thickness(16, 8, 16, 8)
+            };
+            _official = new TextBlock
+            {
+                FontSize = 12,
+                Foreground = MutedBrush,
+                TextWrapping = TextWrapping.Wrap
+            };
+            description.Children.Add(_official);
+            TextBlock boundary = new TextBlock
+            {
+                Text = "值只作为本机草稿文本保存。鼠标、多媒体、宏和高级动作没有被推导成设备编码；FN2 / Tap 仍没有官方映射数据。",
+                FontSize = 12,
+                Foreground = WarningBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 10, 0, 0)
+            };
+            description.Children.Add(boundary);
+            Grid.SetRow(description, 4);
+            Grid.SetColumnSpan(description, 2);
+            editor.Children.Add(description);
+
+            Button apply = Button("应用到草稿", "校验并更新当前本机草稿");
+            apply.HorizontalAlignment = HorizontalAlignment.Left;
+            apply.Margin = new Thickness(8);
+            apply.Click += delegate { ApplyAssignment(); };
+            Grid.SetRow(apply, 5);
+            Grid.SetColumnSpan(apply, 2);
+            editor.Children.Add(apply);
+            Grid.SetRow(editor, 2);
+            root.Children.Add(editor);
+
+            _status = new TextBlock
+            {
+                FontSize = 12,
+                Foreground = MutedBrush,
+                TextWrapping = TextWrapping.Wrap,
+                MinHeight = 34
+            };
+            Grid.SetRow(_status, 3);
+            root.Children.Add(_status);
+
+            StackPanel footer = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            Button reset = Button("恢复官方基线", "丢弃当前编辑并恢复官方 KEY/FN1 原始值");
+            reset.Click += delegate { ResetDraft(); };
+            footer.Children.Add(reset);
+            Button close = Button("关闭", "关闭键位草稿窗口");
+            close.Margin = new Thickness(8, 0, 0, 0);
+            close.Click += delegate { Close(); };
+            footer.Children.Add(close);
+            Grid.SetRow(footer, 4);
+            root.Children.Add(footer);
+
+            LoadSelectedAssignment();
+        }
+
+        private void LoadSelectedAssignment()
+        {
+            if (_loading || _layer == null || _key == null)
+            {
+                return;
+            }
+
+            KeyOption key = _key.SelectedItem as KeyOption;
+            LayerOption layer = _layer.SelectedItem as LayerOption;
+            if (key == null || layer == null)
+            {
+                return;
+            }
+
+            _loading = true;
+            try
+            {
+                F87KeyAssignment assignment = _draft.Get(layer.Layer, key.Key.KeyNumber);
+                SelectKind(assignment.Kind);
+                _value.Text = assignment.Value ?? String.Empty;
+                _official.Text = String.Format(
+                    CultureInfo.InvariantCulture,
+                    "K{0} · {1} · LED {2}\n官方 KEY 原始值：{3}\n官方 FN1 原始值：{4}",
+                    key.Key.KeyNumber,
+                    key.Key.Label,
+                    key.Key.LedIndex,
+                    key.Key.OfficialCode,
+                    key.Key.HasFn1Mapping ? key.Key.Fn1RawValue : "未列出");
+                _status.Text = String.Format(
+                    CultureInfo.InvariantCulture,
+                    "当前草稿：{0} · {1} K{2}",
+                    _draft.Name,
+                    layer.Name,
+                    key.Key.KeyNumber);
+                _loadedLayer = layer.Layer;
+                _loadedKeyNumber = key.Key.KeyNumber;
+                _hasPendingAssignmentEdits = false;
+            }
+            finally
+            {
+                _loading = false;
+            }
+            UpdateValueHint();
+        }
+
+        private void OnTargetSelectionChanged(
+            object sender,
+            SelectionChangedEventArgs eventArgs)
+        {
+            if (_loading)
+            {
+                return;
+            }
+
+            LayerOption layer = _layer.SelectedItem as LayerOption;
+            KeyOption key = _key.SelectedItem as KeyOption;
+            if (layer == null || key == null)
+            {
+                return;
+            }
+            if (_loadedKeyNumber == 0)
+            {
+                LoadSelectedAssignment();
+                return;
+            }
+            if (layer.Layer == _loadedLayer &&
+                key.Key.KeyNumber == _loadedKeyNumber)
+            {
+                return;
+            }
+
+            if (_hasPendingAssignmentEdits)
+            {
+                MessageBoxResult choice = MessageBox.Show(
+                    this,
+                    "当前键位有未应用的编辑。选择“是”先应用后切换，“否”丢弃编辑并切换，“取消”留在当前键位。",
+                    "未应用的键位编辑",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Warning);
+                if (choice == MessageBoxResult.Cancel)
+                {
+                    RestoreLoadedSelection();
+                    return;
+                }
+                if (choice == MessageBoxResult.Yes &&
+                    !TryApplyAssignment(_loadedLayer, _loadedKeyNumber))
+                {
+                    RestoreLoadedSelection();
+                    return;
+                }
+                if (choice == MessageBoxResult.No)
+                {
+                    _hasPendingAssignmentEdits = false;
+                }
+            }
+
+            LoadSelectedAssignment();
+        }
+
+        private void RestoreLoadedSelection()
+        {
+            _loading = true;
+            try
+            {
+                _layer.SelectedIndex =
+                    _loadedLayer == F87KeyAssignmentLayer.Key ? 0 : 1;
+                for (int index = 0; index < _key.Items.Count; index++)
+                {
+                    KeyOption option = _key.Items[index] as KeyOption;
+                    if (option != null &&
+                        option.Key.KeyNumber == _loadedKeyNumber)
+                    {
+                        _key.SelectedIndex = index;
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                _loading = false;
+            }
+        }
+
+        private void MarkAssignmentPending()
+        {
+            if (_loading)
+            {
+                return;
+            }
+
+            _hasPendingAssignmentEdits = true;
+            _status.Text = "有未应用的键位编辑；切换键位时可选择应用、丢弃或取消。";
+            _status.Foreground = WarningBrush;
+        }
+
+        private void ApplyAssignment()
+        {
+            LayerOption layer = _layer.SelectedItem as LayerOption;
+            KeyOption key = _key.SelectedItem as KeyOption;
+            if (layer == null || key == null)
+            {
+                return;
+            }
+
+            TryApplyAssignment(layer.Layer, key.Key.KeyNumber);
+        }
+
+        private bool TryApplyAssignment(
+            F87KeyAssignmentLayer layer,
+            int keyNumber)
+        {
+            try
+            {
+                KindOption kind = _kind.SelectedItem as KindOption;
+                if (kind == null)
+                {
+                    return false;
+                }
+                F87KeyAssignment assignment = new F87KeyAssignment(
+                    kind.Kind,
+                    String.IsNullOrWhiteSpace(_value.Text)
+                        ? null
+                        : _value.Text.Trim());
+                string name = String.IsNullOrWhiteSpace(_name.Text)
+                    ? _draft.Name
+                    : _name.Text.Trim();
+                F87KeyAssignmentDraft updatedDraft = _draft.Rename(name);
+                updatedDraft.Set(layer, keyNumber, assignment);
+                _draft = updatedDraft;
+                _hasPendingAssignmentEdits = false;
+                _status.Text = String.Format(
+                    CultureInfo.InvariantCulture,
+                    "已更新本机草稿：{0} · {1} K{2}",
+                    _draft.Name,
+                    layer == F87KeyAssignmentLayer.Key ? "KEY" : "FN1",
+                    keyNumber);
+                _status.Foreground = AccentBrush;
+                return true;
+            }
+            catch (ArgumentException error)
+            {
+                _status.Text = "未保存：" + error.Message;
+                _status.Foreground = WarningBrush;
+                return false;
+            }
+        }
+
+        private void ResetDraft()
+        {
+            _draft = F87KeyAssignmentDraft.CreateOfficialBaseline();
+            _name.Text = _draft.Name;
+            _status.Foreground = MutedBrush;
+            LoadSelectedAssignment();
+        }
+
+        private void ImportDraft()
+        {
+            OpenFileDialog dialog = new OpenFileDialog
+            {
+                Title = "导入 F87 Pro 键位草稿",
+                Filter = "PulseDrive 键位草稿 (*.pdassign)|*.pdassign|JSON 文件 (*.json)|*.json"
+            };
+            if (dialog.ShowDialog(this) != true)
+            {
+                return;
+            }
+
+            try
+            {
+                _draft = F87KeyAssignmentDraftCodec.ReadFile(dialog.FileName);
+                _name.Text = _draft.Name;
+                _status.Text = "已导入离线键位草稿；未写入设备";
+                _status.Foreground = AccentBrush;
+                LoadSelectedAssignment();
+            }
+            catch (Exception error)
+            {
+                _status.Text = "导入失败：" + error.Message;
+                _status.Foreground = WarningBrush;
+            }
+        }
+
+        private void ExportDraft()
+        {
+            try
+            {
+                if (_hasPendingAssignmentEdits)
+                {
+                    _status.Text = "请先应用或丢弃当前键位编辑，再导出草稿。";
+                    _status.Foreground = WarningBrush;
+                    return;
+                }
+
+                string name = String.IsNullOrWhiteSpace(_name.Text)
+                    ? _draft.Name
+                    : _name.Text.Trim();
+                F87KeyAssignmentDraft exportDraft = _draft.Rename(name);
+                SaveFileDialog dialog = new SaveFileDialog
+                {
+                    Title = "导出 F87 Pro 键位草稿",
+                    Filter = "PulseDrive 键位草稿 (*.pdassign)|*.pdassign",
+                    DefaultExt = ".pdassign",
+                    AddExtension = true,
+                    FileName = name + ".pdassign"
+                };
+                if (dialog.ShowDialog(this) != true)
+                {
+                    return;
+                }
+
+                F87KeyAssignmentDraftCodec.WriteFile(
+                    dialog.FileName,
+                    exportDraft);
+                _draft = exportDraft;
+                _status.Text = "已导出离线键位草稿；不会写入设备";
+                _status.Foreground = AccentBrush;
+            }
+            catch (Exception error)
+            {
+                _status.Text = "导出失败：" + error.Message;
+                _status.Foreground = WarningBrush;
+            }
+        }
+
+        private void SelectKind(F87KeyAssignmentKind kind)
+        {
+            for (int index = 0; index < _kind.Items.Count; index++)
+            {
+                KindOption option = _kind.Items[index] as KindOption;
+                if (option != null && option.Kind == kind)
+                {
+                    _kind.SelectedIndex = index;
+                    return;
+                }
+            }
+        }
+
+        private void UpdateValueHint()
+        {
+            if (_kind == null || _value == null)
+            {
+                return;
+            }
+            KindOption kind = _kind.SelectedItem as KindOption;
+            if (kind == null)
+            {
+                return;
+            }
+            _value.IsEnabled = kind.Kind != F87KeyAssignmentKind.Unassigned;
+            _value.ToolTip = kind.Kind == F87KeyAssignmentKind.KeyboardKey
+                ? "使用本机键名，例如 Escape、A、F1"
+                : kind.Kind == F87KeyAssignmentKind.Chord
+                    ? "使用 + 连接本机键名，例如 Ctrl+Alt+Delete"
+                    : "只保存为本机草稿文本，不推导设备报文";
+            if (!_value.IsEnabled)
+            {
+                _value.Text = String.Empty;
+            }
+        }
+
+        private static void AddEditorRow(
+            Grid grid,
+            int row,
+            string label,
+            UIElement control)
+        {
+            TextBlock caption = Label(label, 0);
+            Grid.SetRow(caption, row);
+            grid.Children.Add(caption);
+            Grid.SetRow(control, row);
+            Grid.SetColumn(control, 1);
+            grid.Children.Add(control);
+        }
+
+        private static TextBlock Label(string text, int column)
+        {
+            TextBlock label = new TextBlock
+            {
+                Text = text,
+                FontSize = 12,
+                Foreground = MutedBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0)
+            };
+            Grid.SetColumn(label, column);
+            return label;
+        }
+
+        private static Button Button(string text, string tooltip)
+        {
+            Button button = new Button
+            {
+                Content = text,
+                Height = 30,
+                Padding = new Thickness(12, 4, 12, 4),
+                Background = Brushes.White,
+                Foreground = AccentBrush,
+                BorderBrush = BorderColorBrush,
+                BorderThickness = new Thickness(1),
+                ToolTip = tooltip
+            };
+            AutomationProperties.SetName(button, text);
+            return button;
+        }
+
+        private static Brush Brush(string value)
+        {
+            return new SolidColorBrush(
+                (Color)ColorConverter.ConvertFromString(value));
+        }
+
+        private sealed class LayerOption
+        {
+            internal LayerOption(string name, F87KeyAssignmentLayer layer)
+            {
+                Name = name;
+                Layer = layer;
+            }
+
+            public string Name { get; private set; }
+            public F87KeyAssignmentLayer Layer { get; private set; }
+            public override string ToString() { return Name; }
+        }
+
+        private sealed class KindOption
+        {
+            internal KindOption(string name, F87KeyAssignmentKind kind)
+            {
+                Name = name;
+                Kind = kind;
+            }
+
+            public string Name { get; private set; }
+            public F87KeyAssignmentKind Kind { get; private set; }
+            public override string ToString() { return Name; }
+        }
+
+        private sealed class KeyOption
+        {
+            internal KeyOption(F87ProKeyboardLayoutKey key)
+            {
+                Key = key;
+            }
+
+            public F87ProKeyboardLayoutKey Key { get; private set; }
+            public override string ToString()
+            {
+                return String.Format(
+                    CultureInfo.InvariantCulture,
+                    "K{0} · {1}",
+                    Key.KeyNumber,
+                    Key.Label);
+            }
+        }
+    }
+}

@@ -1,0 +1,89 @@
+name: Windows checks
+
+on:
+  push:
+    branches:
+      - main
+      - clean-optimization
+      - experimental-features
+  pull_request:
+    branches:
+      - main
+      - clean-optimization
+      - experimental-features
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check repository whitespace
+        shell: pwsh
+        run: |
+          git show --check --oneline HEAD
+      - name: Verify C# build manifest
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File tools/verify-build-manifest.ps1
+      - name: Compile and run offline tests
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "PulseDrive-tests"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $env:OUT = $out
+          Write-Host "Using OUT=$env:OUT"
+          $buildOutput = @(& cmd.exe /d /c build.cmd 2>&1)
+          $buildExit = $LASTEXITCODE
+          $buildOutput | ForEach-Object { Write-Host $_ }
+          if ($buildExit -ne 0) {
+            exit $buildExit
+          }
+          $buildText = $buildOutput -join "`n"
+          $match = [regex]::Match($buildText, 'PASS:\s*(\d+)\s+assertions')
+          if (-not $match.Success) {
+            Write-Error "Offline test runner did not report an assertion count."
+            exit 1
+          }
+          $assertions = [int]$match.Groups[1].Value
+          # Keep this floor synchronized with the checked-in test inventory. A
+          # positive count alone would let a large test deletion pass CI.
+          $minimumAssertions = 6768
+          if ($assertions -lt $minimumAssertions) {
+            Write-Error "Offline test runner reported $assertions assertions; expected at least $minimumAssertions."
+            exit 1
+          }
+          Write-Host "Verified offline assertion floor: $assertions >= $minimumAssertions"
+      - name: Verify build artifacts
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "PulseDrive-tests"
+          $required = @(
+            (Join-Path $out "PulseDrive.Core.dll"),
+            (Join-Path $out "PulseDrive.Windows.dll"),
+            (Join-Path $out "PulseDrive.Core.Tests.exe"),
+            (Join-Path $out "PulseDrive.exe")
+          )
+          $missing = @($required | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
+          if ($missing.Count -gt 0) {
+            Write-Error ("Missing build artifacts:`n" + ($missing -join "`n"))
+            exit 1
+          }
+          $required | ForEach-Object {
+            Write-Host ("Verified artifact: " + $_)
+          }
+      - name: Upload tested Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: PulseDrive-Windows-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/PulseDrive-tests/PulseDrive.exe
+            ${{ runner.temp }}/PulseDrive-tests/PulseDrive.Core.dll
+            ${{ runner.temp }}/PulseDrive-tests/PulseDrive.Windows.dll
+            ${{ runner.temp }}/PulseDrive-tests/PulseDrive.Core.Tests.exe
+          if-no-files-found: error
+          retention-days: 14

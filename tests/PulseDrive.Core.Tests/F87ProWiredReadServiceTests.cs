@@ -1,0 +1,670 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using PulseDrive.Core.Devices.Aula;
+using PulseDrive.Core.Protocols.Aula;
+using PulseDrive.Core.Transport;
+
+namespace PulseDrive.Core.Tests
+{
+    internal static class F87ProWiredReadServiceTests
+    {
+        private static int _assertions;
+
+        public static int Run()
+        {
+            _assertions = 0;
+            ReadSnapshotUsesOnlyValidatedWiredFeatureCommands();
+            ReadRejectsWrongEndpointBeforeTransport();
+            ReadRejectsFingerprintMismatchBeforeReadingConfiguration();
+            ReadRejectsInvalidBlockSignature();
+            ReadRejectsMismatchedReplyHeader();
+            ReadSingleBlocksRejectWrongEndpointBeforeTransport();
+            ReadDoesNotSendWhenDeadlineCannotFitCommandInterval();
+            ReadStopsAfterCancellationRaisedByFirstSet();
+            ReadStopsBeforeNextBlockWhenCancellationFollowsFirstGet();
+            ReadStopsAfterDeadlineBeforeNextBlock();
+            return _assertions;
+        }
+
+        private static void ReadSnapshotUsesOnlyValidatedWiredFeatureCommands()
+        {
+            FakeFeatureTransport transport = new FakeFeatureTransport();
+            transport.Add(
+                F87ProWiredFeatureCommand.GetFingerprint,
+                1,
+                CreateFingerprint());
+            transport.Add(
+                F87ProWiredFeatureCommand.GetLed,
+                0,
+                CreateSignedBlock(
+                    F87ProWiredFeatureCodec.LedLength,
+                    0x7E,
+                    false));
+            transport.Add(
+                F87ProWiredFeatureCommand.GetRgb,
+                0,
+                CreateSignedBlock(
+                    F87ProWiredFeatureCodec.RgbLength,
+                    0x1FA,
+                    false));
+            for (byte layer = 0; layer < 4; layer++)
+            {
+                transport.Add(
+                    F87ProWiredFeatureCommand.GetMatrix,
+                    layer,
+                    CreateSignedBlock(
+                        F87ProWiredFeatureCodec.MatrixLength,
+                        0x1FC,
+                        true,
+                        layer));
+            }
+
+            F87ProWiredReadSnapshot snapshot = new F87ProWiredReadService(transport)
+                .ReadAsync(
+                    CreateWiredEndpoint(),
+                    TimeSpan.FromSeconds(3),
+                    CancellationToken.None)
+                .GetAwaiter()
+                .GetResult();
+
+            True(snapshot.IsF87Pro, "the snapshot is bound to the validated F87 Pro fingerprint");
+            Equal(6, snapshot.Fingerprint.Length, "the snapshot retains the six-byte fingerprint");
+            Equal(F87ProWiredFeatureCodec.LedLength, snapshot.Led.Length, "the LED block is complete");
+            Equal(F87ProWiredFeatureCodec.RgbLength, snapshot.Rgb.Length, "the RGB block is complete");
+            Equal(4, snapshot.MatrixLayers.Count, "all four matrix layers are read");
+            Equal(
+                4,
+                snapshot.DecodedMatrixLayers.Count,
+                "all four read layers are decoded for display.");
+            for (int layer = 0; layer < 4; layer++)
+            {
+                Equal(
+                    (byte)layer,
+                    snapshot.MatrixLayers[layer][0],
+                    "matrix layer data is kept in requested layer order");
+                Equal(
+                    127,
+                    snapshot.DecodedMatrixLayers[layer].Count,
+                    "decoded layers exclude only the signature slot.");
+                Equal(
+                    (byte)layer,
+                    snapshot.DecodedMatrixLayers[layer][0].Layer,
+                    "decoded layer records retain their layer number.");
+                Equal(
+                    (byte)layer,
+                    snapshot.DecodedMatrixLayers[layer][0].RawBytes[0],
+                    "decoded snapshot values retain their raw matrix bytes.");
+            }
+
+            Equal(7, transport.Requests.Count, "fingerprint and six configuration blocks are requested");
+            Equal(14, transport.SetCount + transport.GetCount,
+                "each validated command has exactly one send and one response read");
+            for (int index = 0; index < transport.Requests.Count; index++)
+            {
+                byte[] report = transport.Requests[index];
+                Equal(
+                    F87ProWiredFeatureCodec.FullRequestLength,
+                    report.Length,
+                    "the request uses the exact Windows Feature Report length");
+                Equal(
+                    F87ProWiredFeatureCodec.ReportId,
+                    report[0],
+                    "the request begins with Feature Report ID 0x06");
+                F87ProWiredFeatureCommand command =
+                    (F87ProWiredFeatureCommand)report[1];
+                True(
+                    command == F87ProWiredFeatureCommand.GetFingerprint ||
+                    command == F87ProWiredFeatureCommand.GetLed ||
+                    command == F87ProWiredFeatureCommand.GetRgb ||
+                    command == F87ProWiredFeatureCommand.GetMatrix,
+                    "the read service never sends a write or unvalidated command");
+            }
+
+            byte[] exposed = snapshot.Led;
+            exposed[0] ^= 0xFF;
+            True(snapshot.Led[0] != exposed[0],
+                "snapshot byte arrays are copied when exposed to callers");
+        }
+
+        private static void ReadRejectsWrongEndpointBeforeTransport()
+        {
+            FakeFeatureTransport transport = new FakeFeatureTransport();
+            HidEndpoint wrongCollection = new HidEndpoint(
+                "wrong-collection",
+                0x258A,
+                0x010C,
+                0x0001,
+                0x0006,
+                64,
+                64,
+                520);
+
+            Throws<ArgumentException>(
+                delegate
+                {
+                    new F87ProWiredReadService(transport)
+                        .ReadAsync(
+                            wrongCollection,
+                            TimeSpan.FromSeconds(1),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                },
+                "the reader rejects unrelated usage collections");
+            Equal(0, transport.SetCount + transport.GetCount,
+                "wrong descriptors never reach the feature transport");
+        }
+
+        private static void ReadRejectsFingerprintMismatchBeforeReadingConfiguration()
+        {
+            FakeFeatureTransport transport = new FakeFeatureTransport();
+            transport.Add(
+                F87ProWiredFeatureCommand.GetFingerprint,
+                1,
+                new byte[] { 0x03, 0, 0, 0, 1, 0x0C });
+
+            Throws<InvalidDataException>(
+                delegate
+                {
+                    new F87ProWiredReadService(transport)
+                        .ReadAsync(
+                            CreateWiredEndpoint(),
+                            TimeSpan.FromSeconds(1),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                },
+                "a different keyboard fingerprint stops the snapshot");
+            Equal(1, transport.Requests.Count,
+                "fingerprint mismatch does not trigger further device reads");
+        }
+
+        private static void ReadRejectsInvalidBlockSignature()
+        {
+            FakeFeatureTransport transport = new FakeFeatureTransport();
+            transport.Add(
+                F87ProWiredFeatureCommand.GetFingerprint,
+                1,
+                CreateFingerprint());
+            transport.Add(
+                F87ProWiredFeatureCommand.GetLed,
+                0,
+                CreateSignedBlock(
+                    F87ProWiredFeatureCodec.LedLength,
+                    0x7E,
+                    false,
+                    0,
+                    false));
+
+            Throws<InvalidDataException>(
+                delegate
+                {
+                    new F87ProWiredReadService(transport)
+                        .ReadAsync(
+                            CreateWiredEndpoint(),
+                            TimeSpan.FromSeconds(1),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                },
+                "an invalid LED signature rejects the snapshot");
+            Equal(2, transport.Requests.Count,
+                "an invalid LED block prevents later RGB and matrix reads");
+        }
+
+        private static void ReadRejectsMismatchedReplyHeader()
+        {
+            FakeFeatureTransport transport = new FakeFeatureTransport();
+            transport.Add(
+                F87ProWiredFeatureCommand.GetFingerprint,
+                1,
+                CreateFingerprint());
+            transport.CorruptNextReplyCommand = true;
+            transport.Add(
+                F87ProWiredFeatureCommand.GetLed,
+                0,
+                CreateSignedBlock(
+                    F87ProWiredFeatureCodec.LedLength,
+                    0x7E,
+                    false));
+
+            Throws<InvalidDataException>(
+                delegate
+                {
+                    new F87ProWiredReadService(transport)
+                        .ReadAsync(
+                            CreateWiredEndpoint(),
+                            TimeSpan.FromSeconds(1),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                },
+                "a reply with a different command echo is rejected");
+        }
+
+        private static void ReadSingleBlocksRejectWrongEndpointBeforeTransport()
+        {
+            FakeFeatureTransport transport = new FakeFeatureTransport();
+            HidEndpoint wrongEndpoint = new HidEndpoint(
+                "wrong-wired-feature-collection",
+                0x258A,
+                0x010C,
+                0xFF02,
+                0x0002,
+                64,
+                64,
+                F87ProWiredFeatureCodec.FullRequestLength);
+            F87ProWiredReadService service = new F87ProWiredReadService(transport);
+
+            Throws<ArgumentException>(
+                delegate
+                {
+                    service.ReadLedAsync(
+                        wrongEndpoint,
+                        TimeSpan.FromSeconds(1),
+                        CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                },
+                "a single LED read rejects an unrelated feature collection");
+            Throws<ArgumentException>(
+                delegate
+                {
+                    service.ReadRgbAsync(
+                        wrongEndpoint,
+                        TimeSpan.FromSeconds(1),
+                        CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                },
+                "a single RGB read rejects an unrelated feature collection");
+            Throws<ArgumentException>(
+                delegate
+                {
+                    service.ReadMatrixAsync(
+                        wrongEndpoint,
+                        0,
+                        TimeSpan.FromSeconds(1),
+                        CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                },
+                "a single matrix read rejects an unrelated feature collection");
+            Equal(0, transport.SetCount + transport.GetCount,
+                "single-block endpoint rejection happens before feature transport");
+        }
+
+        private static void ReadDoesNotSendWhenDeadlineCannotFitCommandInterval()
+        {
+            FakeFeatureTransport transport = new FakeFeatureTransport();
+            Throws<TimeoutException>(
+                delegate
+                {
+                    new F87ProWiredReadService(transport)
+                        .ReadFingerprintAsync(
+                            CreateWiredEndpoint(),
+                            TimeSpan.FromMilliseconds(10),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                },
+                "the reader expires before sending when less than one command interval remains");
+            Equal(0, transport.SetCount + transport.GetCount,
+                "a command whose interval cannot fit the deadline is not sent");
+        }
+
+        private static void ReadStopsAfterCancellationRaisedByFirstSet()
+        {
+            CancellationTokenSource cancellation = new CancellationTokenSource();
+            FakeFeatureTransport transport = new FakeFeatureTransport
+            {
+                CancelAfterSet = cancellation
+            };
+            transport.Add(
+                F87ProWiredFeatureCommand.GetFingerprint,
+                1,
+                CreateFingerprint());
+
+            Throws<OperationCanceledException>(
+                delegate
+                {
+                    new F87ProWiredReadService(transport)
+                        .ReadAsync(
+                            CreateWiredEndpoint(),
+                            TimeSpan.FromSeconds(1),
+                            cancellation.Token)
+                        .GetAwaiter()
+                        .GetResult();
+                },
+                "cancellation after SetFeatureReport stops the response read");
+            Equal(1, transport.SetCount,
+                "the first command is sent before the cancellation is observed");
+            Equal(0, transport.GetCount,
+                "a cancelled command is not followed by GetFeatureReport");
+            Equal(1, transport.Requests.Count,
+                "cancellation prevents the snapshot from issuing later blocks");
+        }
+
+        private static void ReadStopsBeforeNextBlockWhenCancellationFollowsFirstGet()
+        {
+            CancellationTokenSource cancellation = new CancellationTokenSource();
+            FakeFeatureTransport transport = new FakeFeatureTransport
+            {
+                CancelAfterGet = cancellation
+            };
+            transport.Add(
+                F87ProWiredFeatureCommand.GetFingerprint,
+                1,
+                CreateFingerprint());
+
+            Throws<OperationCanceledException>(
+                delegate
+                {
+                    new F87ProWiredReadService(transport)
+                        .ReadAsync(
+                            CreateWiredEndpoint(),
+                            TimeSpan.FromSeconds(1),
+                            cancellation.Token)
+                        .GetAwaiter()
+                        .GetResult();
+                },
+                "cancellation after the first response stops the next block");
+            Equal(1, transport.SetCount,
+                "only the fingerprint command is sent before cancellation");
+            Equal(1, transport.GetCount,
+                "the first response is read before cancellation");
+            Equal(1, transport.Requests.Count,
+                "the RGB and matrix blocks are never requested after cancellation");
+        }
+
+        private static void ReadStopsAfterDeadlineBeforeNextBlock()
+        {
+            FakeFeatureTransport transport = new FakeFeatureTransport
+            {
+                GetDelay = TimeSpan.FromMilliseconds(180)
+            };
+            transport.Add(
+                F87ProWiredFeatureCommand.GetFingerprint,
+                1,
+                CreateFingerprint());
+
+            Throws<TimeoutException>(
+                delegate
+                {
+                    new F87ProWiredReadService(transport)
+                        .ReadAsync(
+                            CreateWiredEndpoint(),
+                            TimeSpan.FromMilliseconds(120),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                },
+                "a deadline that expires during the first response stops the snapshot");
+            Equal(1, transport.SetCount,
+                "the first fingerprint command is the only command sent");
+            Equal(1, transport.GetCount,
+                "the delayed first response is read once");
+            Equal(1, transport.Requests.Count,
+                "an expired deadline prevents the next configuration block");
+        }
+
+        private static HidEndpoint CreateWiredEndpoint()
+        {
+            return new HidEndpoint(
+                "f87-wired-feature-test-" + Guid.NewGuid().ToString("N"),
+                0x258A,
+                0x010C,
+                0xFF00,
+                0x0001,
+                0,
+                0,
+                F87ProWiredFeatureCodec.FullRequestLength);
+        }
+
+        private static byte[] CreateFingerprint()
+        {
+            return new byte[] { 0x03, 0x00, 0x00, 0x00, 0x01, 0x0B };
+        }
+
+        private static byte[] CreateSignedBlock(
+            int length,
+            int signatureOffset,
+            bool matrix,
+            byte firstByte = 0,
+            bool signed = true)
+        {
+            byte[] data = new byte[length];
+            data[0] = firstByte;
+            if (signed)
+            {
+                if (matrix)
+                {
+                    data[signatureOffset] = 0;
+                    data[signatureOffset + 1] = 0;
+                    data[signatureOffset + 2] = 0x5A;
+                    data[signatureOffset + 3] = 0xA5;
+                }
+                else
+                {
+                    data[signatureOffset] = 0x5A;
+                    data[signatureOffset + 1] = 0xA5;
+                }
+            }
+            return data;
+        }
+
+        private static void True(bool condition, string message)
+        {
+            _assertions++;
+            if (!condition)
+            {
+                throw new InvalidOperationException("Assertion failed: " + message);
+            }
+        }
+
+        private static void Equal<T>(T expected, T actual, string message)
+        {
+            _assertions++;
+            if (!Object.Equals(expected, actual))
+            {
+                throw new InvalidOperationException(
+                    "Assertion failed: " + message +
+                    "; expected " + expected + ", actual " + actual);
+            }
+        }
+
+        private static void Throws<TException>(Action action, string message)
+            where TException : Exception
+        {
+            _assertions++;
+            try
+            {
+                action();
+            }
+            catch (TException)
+            {
+                return;
+            }
+            throw new InvalidOperationException(
+                "Assertion failed: " + message +
+                "; expected " + typeof(TException).Name);
+        }
+
+        private sealed class FakeFeatureTransport : IHidFeatureReportTransport
+        {
+            private readonly Dictionary<string, byte[]> _replies =
+                new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            private byte[] _pendingReply;
+
+            public readonly List<byte[]> Requests = new List<byte[]>();
+            public bool CorruptNextReplyCommand;
+            public CancellationTokenSource CancelAfterSet;
+            public CancellationTokenSource CancelAfterGet;
+            public TimeSpan GetDelay;
+            public int SetCount;
+            public int GetCount;
+
+            public void Add(
+                F87ProWiredFeatureCommand command,
+                byte sub,
+                byte[] payload)
+            {
+                _replies[Key(command, sub)] =
+                    CreateReply(command, sub, payload);
+            }
+
+            public Task<byte[]> GetFeatureReportAsync(
+                HidEndpoint endpoint,
+                byte reportId,
+                TimeSpan timeout,
+                CancellationToken cancellationToken)
+            {
+                GetCount++;
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return Task.FromCanceled<byte[]>(cancellationToken);
+                }
+                if (reportId != F87ProWiredFeatureCodec.ReportId ||
+                    _pendingReply == null)
+                {
+                    return Task.FromException<byte[]>(
+                        new InvalidDataException("Unexpected feature read."));
+                }
+
+                if (GetDelay > TimeSpan.Zero)
+                {
+                    if (GetDelay > timeout)
+                    {
+                        return Task.FromException<byte[]>(
+                            new TimeoutException(
+                                "The fake feature read exceeded its deadline."));
+                    }
+                    Task.Delay(GetDelay).GetAwaiter().GetResult();
+                }
+                byte[] result = (byte[])_pendingReply.Clone();
+                _pendingReply = null;
+                if (CancelAfterGet != null)
+                {
+                    CancelAfterGet.Cancel();
+                }
+                return Task.FromResult(result);
+            }
+
+            public Task SetFeatureReportAsync(
+                HidEndpoint endpoint,
+                byte[] report,
+                TimeSpan timeout,
+                CancellationToken cancellationToken)
+            {
+                SetCount++;
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return Task.FromCanceled(cancellationToken);
+                }
+                if (report == null ||
+                    report.Length != F87ProWiredFeatureCodec.FullRequestLength ||
+                    report[0] != F87ProWiredFeatureCodec.ReportId)
+                {
+                    return Task.FromException(
+                        new InvalidDataException("Invalid feature request."));
+                }
+
+                byte[] body = new byte[F87ProWiredFeatureCodec.RequestBodyLength];
+                Buffer.BlockCopy(report, 1, body, 0, body.Length);
+                F87ProWiredFeatureCommand command =
+                    (F87ProWiredFeatureCommand)body[0];
+                byte sub = body[1];
+                int totalLength = PayloadLength(command);
+                byte[] frame = F87ProWiredFeatureCodec.CreateReadFrame(
+                    command,
+                    sub,
+                    totalLength,
+                    0);
+                if (!BytesEqual(body, frame))
+                {
+                    return Task.FromException(
+                        new InvalidDataException("Unexpected read frame."));
+                }
+
+                Requests.Add((byte[])report.Clone());
+                byte[] reply;
+                if (!_replies.TryGetValue(Key(command, sub), out reply))
+                {
+                    return Task.FromException(
+                        new InvalidDataException("No fixture for the requested command."));
+                }
+
+                _pendingReply = (byte[])reply.Clone();
+                if (CorruptNextReplyCommand)
+                {
+                    CorruptNextReplyCommand = false;
+                    _pendingReply[1] ^= 0x01;
+                }
+                if (CancelAfterSet != null)
+                {
+                    CancelAfterSet.Cancel();
+                }
+                return Task.FromResult(0);
+            }
+
+            private static byte[] CreateReply(
+                F87ProWiredFeatureCommand command,
+                byte sub,
+                byte[] payload)
+            {
+                byte[] frame = new byte[F87ProWiredFeatureCodec.FullRequestLength];
+                frame[0] = F87ProWiredFeatureCodec.ReportId;
+                frame[1] = (byte)command;
+                frame[2] = sub;
+                frame[3] = 0;
+                frame[4] = 1;
+                frame[5] = 0;
+                frame[6] = (byte)payload.Length;
+                frame[7] = (byte)(payload.Length >> 8);
+                Buffer.BlockCopy(payload, 0, frame, 8, payload.Length);
+                return frame;
+            }
+
+            private static int PayloadLength(F87ProWiredFeatureCommand command)
+            {
+                switch (command)
+                {
+                    case F87ProWiredFeatureCommand.GetFingerprint:
+                        return F87ProWiredFeatureCodec.FingerprintLength;
+                    case F87ProWiredFeatureCommand.GetLed:
+                        return F87ProWiredFeatureCodec.LedLength;
+                    case F87ProWiredFeatureCommand.GetRgb:
+                        return F87ProWiredFeatureCodec.RgbLength;
+                    case F87ProWiredFeatureCommand.GetMatrix:
+                        return F87ProWiredFeatureCodec.MatrixLength;
+                    default:
+                        throw new InvalidDataException("Unexpected command.");
+                }
+            }
+
+            private static string Key(F87ProWiredFeatureCommand command, byte sub)
+            {
+                return ((byte)command).ToString("X2") + ":" + sub.ToString("X2");
+            }
+
+            private static bool BytesEqual(byte[] left, byte[] right)
+            {
+                if (left.Length != right.Length)
+                {
+                    return false;
+                }
+                for (int index = 0; index < left.Length; index++)
+                {
+                    if (left[index] != right[index])
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        }
+    }
+}
