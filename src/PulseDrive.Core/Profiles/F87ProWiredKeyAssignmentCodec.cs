@@ -490,9 +490,12 @@ namespace PulseDrive.Core.Profiles
 
             switch (name)
             {
-                case "Ctrl": third = 0xE0; return true;
-                case "Shift": third = 0xE1; return true;
-                case "Alt": third = 0xE2; return true;
+                case "Ctrl":
+                case "LCtrl": third = 0xE0; return true;
+                case "Shift":
+                case "LShift": third = 0xE1; return true;
+                case "Alt":
+                case "LAlt": third = 0xE2; return true;
                 case "LWin": third = 0xE3; return true;
                 case "RCtrl": third = 0xE4; return true;
                 case "RShift": third = 0xE5; return true;
@@ -547,6 +550,17 @@ namespace PulseDrive.Core.Profiles
                 case "Num0": third = 0x62; return true;
                 case "NumDecimal": third = 0x63; return true;
                 case "NumEqual": third = 0x67; return true;
+                case "Execute": third = 0x74; return true;
+                case "Help": third = 0x75; return true;
+                case "Menu": third = 0x76; return true;
+                case "Select": third = 0x77; return true;
+                case "Stop": third = 0x78; return true;
+                case "Again": third = 0x79; return true;
+                case "Undo": third = 0x7A; return true;
+                case "Cut": third = 0x7B; return true;
+                case "Copy": third = 0x7C; return true;
+                case "Paste": third = 0x7D; return true;
+                case "Find": third = 0x7E; return true;
                 case "BackslashIso": third = 0x64; return true;
                 case "Application": third = 0x65; return true;
                 case "NumComma": third = 0x85; return true;

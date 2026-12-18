@@ -39,6 +39,7 @@ namespace PulseDrive.Core.Tests
             WiredSingleKeyAssignmentUsesKeyboardUsageForModifiers();
             WiredSingleKeyAssignmentEncodesStandardPunctuationAndKeypad();
             WiredSingleKeyAssignmentEncodesExtendedStandardUsages();
+            WiredSingleKeyAssignmentEncodesKeyboardEditingUsages();
             WiredSingleKeyAssignmentEncodesMouseAndMedia();
             WiredSingleKeyAssignmentEncodesObservedChords();
             WiredSingleKeyAssignmentEncodesObservedBuiltins();
@@ -1048,12 +1049,14 @@ namespace PulseDrive.Core.Tests
             string[] names =
             {
                 "Ctrl", "Shift", "Alt", "LWin",
-                "RCtrl", "RShift", "RAlt", "RWin"
+                "RCtrl", "RShift", "RAlt", "RWin",
+                "LCtrl", "LShift", "LAlt"
             };
             byte[] usages =
             {
                 0xE0, 0xE1, 0xE2, 0xE3,
-                0xE4, 0xE5, 0xE6, 0xE7
+                0xE4, 0xE5, 0xE6, 0xE7,
+                0xE0, 0xE1, 0xE2
             };
 
             for (int index = 0; index < names.Length; index++)
@@ -1201,6 +1204,46 @@ namespace PulseDrive.Core.Tests
                 F87MacroKeyCatalog.IsSupported("NonConvert") &&
                 F87MacroKeyCatalog.IsSupported("Hangul"),
                 "the editor catalog exposes extended standard keyboard keys");
+        }
+
+        private static void WiredSingleKeyAssignmentEncodesKeyboardEditingUsages()
+        {
+            byte[] template =
+                F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+            string[] names =
+            {
+                "Execute", "Help", "Menu", "Select", "Stop", "Again",
+                "Undo", "Cut", "Copy", "Paste", "Find"
+            };
+            byte[] usages =
+            {
+                0x74, 0x75, 0x76, 0x77, 0x78, 0x79,
+                0x7A, 0x7B, 0x7C, 0x7D, 0x7E
+            };
+
+            for (int index = 0; index < names.Length; index++)
+            {
+                byte[] report = F87ProWiredKeyAssignmentCodec.Apply(
+                    template,
+                    F87KeyAssignmentLayer.Key,
+                    50 + index,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.KeyboardKey,
+                        names[index]));
+                int offset = 8 +
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50 + index) * 4;
+
+                Equal((byte)0x00, report[offset],
+                    names[index] + " encodes as a keyboard usage");
+                Equal((byte)0x00, report[offset + 1],
+                    names[index] + " leaves modifiers clear");
+                Equal((byte)0x00, report[offset + 2],
+                    names[index] + " leaves the secondary usage clear");
+                Equal(usages[index], report[offset + 3],
+                    names[index] + " uses the expected HID usage");
+                True(F87MacroKeyCatalog.IsSupported(names[index]),
+                    names[index] + " is available in the key-name catalog");
+            }
         }
 
         private static void WiredSingleKeyAssignmentEncodesMouseAndMedia()

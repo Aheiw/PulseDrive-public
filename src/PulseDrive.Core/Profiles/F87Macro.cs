@@ -240,7 +240,9 @@ namespace PulseDrive.Core.Profiles
                 "NumComma",
                 "BackslashIso", "Application", "Ro", "Kana", "Yen",
                 "Convert", "NonConvert", "Hangul", "Hanja", "LWin", "RCtrl",
-                "RShift", "RAlt", "RWin"
+                "RShift", "RAlt", "RWin", "LCtrl", "LShift", "LAlt",
+                "Execute", "Help", "Menu", "Select", "Stop", "Again",
+                "Undo", "Cut", "Copy", "Paste", "Find"
             };
             foreach (string key in named)
             {

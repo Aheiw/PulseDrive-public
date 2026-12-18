@@ -18,6 +18,7 @@ namespace PulseDrive.Core.Tests
             _assertions = 0;
             SuccessfulWriteIsReadBack();
             ExtendedKeyboardUsagePassesThroughVerifiedTransaction();
+            KeyboardEditingUsageBatchPassesThroughVerifiedTransaction();
             ReadbackFailureRestoresOriginalMatrix();
             AmbiguousWriteFailureRestoresOriginalMatrix();
             FailedRollbackReportsUnknownState();
@@ -118,6 +119,79 @@ namespace PulseDrive.Core.Tests
                     "right Win reaches the candidate KEY matrix as HID usage 0xE7");
                 Equal(1, transport.MatrixWriteCount,
                     "keyboard assignments use one candidate KEY write");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static void KeyboardEditingUsageBatchPassesThroughVerifiedTransaction()
+        {
+            string[] names =
+            {
+                "Execute", "Help", "Menu", "Select", "Stop", "Again",
+                "Undo", "Cut", "Copy", "Paste", "Find"
+            };
+            byte[] usages =
+            {
+                0x74, 0x75, 0x76, 0x77, 0x78, 0x79,
+                0x7A, 0x7B, 0x7C, 0x7D, 0x7E
+            };
+            byte[] original = CreateMatrix();
+            FakeFeatureTransport transport =
+                new FakeFeatureTransport(original);
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87KeyAssignmentDraft draft = CreateDraft();
+                for (int index = 0; index < names.Length; index++)
+                {
+                    draft.Set(
+                        F87KeyAssignmentLayer.Key,
+                        50 + index,
+                        new F87KeyAssignment(
+                            F87KeyAssignmentKind.KeyboardKey,
+                            names[index]));
+                }
+
+                F87ProWiredKeyAssignmentResult result =
+                    CreateService(transport, directory)
+                        .ApplyDraftWithReadbackAsync(
+                            CreateEndpoint(),
+                            draft,
+                            TimeSpan.FromSeconds(3),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+
+                True(result.ReadbackVerified,
+                    "editing-key assignments require exact matrix readback");
+                Equal(1, transport.MatrixWriteCount,
+                    "the editing-key batch uses one candidate matrix write");
+                for (int index = 0; index < names.Length; index++)
+                {
+                    int slot =
+                        F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50 + index);
+                    int offset = slot * 4;
+                    Equal((byte)0x00, transport.Matrix[offset],
+                        names[index] + " is stored as a keyboard assignment");
+                    Equal((byte)0x00, transport.Matrix[offset + 1],
+                        names[index] + " leaves modifier bits clear");
+                    Equal((byte)0x00, transport.Matrix[offset + 2],
+                        names[index] + " leaves the second usage clear");
+                    Equal(usages[index], transport.Matrix[offset + 3],
+                        names[index] + " reaches the fake matrix as the expected usage");
+
+                    F87ProWiredMatrixSlot decoded =
+                        F87ProWiredMatrixDecoder.DecodeLayer(
+                            0,
+                            transport.Matrix)[slot];
+                    Equal("键盘：" + names[index], decoded.Description,
+                        names[index] + " round-trips through matrix decoding");
+                    True(decoded.IsFullyDecoded,
+                        names[index] + " is reported as fully decoded");
+                }
             }
             finally
             {

@@ -639,6 +639,17 @@ namespace PulseDrive.Core.Devices.Aula
                 usages[0x69 + index] =
                     "F" + (index + 14).ToString(CultureInfo.InvariantCulture);
             }
+            usages[0x74] = "Execute";
+            usages[0x75] = "Help";
+            usages[0x76] = "Menu";
+            usages[0x77] = "Select";
+            usages[0x78] = "Stop";
+            usages[0x79] = "Again";
+            usages[0x7A] = "Undo";
+            usages[0x7B] = "Cut";
+            usages[0x7C] = "Copy";
+            usages[0x7D] = "Paste";
+            usages[0x7E] = "Find";
             usages[0x85] = "Num ,";
             usages[0x87] = "Ro";
             usages[0x88] = "Kana";
