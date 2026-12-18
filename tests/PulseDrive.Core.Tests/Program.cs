@@ -49,11 +49,23 @@ namespace PulseDrive.Core.Tests
                     return 0;
                 }
                 if (Environment.CommandLine.IndexOf(
+                    "--test-f87-keyboard-profiles",
+                    StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    F87KeyAssignmentProfileLibraryTests.Run(True);
+                    Console.WriteLine(
+                        "PASS: {0} F87 keyboard profile assertions",
+                        _assertions);
+                    return 0;
+                }
+                if (Environment.CommandLine.IndexOf(
                     "--test-f87-key-assignment",
                     StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     F87ProKeyboardLayoutTests.Run(True);
                     F87KeyAssignmentDraftTests.Run(True);
+                    F87KeyAssignmentDraftStoreTests.Run(True);
+                    F87KeyAssignmentProfileLibraryTests.Run(True);
                     Console.WriteLine(
                         "PASS: {0} F87 key assignment assertions",
                         _assertions);
@@ -136,6 +148,7 @@ namespace PulseDrive.Core.Tests
                 F87MacroLibraryTests.Run(True);
                 F87KeyAssignmentDraftTests.Run(True);
                 F87KeyAssignmentDraftStoreTests.Run(True);
+                F87KeyAssignmentProfileLibraryTests.Run(True);
                 F87ProfileTests.Run(True);
                 F87ProfileLibraryTests.Run(True);
                 F87PerKeyColorDraftCodecTests.Run(True);

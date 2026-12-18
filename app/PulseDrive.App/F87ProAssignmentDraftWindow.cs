@@ -36,8 +36,15 @@ namespace PulseDrive.App
         private readonly Button _writeDeviceButton;
         private readonly Button _applyAssignmentButton;
         private readonly Button _restoreSelectionButton;
+        private readonly Button _loadProfileButton;
+        private readonly Button _copyProfileButton;
+        private readonly Button _renameProfileButton;
+        private readonly Button _deleteProfileButton;
+        private readonly ComboBox _profileLibraryList;
+        private readonly TextBox _profileName;
         private readonly F87MacroLibrary _macroLibrary;
         private readonly F87KeyAssignmentDraftStore _draftStore;
+        private readonly F87KeyAssignmentProfileLibrary _profileLibrary;
         private readonly F87ProWiredKeyAssignmentService _wiredAssignmentService;
         private readonly HidEndpoint _wiredEndpoint;
         private readonly HashSet<int> _selectedKeyNumbers =
@@ -54,7 +61,9 @@ namespace PulseDrive.App
         private string _autosaveLoadError;
         private bool _loading;
         private bool _updatingMacroValue;
+        private bool _updatingProfileList;
         private bool _deviceWriteInProgress;
+        private string _activeProfilePath;
 
         internal F87ProAssignmentDraftWindow(
             F87ProWiredKeyAssignmentService wiredAssignmentService,
@@ -70,6 +79,11 @@ namespace PulseDrive.App
                 "PulseDrive",
                 "keyboard",
                 "current.pdassign"));
+            _profileLibrary = new F87KeyAssignmentProfileLibrary(Path.Combine(
+                localData,
+                "PulseDrive",
+                "keyboard",
+                "profiles"));
             _macroLibrary = new F87MacroLibrary(Path.Combine(
                 localData,
                 "PulseDrive",
@@ -128,11 +142,15 @@ namespace PulseDrive.App
             root.Children.Add(heading);
 
             Grid toolbar = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            toolbar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            toolbar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
             toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            toolbar.Children.Add(Label("草稿名称", 0));
+            TextBlock draftNameLabel = Label("草稿名称", 0);
+            Grid.SetRow(draftNameLabel, 0);
+            toolbar.Children.Add(draftNameLabel);
             _name = new TextBox
             {
                 Height = 30,
@@ -143,16 +161,91 @@ namespace PulseDrive.App
             AutomationProperties.SetName(_name, "键位草稿名称");
             _name.TextChanged += delegate { MarkDraftNamePending(); };
             Grid.SetColumn(_name, 1);
+            Grid.SetRow(_name, 0);
             toolbar.Children.Add(_name);
             Button import = Button("导入", "从 .pdassign 文件读取离线草稿");
             import.Click += delegate { ImportDraft(); };
             Grid.SetColumn(import, 2);
+            Grid.SetRow(import, 0);
             toolbar.Children.Add(import);
             Button export = Button("导出", "将当前离线草稿写入 .pdassign 文件");
             export.Margin = new Thickness(8, 0, 0, 0);
             export.Click += delegate { ExportDraft(); };
             Grid.SetColumn(export, 3);
+            Grid.SetRow(export, 0);
             toolbar.Children.Add(export);
+
+            StackPanel profileBar = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 8, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            profileBar.Children.Add(new TextBlock
+            {
+                Text = "方案",
+                FontSize = 12,
+                Foreground = MutedBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 8, 0)
+            });
+            _profileLibraryList = new ComboBox
+            {
+                Height = 30,
+                Width = 168,
+                ToolTip = "PulseDrive 私有键位草稿库；不兼容声明、不切换板载档位"
+            };
+            AutomationProperties.SetName(_profileLibraryList, "本机键位方案");
+            _profileLibraryList.SelectionChanged += delegate
+            {
+                OnProfileLibrarySelectionChanged();
+                UpdateProfileLibraryButtons();
+            };
+            profileBar.Children.Add(_profileLibraryList);
+            _profileName = new TextBox
+            {
+                Height = 30,
+                Width = 138,
+                Margin = new Thickness(6, 0, 0, 0),
+                Padding = new Thickness(7, 4, 7, 4),
+                Text = _draft.Name,
+                ToolTip = "保存、复制或重命名时使用的本机方案名称"
+            };
+            AutomationProperties.SetName(_profileName, "本机键位方案名称");
+            profileBar.Children.Add(_profileName);
+            _loadProfileButton = Button(
+                "载入",
+                "将所选本机 .pdassign 方案载入当前草稿；不会写入键盘");
+            _loadProfileButton.Margin = new Thickness(6, 0, 0, 0);
+            _loadProfileButton.Click += delegate { LoadAssignmentProfile(); };
+            profileBar.Children.Add(_loadProfileButton);
+            Button saveProfile = Button(
+                "保存方案",
+                "按草稿名称创建或更新本机键位方案");
+            saveProfile.Margin = new Thickness(6, 0, 0, 0);
+            saveProfile.Click += delegate { SaveAssignmentProfile(); };
+            profileBar.Children.Add(saveProfile);
+            _copyProfileButton = Button(
+                "复制",
+                "复制所选本机键位方案，并使用草稿名称");
+            _copyProfileButton.Margin = new Thickness(6, 0, 0, 0);
+            _copyProfileButton.Click += delegate { CopyAssignmentProfile(); };
+            profileBar.Children.Add(_copyProfileButton);
+            _renameProfileButton = Button(
+                "改名",
+                "将所选本机键位方案改为当前草稿名称");
+            _renameProfileButton.Margin = new Thickness(6, 0, 0, 0);
+            _renameProfileButton.Click += delegate { RenameAssignmentProfile(); };
+            profileBar.Children.Add(_renameProfileButton);
+            _deleteProfileButton = Button(
+                "删除",
+                "仅删除所选本机方案文件，不影响键盘或当前草稿");
+            _deleteProfileButton.Margin = new Thickness(6, 0, 0, 0);
+            _deleteProfileButton.Click += delegate { DeleteAssignmentProfile(); };
+            profileBar.Children.Add(_deleteProfileButton);
+            Grid.SetRow(profileBar, 1);
+            Grid.SetColumnSpan(profileBar, 4);
+            toolbar.Children.Add(profileBar);
             Grid.SetRow(toolbar, 1);
             root.Children.Add(toolbar);
 
@@ -326,6 +419,8 @@ namespace PulseDrive.App
 
             Closing += OnClosing;
             LoadSelectedAssignment();
+            RefreshAssignmentProfiles(null);
+            UpdateProfileLibraryButtons();
             if (_autosaveLoadFailed)
             {
                 _status.Text = "自动恢复失败，原文件已保留；" +
@@ -1106,6 +1201,362 @@ namespace PulseDrive.App
                     "已恢复 {0} 个所选键，但自动保存失败；请先导出草稿再关闭。",
                     restoredCount);
             _status.Foreground = saved ? AccentBrush : WarningBrush;
+        }
+
+        private void LoadAssignmentProfile()
+        {
+            F87KeyAssignmentProfileEntry selected = GetSelectedProfile();
+            if (selected == null || !selected.IsValid)
+            {
+                _status.Text = "请选择一个可读取的本机键位方案。";
+                _status.Foreground = WarningBrush;
+                return;
+            }
+            if (!ResolvePendingEdits() || !ConfirmReplaceUnsavedDraft())
+            {
+                return;
+            }
+
+            try
+            {
+                ApplyLoadedProfile(_profileLibrary.Load(selected.Path));
+            }
+            catch (Exception error)
+            {
+                _status.Text = "载入本机键位方案失败：" + error.Message;
+                _status.Foreground = WarningBrush;
+            }
+        }
+
+        private void SaveAssignmentProfile()
+        {
+            if (!ResolvePendingEdits())
+            {
+                return;
+            }
+
+            try
+            {
+                F87KeyAssignmentDraft profileDraft =
+                    _draft.Rename(GetProfileLibraryName());
+                F87KeyAssignmentProfileEntry existing =
+                    FindProfileByName(profileDraft.Name);
+                if (existing != null &&
+                    !String.Equals(
+                        existing.Path,
+                        _activeProfilePath,
+                        StringComparison.OrdinalIgnoreCase) &&
+                    MessageBox.Show(
+                        this,
+                        "同名本机方案已存在。替换该方案的键位内容？",
+                        "覆盖键位方案",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                {
+                    return;
+                }
+
+                F87KeyAssignmentProfileEntry saved = existing == null
+                    ? _profileLibrary.Create(profileDraft)
+                    : _profileLibrary.Update(existing.Path, profileDraft);
+                _activeProfilePath = saved.Path;
+                RefreshAssignmentProfiles(saved.Path);
+                bool autosaved = SaveAutosavedDraft();
+                _status.Text = autosaved
+                    ? "键位方案已保存到本机；不会写入键盘或切换板载档位。"
+                    : "键位方案已保存，但当前草稿自动保存失败；方案库仍保留此版本。";
+                _status.Foreground = autosaved ? AccentBrush : WarningBrush;
+            }
+            catch (Exception error)
+            {
+                _status.Text = "保存本机键位方案失败：" + error.Message;
+                _status.Foreground = WarningBrush;
+            }
+        }
+
+        private void CopyAssignmentProfile()
+        {
+            F87KeyAssignmentProfileEntry selected = GetSelectedProfile();
+            if (selected == null || !selected.IsValid)
+            {
+                _status.Text = "请选择一个可复制的本机键位方案。";
+                _status.Foreground = WarningBrush;
+                return;
+            }
+            if (!ResolvePendingEdits() || !ConfirmReplaceUnsavedDraft())
+            {
+                return;
+            }
+
+            try
+            {
+                F87KeyAssignmentProfileEntry copied = _profileLibrary.Copy(
+                    selected.Path,
+                    GetProfileLibraryName());
+                ApplyLoadedProfile(copied);
+            }
+            catch (Exception error)
+            {
+                _status.Text = "复制本机键位方案失败：" + error.Message;
+                _status.Foreground = WarningBrush;
+            }
+        }
+
+        private void RenameAssignmentProfile()
+        {
+            F87KeyAssignmentProfileEntry selected = GetSelectedProfile();
+            if (selected == null || !selected.IsValid)
+            {
+                _status.Text = "请选择一个可重命名的本机键位方案。";
+                _status.Foreground = WarningBrush;
+                return;
+            }
+
+            bool isActive = String.Equals(
+                selected.Path,
+                _activeProfilePath,
+                StringComparison.OrdinalIgnoreCase);
+            if (isActive && !ResolvePendingEdits())
+            {
+                return;
+            }
+
+            try
+            {
+                string name = GetProfileLibraryName();
+                F87KeyAssignmentProfileEntry renamed;
+                if (isActive)
+                {
+                    F87KeyAssignmentDraft renamedDraft = _draft.Rename(name);
+                    renamed = _profileLibrary.Update(
+                        selected.Path,
+                        renamedDraft);
+                    _draft = renamedDraft;
+                    _hasPendingAssignmentEdits = false;
+                    _hasPendingNameEdit = false;
+                    _loading = true;
+                    try
+                    {
+                        _name.Text = _draft.Name;
+                    }
+                    finally
+                    {
+                        _loading = false;
+                    }
+                }
+                else
+                {
+                    renamed = _profileLibrary.Rename(selected.Path, name);
+                }
+
+                RefreshAssignmentProfiles(renamed.Path);
+                bool autosaved = !isActive || SaveAutosavedDraft();
+                _status.Text = autosaved
+                    ? "本机键位方案已重命名；未写入键盘。"
+                    : "方案已重命名，但当前草稿自动保存失败。";
+                _status.Foreground = autosaved ? AccentBrush : WarningBrush;
+            }
+            catch (Exception error)
+            {
+                _status.Text = "重命名本机键位方案失败：" + error.Message;
+                _status.Foreground = WarningBrush;
+            }
+        }
+
+        private void DeleteAssignmentProfile()
+        {
+            F87KeyAssignmentProfileEntry selected = GetSelectedProfile();
+            if (selected == null)
+            {
+                _status.Text = "请选择要删除的本机键位方案。";
+                _status.Foreground = WarningBrush;
+                return;
+            }
+            if (MessageBox.Show(
+                    this,
+                    "仅删除本机方案文件，不影响当前草稿或键盘。继续？",
+                    "删除本机键位方案",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            try
+            {
+                _profileLibrary.Delete(selected.Path);
+                if (String.Equals(
+                    selected.Path,
+                    _activeProfilePath,
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    _activeProfilePath = null;
+                }
+                RefreshAssignmentProfiles(null);
+                _status.Text = "本机键位方案已删除；当前草稿与键盘未更改。";
+                _status.Foreground = AccentBrush;
+            }
+            catch (Exception error)
+            {
+                _status.Text = "删除本机键位方案失败：" + error.Message;
+                _status.Foreground = WarningBrush;
+            }
+        }
+
+        private void ApplyLoadedProfile(F87KeyAssignmentProfileEntry profile)
+        {
+            _draft = profile.Draft;
+            _activeProfilePath = profile.Path;
+            _hasPendingAssignmentEdits = false;
+            _hasPendingNameEdit = false;
+            _hasUnsavedDraftChanges = false;
+            _autosaveLoadFailed = false;
+            _loading = true;
+            try
+            {
+                _name.Text = _draft.Name;
+                _profileName.Text = _draft.Name;
+            }
+            finally
+            {
+                _loading = false;
+            }
+
+            LoadSelectedAssignment();
+            bool autosaved = SaveAutosavedDraft();
+            RefreshAssignmentProfiles(profile.Path);
+            UpdateProfileLibraryButtons();
+            _status.Text = autosaved
+                ? "已载入本机键位方案并更新当前草稿；未写入键盘。"
+                : "已载入本机键位方案，但当前草稿自动保存失败；方案文件仍保留。";
+            _status.Foreground = autosaved ? AccentBrush : WarningBrush;
+        }
+
+        private bool ConfirmReplaceUnsavedDraft()
+        {
+            if (!_hasUnsavedDraftChanges && !_autosaveLoadFailed)
+            {
+                return true;
+            }
+
+            return MessageBox.Show(
+                this,
+                _autosaveLoadFailed
+                    ? "自动保存草稿无法读取；载入会替换当前内存草稿，但原文件保留。继续？"
+                    : "当前草稿自动保存失败；载入会替换未保存内容。继续？",
+                "替换当前键位草稿",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning) == MessageBoxResult.Yes;
+        }
+
+        private void RefreshAssignmentProfiles(string selectedPath)
+        {
+            if (_profileLibraryList == null)
+            {
+                return;
+            }
+
+            if (selectedPath == null)
+            {
+                F87KeyAssignmentProfileEntry current = GetSelectedProfile();
+                selectedPath = current == null ? null : current.Path;
+            }
+
+            _updatingProfileList = true;
+            try
+            {
+                _profileLibraryList.Items.Clear();
+                foreach (F87KeyAssignmentProfileEntry entry in
+                    _profileLibrary.List())
+                {
+                    _profileLibraryList.Items.Add(entry);
+                    if (selectedPath != null &&
+                        String.Equals(
+                            entry.Path,
+                            selectedPath,
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        _profileLibraryList.SelectedItem = entry;
+                    }
+                }
+            }
+            finally
+            {
+                _updatingProfileList = false;
+            }
+
+            F87KeyAssignmentProfileEntry selected = GetSelectedProfile();
+            if (selected != null && selected.IsValid)
+            {
+                _profileName.Text = selected.Name;
+            }
+            UpdateProfileLibraryButtons();
+        }
+
+        private void OnProfileLibrarySelectionChanged()
+        {
+            if (_updatingProfileList)
+            {
+                return;
+            }
+
+            F87KeyAssignmentProfileEntry selected = GetSelectedProfile();
+            if (selected != null && selected.IsValid)
+            {
+                _profileName.Text = selected.Name;
+            }
+        }
+
+        private void UpdateProfileLibraryButtons()
+        {
+            F87KeyAssignmentProfileEntry selected = GetSelectedProfile();
+            bool hasSelection = selected != null;
+            bool canUse = hasSelection && selected.IsValid;
+            _loadProfileButton.IsEnabled = canUse;
+            _copyProfileButton.IsEnabled = canUse;
+            _renameProfileButton.IsEnabled = canUse;
+            _deleteProfileButton.IsEnabled = hasSelection;
+        }
+
+        private F87KeyAssignmentProfileEntry GetSelectedProfile()
+        {
+            return _profileLibraryList == null
+                ? null
+                : _profileLibraryList.SelectedItem as
+                    F87KeyAssignmentProfileEntry;
+        }
+
+        private F87KeyAssignmentProfileEntry FindProfileByName(string name)
+        {
+            F87KeyAssignmentProfileEntry match = null;
+            foreach (F87KeyAssignmentProfileEntry entry in
+                _profileLibrary.List())
+            {
+                if (!entry.IsValid ||
+                    !String.Equals(
+                        entry.Name,
+                        name,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (match != null)
+                {
+                    throw new InvalidOperationException(
+                        "键位方案存在重名文件；请先清理重复方案。");
+                }
+                match = entry;
+            }
+            return match;
+        }
+
+        private string GetProfileLibraryName()
+        {
+            if (String.IsNullOrWhiteSpace(_profileName.Text))
+            {
+                throw new ArgumentException("本机方案名称不能为空。");
+            }
+            return _profileName.Text.Trim();
         }
 
         private void ImportDraft()
