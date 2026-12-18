@@ -378,8 +378,8 @@ namespace PulseDrive.App
             };
             assignmentActions.Children.Add(_restoreSelectionButton);
             _writeDeviceButton = Button(
-                "发送 KEY 草稿层",
-                "发送前仍会单独审阅整个 KEY 层；批量选择时禁用");
+                "发送所选 KEY 键位",
+                "只应用当前选择中已编辑且可编码的键位；其他草稿改动不会发送");
             _writeDeviceButton.Margin = new Thickness(8, 0, 0, 0);
             _writeDeviceButton.Click += async delegate
             {
@@ -686,17 +686,16 @@ namespace PulseDrive.App
         private async System.Threading.Tasks.Task ApplySelectedKeyToDeviceAsync()
         {
             LayerOption layer = _layer.SelectedItem as LayerOption;
-            KeyOption key = _key.SelectedItem as KeyOption;
-            if (_selectedKeyNumbers.Count != 1)
+            List<int> selectedKeyNumbers = GetSelectedKeyNumbers();
+            if (selectedKeyNumbers.Count == 0)
             {
-                _status.Text = "多键范围仅用于本机草稿；设备写入只允许单键审阅。";
+                _status.Text = "请先选择要应用的键位；设备数据未更改。";
                 _status.Foreground = WarningBrush;
                 return;
             }
             if (_wiredEndpoint == null ||
                 _wiredAssignmentService == null ||
                 layer == null ||
-                key == null ||
                 _deviceWriteInProgress)
             {
                 return;
@@ -709,7 +708,7 @@ namespace PulseDrive.App
                 return;
             }
             if ((_hasPendingAssignmentEdits || _hasPendingNameEdit) &&
-                !TryApplyPendingEdits(layer.Layer, GetSelectedKeyNumbers()))
+                !TryApplyPendingEdits(layer.Layer, selectedKeyNumbers))
             {
                 return;
             }
@@ -720,17 +719,16 @@ namespace PulseDrive.App
                 return;
             }
 
-            int appliedKeyCount;
             try
             {
-                appliedKeyCount =
-                    F87ProWiredKeyAssignmentService.ValidateDraft(
+                F87ProWiredKeyAssignmentService.ValidateSelectedDraft(
                     _draft,
-                    layer.Layer);
+                    layer.Layer,
+                    selectedKeyNumbers);
             }
             catch (NotSupportedException error)
             {
-                _status.Text = "当前层草稿没有可写改动或包含不能编码的项目，未发送：" +
+                _status.Text = "所选键位没有可写改动或包含不能编码的项目，未发送：" +
                     error.Message;
                 _status.Foreground = WarningBrush;
                 return;
@@ -740,9 +738,9 @@ namespace PulseDrive.App
             MessageBoxResult confirmation = MessageBox.Show(
                 this,
                 "即将通过 USB 有线候选通道读取指纹和当前 " + layerName +
-                    " 矩阵，然后发送该草稿层中的 " +
-                    appliedKeyCount.ToString(CultureInfo.InvariantCulture) +
-                    " 个可编码键位。只要指纹、矩阵签名和可写槽检查通过，才会发送最小变更；写后会读回逐字节核对，失败时尝试一次恢复该层原矩阵。内置功能可能切换连接/系统模式或锁定键盘，请确认指派位置。协议来自社区逆向资料，并非 AULA 厂商确认；保存的 .bin 是候选数据，不是设备备份。继续？",
+                    " 矩阵，然后仅应用所选键位 " +
+                    DescribeKeyNumbers(selectedKeyNumbers) +
+                    "。只会发送与实时矩阵不同的可编码映射；选择外的草稿修改不会发送，实际变更将在读取实时矩阵后确定。写后会读回逐字节核对，失败时尝试一次恢复该层原矩阵。内置功能可能切换连接/系统模式或锁定键盘，请确认指派位置。协议来自社区逆向资料，并非 AULA 厂商确认；保存的 .bin 是候选数据，不是设备备份。继续？",
                 "确认发送有线 " + layerName + " 候选",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
@@ -759,9 +757,11 @@ namespace PulseDrive.App
             try
             {
                 F87ProWiredKeyAssignmentResult result =
-                    await _wiredAssignmentService.ApplyDraftWithReadbackAsync(
+                    await _wiredAssignmentService.ApplySelectedDraftWithReadbackAsync(
                         _wiredEndpoint,
                         _draft,
+                        layer.Layer,
+                        selectedKeyNumbers,
                         TimeSpan.FromSeconds(8),
                         CancellationToken.None);
                 _status.Text =
@@ -769,7 +769,7 @@ namespace PulseDrive.App
                         " 矩阵读回与目标数据完全匹配。" +
                         "候选报文含 " +
                         result.AppliedKeyCount.ToString(CultureInfo.InvariantCulture) +
-                        " 个草稿键位。协议仍是社区逆向候选，候选数据：" +
+                        " 个所选草稿键位。协议仍是社区逆向候选，候选数据：" +
                         result.CandidateReportPath;
                 _status.Foreground = AccentBrush;
             }
@@ -1841,10 +1841,12 @@ namespace PulseDrive.App
             }
 
             LayerOption layer = _layer.SelectedItem as LayerOption;
-            KeyOption key = _key.SelectedItem as KeyOption;
             KindOption kind = _kind.SelectedItem as KindOption;
+            List<int> selectedKeyNumbers = GetSelectedKeyNumbers();
             bool supported = false;
-            if (layer != null && key != null && kind != null)
+            if (layer != null &&
+                selectedKeyNumbers.Count > 0 &&
+                kind != null)
             {
                 try
                 {
@@ -1853,24 +1855,33 @@ namespace PulseDrive.App
                         kind.Kind == F87KeyAssignmentKind.Unassigned
                             ? null
                             : _value.Text.Trim());
-                    supported = F87ProWiredKeyAssignmentCodec.CanApply(
-                        key.Key.KeyNumber,
-                        assignment);
+                    supported = true;
+                    foreach (int keyNumber in selectedKeyNumbers)
+                    {
+                        if (!F87ProWiredKeyAssignmentCodec.CanApply(
+                            keyNumber,
+                            assignment))
+                        {
+                            supported = false;
+                            break;
+                        }
+                    }
                 }
                 catch (ArgumentException)
                 {
                     supported = false;
                 }
             }
-            if (_draft != null)
+            if (_draft != null &&
+                layer != null &&
+                selectedKeyNumbers.Count > 0)
             {
                 try
                 {
-                    F87ProWiredKeyAssignmentService.ValidateDraft(
+                    F87ProWiredKeyAssignmentService.ValidateSelectedDraft(
                         _draft,
-                        layer == null
-                            ? F87KeyAssignmentLayer.Key
-                            : layer.Layer);
+                        layer.Layer,
+                        selectedKeyNumbers);
                     if (!_hasPendingAssignmentEdits)
                     {
                         supported = true;
@@ -1886,18 +1897,18 @@ namespace PulseDrive.App
                 _wiredAssignmentService != null &&
                 layer != null &&
                 layer.Layer == F87KeyAssignmentLayer.Key &&
-                _selectedKeyNumbers.Count == 1 &&
+                selectedKeyNumbers.Count > 0 &&
                 supported &&
                 !_deviceWriteInProgress;
-            _writeDeviceButton.ToolTip = _selectedKeyNumbers.Count != 1
-                ? "多键选择仅用于本机草稿；请单选后再进入设备写入审阅"
+            _writeDeviceButton.ToolTip = selectedKeyNumbers.Count == 0
+                ? "先选择一个或多个键；发送时只包含选择中已编辑的键位"
                 : _wiredEndpoint == null
                 ? "需要唯一的 258A:010C / FF00:0001 / 520 字节 Feature 接口"
                 : layer != null && layer.Layer == F87KeyAssignmentLayer.Fn1
                     ? "FN1 可离线编辑；设备写入禁用，直到层命令得到验证"
                 : supported
-                    ? "先读取指纹和 KEY 基线，写入后逐字节读回核对；协议仍是社区候选"
-                        : "仅支持已观察的键盘、鼠标、多媒体、内置功能、受限组合键或清空；宏和非基线原始值不开放";
+                    ? "只应用选择中的已编辑键位；先读取指纹和 KEY 基线，写入后逐字节读回核对，失败时回滚；协议仍是社区候选"
+                    : "选择中含锁定键、无改动键或不支持的映射；宏和非基线原始值不开放";
         }
 
         private void RefreshMacroChoices(string selectedName)

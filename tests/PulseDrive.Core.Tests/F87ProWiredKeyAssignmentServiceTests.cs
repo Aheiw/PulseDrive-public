@@ -18,6 +18,10 @@ namespace PulseDrive.Core.Tests
             _assertions = 0;
             LegacyEntryUsesVerifiedTransaction();
             LiveMatrixBaselinePreservesUneditedSlots();
+            SelectedApplyOnlyWritesSelectedKeys();
+            SelectedApplyRejectsInvalidTargetsBeforeHid();
+            SelectedApplySkipsNoOpAssignments();
+            ExpiredDeadlineBeforeWriteDoesNotRollback();
             SuccessfulWriteIsReadBack();
             ExtendedKeyboardUsagePassesThroughVerifiedTransaction();
             KeyboardEditingUsageBatchPassesThroughVerifiedTransaction();
@@ -93,6 +97,274 @@ namespace PulseDrive.Core.Tests
                         transport.Matrix[untouchedOffset + index],
                         "unedited live matrix bytes are preserved");
                 }
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static void SelectedApplyOnlyWritesSelectedKeys()
+        {
+            byte[] original = CreateMatrix();
+            int unselectedOffset =
+                F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4;
+            int clearOffset =
+                F87ProWiredKeyAssignmentCodec.GetMatrixSlot(53) * 4;
+            original[unselectedOffset] = 0x81;
+            original[unselectedOffset + 1] = 0x27;
+            original[unselectedOffset + 2] = 0x49;
+            original[unselectedOffset + 3] = 0x63;
+            original[clearOffset] = 0x11;
+            original[clearOffset + 1] = 0x22;
+            original[clearOffset + 2] = 0x33;
+            original[clearOffset + 3] = 0x44;
+            FakeFeatureTransport transport =
+                new FakeFeatureTransport(original);
+            F87KeyAssignmentDraft draft =
+                F87KeyAssignmentDraft.CreateOfficialBaseline();
+            draft.Set(
+                F87KeyAssignmentLayer.Key,
+                50,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "B"));
+            draft.Set(
+                F87KeyAssignmentLayer.Key,
+                51,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Macro,
+                    "UnselectedMacro"));
+            draft.Set(
+                F87KeyAssignmentLayer.Key,
+                52,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "D"));
+            draft.Set(
+                F87KeyAssignmentLayer.Key,
+                53,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Unassigned,
+                    null));
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87ProWiredKeyAssignmentResult result =
+                    CreateService(transport, directory)
+                        .ApplySelectedDraftWithReadbackAsync(
+                            CreateEndpoint(),
+                            draft,
+                            F87KeyAssignmentLayer.Key,
+                            new int[] { 50, 52, 53 },
+                            TimeSpan.FromSeconds(3),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+
+                int firstSelectedOffset =
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4;
+                int secondSelectedOffset =
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(52) * 4;
+                F87ProWiredKeyAssignmentService.ValidateSelectedDraft(
+                    draft,
+                    F87KeyAssignmentLayer.Key,
+                    new int[] { 53 });
+                True(result.ReadbackVerified,
+                    "selected-key writes require exact live-matrix readback");
+                Equal(3, result.AppliedKeyCount,
+                    "only selected, changed assignments are counted");
+                Equal((byte)0x05, transport.Matrix[firstSelectedOffset + 3],
+                    "the first selected key receives its draft assignment");
+                Equal((byte)0x07, transport.Matrix[secondSelectedOffset + 3],
+                    "the second selected key receives its draft assignment");
+                for (int index = 0; index < 4; index++)
+                {
+                    Equal(original[unselectedOffset + index],
+                        transport.Matrix[unselectedOffset + index],
+                        "an unselected live slot is preserved even when its draft mapping is unsupported");
+                    Equal((byte)0, transport.Matrix[clearOffset + index],
+                        "a selected unassigned mapping clears its live slot");
+                }
+                Equal(1, transport.MatrixWriteCount,
+                    "the selected batch uses one candidate matrix write");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static void SelectedApplyRejectsInvalidTargetsBeforeHid()
+        {
+            F87KeyAssignmentDraft draft = CreateDraft();
+            string directory = CreateTempDirectory();
+            try
+            {
+                FakeFeatureTransport duplicateTransport =
+                    new FakeFeatureTransport(CreateMatrix());
+                Throws<ArgumentException>(
+                    delegate
+                    {
+                        CreateService(duplicateTransport, directory)
+                            .ApplySelectedDraftWithReadbackAsync(
+                                CreateEndpoint(),
+                                draft,
+                                F87KeyAssignmentLayer.Key,
+                                new int[] { 50, 50 },
+                                TimeSpan.FromSeconds(3),
+                                CancellationToken.None)
+                            .GetAwaiter()
+                            .GetResult();
+                    },
+                    "duplicate selected keys are rejected");
+                Equal(0, duplicateTransport.FeatureReadCount,
+                    "duplicate keys are rejected before HID reads");
+                Equal(0, duplicateTransport.MatrixWriteCount,
+                    "duplicate keys are rejected before HID writes");
+
+                FakeFeatureTransport lockedKeyTransport =
+                    new FakeFeatureTransport(CreateMatrix());
+                Throws<NotSupportedException>(
+                    delegate
+                    {
+                        CreateService(lockedKeyTransport, directory)
+                            .ApplySelectedDraftWithReadbackAsync(
+                                CreateEndpoint(),
+                                draft,
+                                F87KeyAssignmentLayer.Key,
+                                new int[] { 2 },
+                                TimeSpan.FromSeconds(3),
+                                CancellationToken.None)
+                            .GetAwaiter()
+                            .GetResult();
+                    },
+                    "a layout-locked key cannot be sent in a selected batch");
+                Equal(0, lockedKeyTransport.FeatureReadCount,
+                    "locked keys are rejected before HID reads");
+                Equal(0, lockedKeyTransport.MatrixWriteCount,
+                    "locked keys are rejected before HID writes");
+
+                F87KeyAssignmentDraft macroDraft =
+                    F87KeyAssignmentDraft.CreateOfficialBaseline();
+                macroDraft.Set(
+                    F87KeyAssignmentLayer.Key,
+                    50,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.Macro,
+                        "UnsupportedDeviceMacro"));
+                FakeFeatureTransport macroTransport =
+                    new FakeFeatureTransport(CreateMatrix());
+                Throws<NotSupportedException>(
+                    delegate
+                    {
+                        CreateService(macroTransport, directory)
+                            .ApplySelectedDraftWithReadbackAsync(
+                                CreateEndpoint(),
+                                macroDraft,
+                                F87KeyAssignmentLayer.Key,
+                                new int[] { 50 },
+                                TimeSpan.FromSeconds(3),
+                                CancellationToken.None)
+                            .GetAwaiter()
+                            .GetResult();
+                    },
+                    "an unsupported selected macro mapping is rejected before HID access");
+                Equal(0, macroTransport.FeatureReadCount,
+                    "unsupported selected mappings are rejected before HID reads");
+                Equal(0, macroTransport.MatrixWriteCount,
+                    "unsupported selected mappings are rejected before HID writes");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static void SelectedApplySkipsNoOpAssignments()
+        {
+            byte[] original = CreateMatrix();
+            int slotOffset =
+                F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4;
+            original[slotOffset] = 0;
+            original[slotOffset + 1] = 0;
+            original[slotOffset + 2] = 0;
+            original[slotOffset + 3] = 0x05;
+            FakeFeatureTransport transport =
+                new FakeFeatureTransport(original);
+            F87KeyAssignmentDraft draft =
+                F87KeyAssignmentDraft.CreateOfficialBaseline();
+            draft.Set(
+                F87KeyAssignmentLayer.Key,
+                50,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "B"));
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87ProWiredKeyAssignmentException error =
+                    Throws<F87ProWiredKeyAssignmentException>(
+                        delegate
+                        {
+                            CreateService(transport, directory)
+                                .ApplySelectedDraftWithReadbackAsync(
+                                    CreateEndpoint(),
+                                    draft,
+                                    F87KeyAssignmentLayer.Key,
+                                    new int[] { 50 },
+                                    TimeSpan.FromSeconds(3),
+                                    CancellationToken.None)
+                                .GetAwaiter()
+                                .GetResult();
+                        },
+                        "a selected mapping already present in the live matrix is not rewritten");
+
+                True(!error.RollbackAttempted &&
+                    !error.DeviceStateUnknown,
+                    "a no-op is rejected before any device write");
+                Equal(0, transport.MatrixWriteCount,
+                    "a no-op selected mapping sends no matrix write");
+                True(ArraysEqual(original, transport.Matrix),
+                    "a no-op selected mapping leaves the live matrix unchanged");
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static void ExpiredDeadlineBeforeWriteDoesNotRollback()
+        {
+            byte[] original = CreateMatrix();
+            FakeFeatureTransport transport =
+                new FakeFeatureTransport(original)
+                {
+                    DelayOnInitialMatrixRead =
+                        TimeSpan.FromMilliseconds(250)
+                };
+            string directory = CreateTempDirectory();
+            try
+            {
+                F87ProWiredKeyAssignmentException error =
+                    Throws<F87ProWiredKeyAssignmentException>(
+                        delegate
+                        {
+                            Apply(
+                                transport,
+                                directory,
+                                TimeSpan.FromMilliseconds(300),
+                                CancellationToken.None);
+                        },
+                        "an expired write deadline is reported before dispatch");
+
+                True(!error.RollbackAttempted &&
+                    !error.DeviceStateUnknown,
+                    "an undispatched write does not trigger a rollback");
+                Equal(0, transport.MatrixWriteCount,
+                    "an expired pre-dispatch deadline sends no SetMatrix frame");
+                True(ArraysEqual(original, transport.Matrix),
+                    "an expired pre-dispatch deadline leaves the matrix unchanged");
             }
             finally
             {
@@ -618,6 +890,7 @@ namespace PulseDrive.Core.Tests
             public byte[] Matrix;
             public bool FailMatrixReadAfterWrite;
             public bool ConsumeTimeoutOnMatrixReadAfterWrite;
+            public TimeSpan DelayOnInitialMatrixRead;
             public bool FailFirstWriteAfterApplying;
             public bool FailRollbackWrite;
             public CancellationTokenSource CancelAfterFirstWrite;
@@ -648,6 +921,15 @@ namespace PulseDrive.Core.Tests
 
                 byte[] result = _pending;
                 _pending = null;
+                if (_pendingCommand == F87ProWiredFeatureCommand.GetMatrix &&
+                    MatrixWriteCount == 0 &&
+                    DelayOnInitialMatrixRead > TimeSpan.Zero)
+                {
+                    TimeSpan delay = DelayOnInitialMatrixRead;
+                    DelayOnInitialMatrixRead = TimeSpan.Zero;
+                    await Task.Delay(delay, cancellationToken)
+                        .ConfigureAwait(false);
+                }
                 if (_pendingCommand == F87ProWiredFeatureCommand.GetMatrix &&
                     FailMatrixReadAfterWrite &&
                     MatrixWriteCount > 0)

@@ -142,10 +142,7 @@ namespace PulseDrive.Core.Devices.Aula
                 throw new ArgumentOutOfRangeException("layer");
             }
 
-            byte[] baseline = new byte[
-                F87ProWiredFeatureCodec.MatrixLength];
-            baseline[0x1FE] = 0x5A;
-            baseline[0x1FF] = 0xA5;
+            byte[] baseline = CreateValidationMatrix();
             int appliedKeyCount;
             F87ProWiredKeyAssignmentCodec.CreateDraftMatrix(
                 draft,
@@ -155,10 +152,99 @@ namespace PulseDrive.Core.Devices.Aula
             return appliedKeyCount;
         }
 
-        public async Task<F87ProWiredKeyAssignmentResult> ApplyLayerDraftWithReadbackAsync(
+        public static void ValidateSelectedDraft(
+            F87KeyAssignmentDraft draft,
+            F87KeyAssignmentLayer layer,
+            IEnumerable<int> selectedKeyNumbers)
+        {
+            if (draft == null)
+            {
+                throw new ArgumentNullException("draft");
+            }
+            if (selectedKeyNumbers == null)
+            {
+                throw new ArgumentNullException("selectedKeyNumbers");
+            }
+            if (layer != F87KeyAssignmentLayer.Key &&
+                layer != F87KeyAssignmentLayer.Fn1)
+            {
+                throw new ArgumentOutOfRangeException("layer");
+            }
+
+            byte[] baseline = CreateValidationMatrix();
+            int eligibleKeyCount;
+            F87ProWiredKeyAssignmentCodec.CreateDraftMatrix(
+                draft,
+                layer,
+                baseline,
+                selectedKeyNumbers,
+                out eligibleKeyCount);
+            if (eligibleKeyCount == 0)
+            {
+                throw new NotSupportedException(
+                    "The selected keys have no encodable assignments.");
+            }
+        }
+
+        private static byte[] CreateValidationMatrix()
+        {
+            byte[] baseline = new byte[
+                F87ProWiredFeatureCodec.MatrixLength];
+            for (int index = 0; index < baseline.Length; index++)
+            {
+                baseline[index] = 0xFF;
+            }
+            baseline[0x1FC] = 0;
+            baseline[0x1FD] = 0;
+            baseline[0x1FE] = 0x5A;
+            baseline[0x1FF] = 0xA5;
+            return baseline;
+        }
+
+        public Task<F87ProWiredKeyAssignmentResult> ApplyLayerDraftWithReadbackAsync(
             HidEndpoint endpoint,
             F87KeyAssignmentDraft draft,
             F87KeyAssignmentLayer layer,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            return ApplyLayerDraftWithReadbackCoreAsync(
+                endpoint,
+                draft,
+                layer,
+                null,
+                timeout,
+                cancellationToken);
+        }
+
+        public Task<F87ProWiredKeyAssignmentResult> ApplySelectedDraftWithReadbackAsync(
+            HidEndpoint endpoint,
+            F87KeyAssignmentDraft draft,
+            F87KeyAssignmentLayer layer,
+            IEnumerable<int> selectedKeyNumbers,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            if (selectedKeyNumbers == null)
+            {
+                throw new ArgumentNullException("selectedKeyNumbers");
+            }
+
+            List<int> selected = new List<int>(selectedKeyNumbers);
+            return ApplyLayerDraftWithReadbackCoreAsync(
+                endpoint,
+                draft,
+                layer,
+                selected,
+                timeout,
+                cancellationToken);
+        }
+
+        private async Task<F87ProWiredKeyAssignmentResult> ApplyLayerDraftWithReadbackCoreAsync(
+            HidEndpoint endpoint,
+            F87KeyAssignmentDraft draft,
+            F87KeyAssignmentLayer layer,
+            IList<int> selectedKeyNumbers,
             TimeSpan timeout,
             CancellationToken cancellationToken)
         {
@@ -183,8 +269,15 @@ namespace PulseDrive.Core.Devices.Aula
             }
 
             // Reject unsupported values before opening the device. The live
-            // KEY matrix remains the source for every unedited slot.
-            ValidateDraft(draft, layer);
+            // KEY matrix remains the source for every unselected slot.
+            if (selectedKeyNumbers == null)
+            {
+                ValidateDraft(draft, layer);
+            }
+            else
+            {
+                ValidateSelectedDraft(draft, layer, selectedKeyNumbers);
+            }
 
             string candidatePath = null;
             Stopwatch elapsed = Stopwatch.StartNew();
@@ -237,6 +330,7 @@ namespace PulseDrive.Core.Devices.Aula
                             draft,
                             layer,
                             currentMatrix,
+                            selectedKeyNumbers,
                             out appliedKeyCount);
                     IList<byte[]> frames =
                         F87ProWiredFeatureCodec.CreateWriteFrames(
@@ -256,13 +350,20 @@ namespace PulseDrive.Core.Devices.Aula
                     {
                         foreach (byte[] frame in frames)
                         {
-                            writeAttempted = true;
-                            await SetFeatureFrameAsync(
-                                endpoint,
+                            byte[] report =
                                 F87ProWiredFeatureCodec.ToWindowsFeatureReport(
-                                    frame),
-                                timeout,
-                                elapsed,
+                                    frame);
+                            TimeSpan remaining = Remaining(timeout, elapsed);
+                            if (remaining <= TimeSpan.Zero)
+                            {
+                                throw new TimeoutException(
+                                    "The F87 Pro wired key write deadline expired before dispatch.");
+                            }
+                            writeAttempted = true;
+                            await _transport.SetFeatureReportAsync(
+                                endpoint,
+                                report,
+                                remaining,
                                 cancellationToken).ConfigureAwait(false);
                         }
                         if (writeError == null)
@@ -347,26 +448,6 @@ namespace PulseDrive.Core.Devices.Aula
                 candidatePath,
                 false,
                 true);
-        }
-
-        private async Task SetFeatureFrameAsync(
-            HidEndpoint endpoint,
-            byte[] report,
-            TimeSpan timeout,
-            Stopwatch elapsed,
-            CancellationToken cancellationToken)
-        {
-            TimeSpan remaining = Remaining(timeout, elapsed);
-            if (remaining <= TimeSpan.Zero)
-            {
-                throw new TimeoutException(
-                    "The F87 Pro wired key write deadline expired.");
-            }
-            await _transport.SetFeatureReportAsync(
-                endpoint,
-                report,
-                remaining,
-                cancellationToken).ConfigureAwait(false);
         }
 
         private async Task<bool> TryRollbackAsync(

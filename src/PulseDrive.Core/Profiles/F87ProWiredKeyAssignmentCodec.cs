@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using PulseDrive.Core.Devices.Aula;
@@ -118,6 +119,21 @@ namespace PulseDrive.Core.Profiles
             byte[] baseMatrix,
             out int appliedKeyCount)
         {
+            return CreateDraftMatrix(
+                draft,
+                layer,
+                baseMatrix,
+                null,
+                out appliedKeyCount);
+        }
+
+        public static byte[] CreateDraftMatrix(
+            F87KeyAssignmentDraft draft,
+            F87KeyAssignmentLayer layer,
+            byte[] baseMatrix,
+            IEnumerable<int> selectedKeyNumbers,
+            out int appliedKeyCount)
+        {
             if (draft == null)
             {
                 throw new ArgumentNullException("draft");
@@ -134,11 +150,45 @@ namespace PulseDrive.Core.Profiles
                     "baseMatrix");
             }
 
+            HashSet<int> selectedKeys = null;
+            if (selectedKeyNumbers != null)
+            {
+                selectedKeys = new HashSet<int>();
+                foreach (int keyNumber in selectedKeyNumbers)
+                {
+                    if (!IsWritableTargetKey(keyNumber))
+                    {
+                        throw new NotSupportedException(
+                            "K" + keyNumber.ToString(
+                                CultureInfo.InvariantCulture) +
+                            " is not a writable physical key.");
+                    }
+                    if (!selectedKeys.Add(keyNumber))
+                    {
+                        throw new ArgumentException(
+                            "The selected key list contains a duplicate key.",
+                            "selectedKeyNumbers");
+                    }
+                }
+                if (selectedKeys.Count == 0)
+                {
+                    throw new ArgumentException(
+                        "At least one writable key must be selected.",
+                        "selectedKeyNumbers");
+                }
+            }
+
             byte[] matrix = (byte[])baseMatrix.Clone();
             appliedKeyCount = 0;
             foreach (F87ProKeyboardLayoutKey key in
                 F87ProKeyboardLayout.Official.Keys)
             {
+                if (selectedKeys != null &&
+                    !selectedKeys.Contains(key.KeyNumber))
+                {
+                    continue;
+                }
+
                 F87KeyAssignment assignment = draft.Get(layer, key.KeyNumber);
                 string officialValue = layer == F87KeyAssignmentLayer.Key
                     ? key.OfficialCode
@@ -174,11 +224,28 @@ namespace PulseDrive.Core.Profiles
                         " uses a mapping that the wired layer report cannot encode.");
                 }
 
-                matrix = Apply(
+                byte[] updatedMatrix = Apply(
                     matrix,
                     layer,
                     key.KeyNumber,
                     assignment);
+                int slotOffset = GetMatrixSlot(key.KeyNumber) * 4;
+                bool changed = false;
+                for (int index = 0; index < 4; index++)
+                {
+                    if (matrix[slotOffset + index] !=
+                        updatedMatrix[slotOffset + index])
+                    {
+                        changed = true;
+                        break;
+                    }
+                }
+                if (!changed)
+                {
+                    continue;
+                }
+
+                matrix = updatedMatrix;
                 appliedKeyCount++;
             }
 
