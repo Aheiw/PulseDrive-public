@@ -63,6 +63,48 @@ namespace PulseDrive.Core.Tests
                 DragonflyR1SeDeviceInfoCodec.CreateCurrentConfigSwitchCandidateRequest(0xFF);
             assert(rawIndex[6] == 0xFF && HasChecksum(rawIndex),
                 "ATK Web HUB candidate codec preserves an unvalidated raw index");
+
+            DragonflyR1SeConfigSwitchPlan plan =
+                DragonflyR1SeDeviceInfoCodec.CreateCurrentConfigSwitchPlan(0x01, 0x03);
+            assert(plan.RequiresSwitch &&
+                   plan.CurrentIndex == 0x01 &&
+                   plan.TargetIndex == 0x03,
+                "ATK offline config plan records the original and target raw indices");
+            assert(plan.CreateSwitchCandidateRequest()[1] == 0x0F &&
+                   plan.CreateSwitchCandidateRequest()[6] == 0x03 &&
+                   plan.CreateReadbackRequest()[1] == 0x0E &&
+                   plan.CreateRollbackCandidateRequest()[1] == 0x0F &&
+                   plan.CreateRollbackCandidateRequest()[6] == 0x01,
+                "ATK offline config plan provides switch, readback, and rollback candidate frames");
+
+            byte[] matchingReadback = CreateResponse(
+                DragonflyR1SeDeviceInfoCodec.GetCurrentConfigCommand,
+                0x03);
+            matchingReadback[2] = 0x7F;
+            SetChecksum(matchingReadback);
+            byte rawStatusCode;
+            assert(plan.TryMatchTargetReadback(matchingReadback, out rawStatusCode) &&
+                   rawStatusCode == 0x7F,
+                "ATK offline plan matches the target index while preserving unknown readback status");
+
+            byte[] mismatchedReadback = CreateResponse(
+                DragonflyR1SeDeviceInfoCodec.GetCurrentConfigCommand,
+                0x02);
+            assert(!plan.TryMatchTargetReadback(mismatchedReadback, out rawStatusCode),
+                "ATK offline plan rejects a readback with a different current index");
+            byte[] originalReadback = CreateResponse(
+                DragonflyR1SeDeviceInfoCodec.GetCurrentConfigCommand,
+                0x01);
+            assert(plan.TryMatchOriginalReadback(originalReadback, out rawStatusCode),
+                "ATK offline plan can recognize the original index for recovery review");
+
+            DragonflyR1SeConfigSwitchPlan noOpPlan =
+                DragonflyR1SeDeviceInfoCodec.CreateCurrentConfigSwitchPlan(0x03, 0x03);
+            assert(!noOpPlan.RequiresSwitch &&
+                   noOpPlan.CreateSwitchCandidateRequest() == null &&
+                   noOpPlan.CreateRollbackCandidateRequest() == null &&
+                   noOpPlan.CreateReadbackRequest()[1] == 0x0E,
+                "ATK offline config plan avoids redundant switch and rollback candidates");
         }
 
         private static void FirmwareParserRejectsWrongFrames(Action<bool, string> assert)

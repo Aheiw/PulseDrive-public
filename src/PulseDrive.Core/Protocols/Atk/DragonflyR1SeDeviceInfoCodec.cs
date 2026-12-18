@@ -29,6 +29,68 @@ namespace PulseDrive.Core.Protocols.Atk
         public byte CurrentConfigRawStatusCode { get; private set; }
     }
 
+    // Offline frame planning only; this type does not send writes or interpret ACK status.
+    public sealed class DragonflyR1SeConfigSwitchPlan
+    {
+        internal DragonflyR1SeConfigSwitchPlan(byte currentIndex, byte targetIndex)
+        {
+            CurrentIndex = currentIndex;
+            TargetIndex = targetIndex;
+            RequiresSwitch = currentIndex != targetIndex;
+        }
+
+        public byte CurrentIndex { get; private set; }
+        public byte TargetIndex { get; private set; }
+        public bool RequiresSwitch { get; private set; }
+
+        public byte[] CreateSwitchCandidateRequest()
+        {
+            return RequiresSwitch
+                ? DragonflyR1SeDeviceInfoCodec.CreateCurrentConfigSwitchCandidateRequest(TargetIndex)
+                : null;
+        }
+
+        public byte[] CreateReadbackRequest()
+        {
+            return DragonflyR1SeDeviceInfoCodec.CreateCurrentConfigIndexRequest();
+        }
+
+        public byte[] CreateRollbackCandidateRequest()
+        {
+            return RequiresSwitch
+                ? DragonflyR1SeDeviceInfoCodec.CreateCurrentConfigSwitchCandidateRequest(CurrentIndex)
+                : null;
+        }
+
+        public bool TryMatchTargetReadback(byte[] report, out byte rawStatusCode)
+        {
+            byte index;
+            if (!DragonflyR1SeDeviceInfoCodec.TryParseCurrentConfigIndexResponse(
+                report,
+                out index,
+                out rawStatusCode))
+            {
+                return false;
+            }
+
+            return index == TargetIndex;
+        }
+
+        public bool TryMatchOriginalReadback(byte[] report, out byte rawStatusCode)
+        {
+            byte index;
+            if (!DragonflyR1SeDeviceInfoCodec.TryParseCurrentConfigIndexResponse(
+                report,
+                out index,
+                out rawStatusCode))
+            {
+                return false;
+            }
+
+            return index == CurrentIndex;
+        }
+    }
+
     public static class DragonflyR1SeDeviceInfoCodec
     {
         public const int ReportLength = 17;
@@ -47,6 +109,13 @@ namespace PulseDrive.Core.Protocols.Atk
         public static byte[] CreateCurrentConfigIndexRequest()
         {
             return CreateReadRequest(GetCurrentConfigCommand);
+        }
+
+        public static DragonflyR1SeConfigSwitchPlan CreateCurrentConfigSwitchPlan(
+            byte currentIndex,
+            byte targetIndex)
+        {
+            return new DragonflyR1SeConfigSwitchPlan(currentIndex, targetIndex);
         }
 
         public static byte[] CreateCurrentConfigSwitchCandidateRequest(byte configIndex)
