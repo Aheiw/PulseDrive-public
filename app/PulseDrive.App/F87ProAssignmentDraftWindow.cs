@@ -112,7 +112,7 @@ namespace PulseDrive.App
             });
             heading.Children.Add(new TextBlock
             {
-                Text = "编辑 KEY / FN1 离线草稿；有线 KEY 层发送需单独确认",
+                Text = "编辑 KEY / FN1 离线草稿；设备写入仅开放 KEY 候选",
                 FontSize = 12,
                 Foreground = MutedBrush,
                 Margin = new Thickness(0, 3, 0, 0)
@@ -241,7 +241,7 @@ namespace PulseDrive.App
             description.Children.Add(_official);
             TextBlock boundary = new TextBlock
             {
-                Text = "有线 KEY 层安全事务会先读取并校验 F87 指纹与当前矩阵，只修改草稿中的可写槽，再发送 520 字节候选报文并逐字节读回核对；不匹配时尝试一次回滚。协议来自社区逆向资料，读回也不等于 AULA 官方确认。超过两个普通键、未知修饰键、未知内置功能、宏、未知鼠标/多媒体值或非基线原始值会在访问设备前阻止发送。仅 KEY 有线候选开放；目标键盘尚未连接验证。",
+                Text = "KEY 有线候选事务会先读取并校验 F87 指纹与当前矩阵，只修改草稿中的可写槽，再发送并逐字节读回核对；不匹配时尝试一次恢复原矩阵。协议来自社区逆向资料，读回也不等于 AULA 官方确认。FN1 可离线编辑，但 SET_MATRIX 层命令语义尚未确认，因此设备写入保持禁用。超过两个普通键、未知修饰键、未知内置功能、宏、未知鼠标/多媒体值或非基线原始值会在访问设备前阻止发送。FN2/Tap、宏绑定、无线和固件写入仍关闭。",
                 FontSize = 12,
                 Foreground = WarningBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -262,7 +262,7 @@ namespace PulseDrive.App
             assignmentActions.Children.Add(apply);
             _writeDeviceButton = Button(
                 "发送 KEY 草稿层",
-                "发送当前草稿中所有可编码普通键值；会重写整个 KEY 层");
+                "仅发送 KEY 默认层候选；FN1 设备写入尚未验证");
             _writeDeviceButton.Margin = new Thickness(8, 0, 0, 0);
             _writeDeviceButton.Click += async delegate
             {
@@ -469,11 +469,11 @@ namespace PulseDrive.App
             }
             if (layer.Layer != F87KeyAssignmentLayer.Key)
             {
-                _status.Text = "FN1 当前没有匹配的可靠层模板，已禁用设备写入。";
+                _status.Text =
+                    "FN1 仍可离线编辑；设备写入已禁用，等待协议或真机确认。";
                 _status.Foreground = WarningBrush;
                 return;
             }
-
             if (_hasPendingAssignmentEdits &&
                 !TryApplyAssignment(layer.Layer, key.Key.KeyNumber))
             {
@@ -489,27 +489,27 @@ namespace PulseDrive.App
             int appliedKeyCount;
             try
             {
-                F87ProWiredKeyAssignmentCodec.CreateDraftReport(
+                appliedKeyCount =
+                    F87ProWiredKeyAssignmentService.ValidateDraft(
                     _draft,
-                    out appliedKeyCount);
+                    layer.Layer);
             }
             catch (NotSupportedException error)
             {
-                _status.Text = "草稿层包含当前协议不能编码的项目，未发送：" +
+                _status.Text = "当前层草稿没有可写改动或包含不能编码的项目，未发送：" +
                     error.Message;
                 _status.Foreground = WarningBrush;
                 return;
             }
 
-            string layerName = layer.Layer == F87KeyAssignmentLayer.Key
-                ? "KEY 默认层"
-                : "FN1 层";
+            const string layerName = "KEY 默认层";
             MessageBoxResult confirmation = MessageBox.Show(
                 this,
-                "即将通过 USB 有线候选通道读取指纹和当前 KEY 矩阵，然后发送 " + layerName + " 草稿中的 " +
+                "即将通过 USB 有线候选通道读取指纹和当前 " + layerName +
+                    " 矩阵，然后发送该草稿层中的 " +
                     appliedKeyCount.ToString(CultureInfo.InvariantCulture) +
-                    " 个可编码键位。只要指纹、矩阵签名和可写槽检查通过，才会发送最小变更；写后会读回逐字节核对，失败时尝试一次恢复原矩阵。内置功能可能切换连接/系统模式或锁定键盘，请确认指派位置。协议来自社区逆向资料，并非 AULA 厂商确认；保存的 .bin 是候选报文，不是设备备份。继续？",
-                "确认发送有线 KEY 层报文",
+                    " 个可编码键位。只要指纹、矩阵签名和可写槽检查通过，才会发送最小变更；写后会读回逐字节核对，失败时尝试一次恢复该层原矩阵。内置功能可能切换连接/系统模式或锁定键盘，请确认指派位置。协议来自社区逆向资料，并非 AULA 厂商确认；保存的 .bin 是候选数据，不是设备备份。继续？",
+                "确认发送有线 " + layerName + " 候选",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
             if (confirmation != MessageBoxResult.Yes)
@@ -519,7 +519,8 @@ namespace PulseDrive.App
 
             _deviceWriteInProgress = true;
             UpdateDeviceWriteButton();
-            _status.Text = "正在读取 F87 指纹和 KEY 基线，准备安全候选事务……";
+            _status.Text = "正在读取 F87 指纹和 " + layerName +
+                " 基线，准备候选事务……";
             _status.Foreground = MutedBrush;
             try
             {
@@ -530,10 +531,11 @@ namespace PulseDrive.App
                         TimeSpan.FromSeconds(8),
                         CancellationToken.None);
                 _status.Text =
-                    "候选事务已完成：写后 KEY 矩阵读回与目标报文完全匹配。" +
+                    "候选事务已完成：写后 " + layerName +
+                        " 矩阵读回与目标数据完全匹配。" +
                         "候选报文含 " +
                         result.AppliedKeyCount.ToString(CultureInfo.InvariantCulture) +
-                        " 个草稿键位。协议仍是社区逆向候选，候选报文：" +
+                        " 个草稿键位。协议仍是社区逆向候选，候选数据：" +
                         result.CandidateReportPath;
                 _status.Foreground = AccentBrush;
             }
@@ -971,11 +973,15 @@ namespace PulseDrive.App
             {
                 try
                 {
-                    int appliedKeyCount;
-                    F87ProWiredKeyAssignmentCodec.CreateDraftReport(
+                    F87ProWiredKeyAssignmentService.ValidateDraft(
                         _draft,
-                        out appliedKeyCount);
-                    supported = true;
+                        layer == null
+                            ? F87KeyAssignmentLayer.Key
+                            : layer.Layer);
+                    if (!_hasPendingAssignmentEdits)
+                    {
+                        supported = true;
+                    }
                 }
                 catch (NotSupportedException)
                 {
@@ -991,10 +997,10 @@ namespace PulseDrive.App
                 !_deviceWriteInProgress;
             _writeDeviceButton.ToolTip = _wiredEndpoint == null
                 ? "需要唯一的 258A:010C / FF00:0001 / 520 字节 Feature 接口"
-                : layer != null && layer.Layer != F87KeyAssignmentLayer.Key
-                    ? "FN1 没有匹配的可靠模板，设备写入保持禁用"
-                    : supported
-                        ? "先读取指纹和 KEY 基线，写入后逐字节读回核对；协议仍未官方确认"
+                : layer != null && layer.Layer == F87KeyAssignmentLayer.Fn1
+                    ? "FN1 可离线编辑；设备写入禁用，直到层命令得到验证"
+                : supported
+                    ? "先读取指纹和 KEY 基线，写入后逐字节读回核对；协议仍是社区候选"
                         : "仅支持已观察的键盘、鼠标、多媒体、内置功能、受限组合键或清空；宏和非基线原始值不开放";
         }
 

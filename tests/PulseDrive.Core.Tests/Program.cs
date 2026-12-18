@@ -67,7 +67,6 @@ namespace PulseDrive.Core.Tests
                 {
                     return ReadF87SettingsOnce();
                 }
-
                 FreshBatteryValuesAreBounded();
                 UnknownBatteryDoesNotInventAValue();
                 StaleBatteryKeepsTheOriginalTimestamp();

@@ -112,21 +112,121 @@ namespace PulseDrive.Core.Profiles
             return report;
         }
 
+        public static byte[] CreateDraftMatrix(
+            F87KeyAssignmentDraft draft,
+            F87KeyAssignmentLayer layer,
+            byte[] baseMatrix,
+            out int appliedKeyCount)
+        {
+            if (draft == null)
+            {
+                throw new ArgumentNullException("draft");
+            }
+            if (layer != F87KeyAssignmentLayer.Key &&
+                layer != F87KeyAssignmentLayer.Fn1)
+            {
+                throw new ArgumentOutOfRangeException("layer");
+            }
+            if (!F87ProWiredFeatureCodec.HasMatrixSignature(baseMatrix))
+            {
+                throw new ArgumentException(
+                    "A signed current F87 matrix is required.",
+                    "baseMatrix");
+            }
+
+            byte[] matrix = (byte[])baseMatrix.Clone();
+            appliedKeyCount = 0;
+            foreach (F87ProKeyboardLayoutKey key in
+                F87ProKeyboardLayout.Official.Keys)
+            {
+                F87KeyAssignment assignment = draft.Get(layer, key.KeyNumber);
+                string officialValue = layer == F87KeyAssignmentLayer.Key
+                    ? key.OfficialCode
+                    : key.Fn1RawValue;
+
+                if (assignment.Kind == F87KeyAssignmentKind.OfficialRaw)
+                {
+                    if (!String.Equals(
+                        assignment.Value,
+                        officialValue,
+                        StringComparison.Ordinal))
+                    {
+                        throw new NotSupportedException(
+                            "K" + key.KeyNumber.ToString(
+                                CultureInfo.InvariantCulture) +
+                            " has a non-baseline raw value that cannot be encoded.");
+                    }
+                    continue;
+                }
+
+                if (layer == F87KeyAssignmentLayer.Fn1 &&
+                    officialValue == null &&
+                    assignment.Kind == F87KeyAssignmentKind.Unassigned)
+                {
+                    continue;
+                }
+
+                if (!CanApply(key.KeyNumber, assignment))
+                {
+                    throw new NotSupportedException(
+                        "K" + key.KeyNumber.ToString(
+                            CultureInfo.InvariantCulture) +
+                        " uses a mapping that the wired layer report cannot encode.");
+                }
+
+                matrix = Apply(
+                    matrix,
+                    layer,
+                    key.KeyNumber,
+                    assignment);
+                appliedKeyCount++;
+            }
+
+            if (appliedKeyCount == 0)
+            {
+                throw new NotSupportedException(
+                    "The draft has no changed writable assignments for this layer.");
+            }
+
+            return matrix;
+        }
+
         public static byte[] Apply(
             byte[] currentReport,
             F87KeyAssignmentLayer layer,
             int keyNumber,
             F87KeyAssignment assignment)
         {
-            if (layer != F87KeyAssignmentLayer.Key)
+            if (layer != F87KeyAssignmentLayer.Key &&
+                layer != F87KeyAssignmentLayer.Fn1)
             {
                 throw new NotSupportedException(
-                    "Only the wired KEY layer has a captured template; FN1 writes remain disabled.");
+                    "Only the wired KEY and FN1 candidate layers are supported.");
             }
-            ValidateReport(currentReport, layer);
             if (assignment == null)
             {
                 throw new ArgumentNullException("assignment");
+            }
+            int payloadOffset;
+            if (currentReport != null &&
+                currentReport.Length == F87ProWiredFeatureCodec.MatrixLength)
+            {
+                if (!F87ProWiredFeatureCodec.HasMatrixSignature(currentReport))
+                {
+                    throw new InvalidDataException(
+                        "The F87 Pro matrix signature is invalid.");
+                }
+                payloadOffset = 0;
+            }
+            else
+            {
+                if (layer != F87KeyAssignmentLayer.Key)
+                {
+                    throw new NotSupportedException(
+                        "FN1 updates require a signed current matrix payload.");
+                }
+                ValidateReport(currentReport, layer);
+                payloadOffset = SlotOffset;
             }
             if (!IsWritableTargetKey(keyNumber))
             {
@@ -149,8 +249,11 @@ namespace PulseDrive.Core.Profiles
                     "Only an observed keyboard, mouse, media, built-in, supported chord, or unassigned value can be written.");
             }
 
-            int offset = SlotOffset + GetMatrixSlot(keyNumber) * 4;
-            if (offset + 3 >= TrailerOffset)
+            int offset = payloadOffset + GetMatrixSlot(keyNumber) * 4;
+            int upperBound = payloadOffset == 0
+                ? F87ProWiredFeatureCodec.MatrixLength - 4
+                : TrailerOffset - 4;
+            if (offset > upperBound)
             {
                 throw new InvalidDataException(
                     "The selected key overlaps the keybind report trailer.");

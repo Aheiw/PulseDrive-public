@@ -33,6 +33,8 @@ namespace PulseDrive.Core.Tests
             WiredDraftAssignmentUsesLocalMirrorForSubsequentEdits();
             WiredDraftAssignmentReadsAndVerifiesMatrixBeforeMirrorSave();
             WiredDraftAssignmentRollsBackWhenMatrixReadbackDiffers();
+            WiredFn1DraftMatrixPreservesCurrentLayerAndRejectsUnknownValues();
+            WiredFn1DeviceWriteIsBlockedBeforeTransport();
             WiredDraftAssignmentRejectsUnsupportedValuesBeforeTransport();
             WiredSingleKeyAssignmentUsesKeyboardUsageForModifiers();
             WiredSingleKeyAssignmentEncodesStandardPunctuationAndKeypad();
@@ -787,6 +789,126 @@ namespace PulseDrive.Core.Tests
             }
         }
 
+        private static void WiredFn1DraftMatrixPreservesCurrentLayerAndRejectsUnknownValues()
+        {
+            byte[] current = CreateSignedBlock(
+                F87ProWiredFeatureCodec.MatrixLength,
+                0x1FC,
+                true);
+            current[40] = 0x7C;
+            F87KeyAssignmentDraft draft =
+                F87KeyAssignmentDraft.CreateOfficialBaseline();
+            draft.Set(
+                F87KeyAssignmentLayer.Fn1,
+                1,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "B"));
+
+            int appliedKeyCount;
+            byte[] next = F87ProWiredKeyAssignmentCodec.CreateDraftMatrix(
+                draft,
+                F87KeyAssignmentLayer.Fn1,
+                current,
+                out appliedKeyCount);
+            int editedOffset =
+                F87ProWiredKeyAssignmentCodec.GetMatrixSlot(1) * 4;
+            Equal(1, appliedKeyCount,
+                "FN1 matrix construction counts only changed encodable assignments");
+            Equal((byte)0x05, next[editedOffset + 3],
+                "FN1 matrix construction encodes the requested keyboard usage");
+            Equal((byte)0x7C, next[40],
+                "FN1 edits preserve unrelated current-layer bytes");
+            Equal((byte)0, next[0x1FC],
+                "FN1 edits preserve the current matrix signature");
+            Equal((byte)0x5A, next[0x1FE],
+                "FN1 edits preserve the current matrix signature");
+
+            F87KeyAssignmentDraft unknownRaw =
+                F87KeyAssignmentDraft.CreateOfficialBaseline();
+            unknownRaw.Set(
+                F87KeyAssignmentLayer.Fn1,
+                1,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.OfficialRaw,
+                    "0xFF"));
+            Throws<NotSupportedException>(
+                delegate
+                {
+                    F87ProWiredKeyAssignmentCodec.CreateDraftMatrix(
+                        unknownRaw,
+                        F87KeyAssignmentLayer.Fn1,
+                        current,
+                        out appliedKeyCount);
+                },
+                "FN1 non-baseline raw values are rejected");
+
+            F87KeyAssignmentDraft macro =
+                F87KeyAssignmentDraft.CreateOfficialBaseline();
+            macro.Set(
+                F87KeyAssignmentLayer.Fn1,
+                1,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Macro,
+                    "local macro"));
+            Throws<NotSupportedException>(
+                delegate
+                {
+                    F87ProWiredKeyAssignmentCodec.CreateDraftMatrix(
+                        macro,
+                        F87KeyAssignmentLayer.Fn1,
+                        current,
+                        out appliedKeyCount);
+                },
+                "FN1 macro references remain blocked before device access");
+        }
+
+        private static void WiredFn1DeviceWriteIsBlockedBeforeTransport()
+        {
+            string candidateDirectory = Path.Combine(
+                Path.GetTempPath(),
+                "pulsedrive-f87-fn1-blocked-test-" +
+                Guid.NewGuid().ToString("N"));
+            FakeFeatureTransport transport = new FakeFeatureTransport
+            {
+                MatrixPayload = CreateSignedBlock(
+                    F87ProWiredFeatureCodec.MatrixLength,
+                    0x1FC,
+                    true)
+            };
+            F87KeyAssignmentDraft draft =
+                F87KeyAssignmentDraft.CreateOfficialBaseline();
+            draft.Set(
+                F87KeyAssignmentLayer.Fn1,
+                1,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "B"));
+
+            Throws<NotSupportedException>(
+                delegate
+                {
+                    new F87ProWiredKeyAssignmentService(
+                            transport,
+                            candidateDirectory)
+                        .ApplyLayerDraftWithReadbackAsync(
+                            CreateWiredEndpoint(),
+                            draft,
+                            F87KeyAssignmentLayer.Fn1,
+                            TimeSpan.FromSeconds(5),
+                            CancellationToken.None)
+                        .GetAwaiter()
+                        .GetResult();
+                },
+                "FN1 hardware writes stay blocked until the layer command is verified");
+            Equal(0, transport.Requests.Count,
+                "blocked FN1 writes do not send HID reports");
+            Equal(0, transport.SetCount,
+                "blocked FN1 writes do not open a HID transaction");
+            True(!Directory.Exists(candidateDirectory),
+                "blocked FN1 writes do not save a candidate payload");
+        }
+
         private static void WiredFactoryTemplateMatchesPinnedCapture()
         {
             byte[] report =
@@ -1401,7 +1523,9 @@ namespace PulseDrive.Core.Tests
                         _matrixReadCount >= 2)
                     {
                         CorruptNextMatrixReadback = false;
-                        reply[8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4 + 3] ^= 0x01;
+                        reply[8 +
+                            F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4 +
+                            3] ^= 0x01;
                     }
                 }
                 else if (!_replies.TryGetValue(Key(command, sub), out reply))

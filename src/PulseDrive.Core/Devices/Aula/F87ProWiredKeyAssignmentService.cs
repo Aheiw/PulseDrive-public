@@ -162,9 +162,51 @@ namespace PulseDrive.Core.Devices.Aula
                 false);
         }
 
-        public async Task<F87ProWiredKeyAssignmentResult> ApplyDraftWithReadbackAsync(
+        public Task<F87ProWiredKeyAssignmentResult> ApplyDraftWithReadbackAsync(
             HidEndpoint endpoint,
             F87KeyAssignmentDraft draft,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            return ApplyLayerDraftWithReadbackAsync(
+                endpoint,
+                draft,
+                F87KeyAssignmentLayer.Key,
+                timeout,
+                cancellationToken);
+        }
+
+        public static int ValidateDraft(
+            F87KeyAssignmentDraft draft,
+            F87KeyAssignmentLayer layer)
+        {
+            if (draft == null)
+            {
+                throw new ArgumentNullException("draft");
+            }
+            if (layer != F87KeyAssignmentLayer.Key &&
+                layer != F87KeyAssignmentLayer.Fn1)
+            {
+                throw new ArgumentOutOfRangeException("layer");
+            }
+
+            byte[] baseline = new byte[
+                F87ProWiredFeatureCodec.MatrixLength];
+            baseline[0x1FE] = 0x5A;
+            baseline[0x1FF] = 0xA5;
+            int appliedKeyCount;
+            F87ProWiredKeyAssignmentCodec.CreateDraftMatrix(
+                draft,
+                layer,
+                baseline,
+                out appliedKeyCount);
+            return appliedKeyCount;
+        }
+
+        public async Task<F87ProWiredKeyAssignmentResult> ApplyLayerDraftWithReadbackAsync(
+            HidEndpoint endpoint,
+            F87KeyAssignmentDraft draft,
+            F87KeyAssignmentLayer layer,
             TimeSpan timeout,
             CancellationToken cancellationToken)
         {
@@ -177,19 +219,20 @@ namespace PulseDrive.Core.Devices.Aula
             {
                 throw new ArgumentOutOfRangeException("timeout");
             }
-
-            // Reject unsupported draft values before opening the device. The
-            // second pass below applies the same draft to the live matrix.
-            int validatedKeyCount;
-            F87ProWiredKeyAssignmentCodec.CreateDraftReport(
-                draft,
-                F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport(),
-                out validatedKeyCount);
-            if (validatedKeyCount <= 0)
+            if (layer != F87KeyAssignmentLayer.Key &&
+                layer != F87KeyAssignmentLayer.Fn1)
+            {
+                throw new ArgumentOutOfRangeException("layer");
+            }
+            if (layer == F87KeyAssignmentLayer.Fn1)
             {
                 throw new NotSupportedException(
-                    "The draft has no writable KEY assignments.");
+                    "FN1 device writes are disabled until the layer command is verified.");
             }
+
+            // Reject unsupported values before opening the device. The live
+            // KEY matrix remains the source for every unedited slot.
+            ValidateDraft(draft, layer);
 
             string candidatePath = null;
             Stopwatch elapsed = Stopwatch.StartNew();
@@ -224,7 +267,7 @@ namespace PulseDrive.Core.Devices.Aula
                     currentMatrix = await reader.ReadPayloadAsync(
                         endpoint,
                         F87ProWiredFeatureCommand.GetMatrix,
-                        0,
+                        (byte)layer,
                         F87ProWiredFeatureCodec.MatrixLength,
                         0,
                         timeout,
@@ -237,34 +280,24 @@ namespace PulseDrive.Core.Devices.Aula
                             "The F87 Pro wired key matrix signature is invalid.");
                     }
 
-                    byte[] baseReport =
-                        F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
-                    Buffer.BlockCopy(
-                        currentMatrix,
-                        0,
-                        baseReport,
-                        8,
-                        currentMatrix.Length);
-                    byte[] report =
-                        F87ProWiredKeyAssignmentCodec.CreateDraftReport(
+                    nextMatrix =
+                        F87ProWiredKeyAssignmentCodec.CreateDraftMatrix(
                             draft,
-                            baseReport,
+                            layer,
+                            currentMatrix,
                             out appliedKeyCount);
-                    nextMatrix = new byte[
-                        F87ProWiredFeatureCodec.MatrixLength];
-                    Buffer.BlockCopy(
-                        report,
-                        8,
-                        nextMatrix,
-                        0,
-                        nextMatrix.Length);
                     IList<byte[]> frames =
                         F87ProWiredFeatureCodec.CreateWriteFrames(
                             F87ProWiredFeatureCommand.SetMatrix,
-                            0,
+                            (byte)layer,
                             currentMatrix,
                             nextMatrix);
-                    candidatePath = SaveCandidateReport(report);
+                    byte[] candidateData = layer == F87KeyAssignmentLayer.Key
+                        ? CreateReportWithMatrix(nextMatrix)
+                        : (byte[])nextMatrix.Clone();
+                    candidatePath = SaveLayerCandidate(
+                        candidateData,
+                        layer);
                     bool writeAttempted = false;
                     Exception writeError = null;
                     try
@@ -285,7 +318,7 @@ namespace PulseDrive.Core.Devices.Aula
                             byte[] observed = await reader.ReadPayloadAsync(
                                 endpoint,
                                 F87ProWiredFeatureCommand.GetMatrix,
-                                0,
+                                (byte)layer,
                                 F87ProWiredFeatureCodec.MatrixLength,
                                 0,
                                 timeout,
@@ -311,6 +344,7 @@ namespace PulseDrive.Core.Devices.Aula
                         }
                         bool rollbackComplete = await TryRollbackAsync(
                             endpoint,
+                            layer,
                             currentMatrix,
                             reader).ConfigureAwait(false);
                         if (writeError is OperationCanceledException)
@@ -356,8 +390,11 @@ namespace PulseDrive.Core.Devices.Aula
                     false);
             }
 
-            TrySaveLocalMirror(endpoint, CreateReportWithMatrix(
-                nextMatrix));
+            if (layer == F87KeyAssignmentLayer.Key)
+            {
+                TrySaveLocalMirror(endpoint, CreateReportWithMatrix(
+                    nextMatrix));
+            }
             return new F87ProWiredKeyAssignmentResult(
                 appliedKeyCount,
                 candidatePath,
@@ -387,6 +424,7 @@ namespace PulseDrive.Core.Devices.Aula
 
         private async Task<bool> TryRollbackAsync(
             HidEndpoint endpoint,
+            F87KeyAssignmentLayer layer,
             byte[] originalMatrix,
             F87ProWiredReadService reader)
         {
@@ -396,7 +434,7 @@ namespace PulseDrive.Core.Devices.Aula
                 IList<byte[]> rollbackFrames =
                     F87ProWiredFeatureCodec.CreateWriteFrames(
                         F87ProWiredFeatureCommand.SetMatrix,
-                        0,
+                        (byte)layer,
                         originalMatrix,
                         originalMatrix);
                 foreach (byte[] frame in rollbackFrames)
@@ -417,7 +455,7 @@ namespace PulseDrive.Core.Devices.Aula
                 byte[] restored = await reader.ReadPayloadAsync(
                     endpoint,
                     F87ProWiredFeatureCommand.GetMatrix,
-                    0,
+                    (byte)layer,
                     F87ProWiredFeatureCodec.MatrixLength,
                     0,
                     RollbackTimeout,
@@ -474,6 +512,26 @@ namespace PulseDrive.Core.Devices.Aula
                     DateTime.Now,
                     Guid.NewGuid().ToString("N").Substring(0, 8)));
             File.WriteAllBytes(path, report);
+            return path;
+        }
+
+        private string SaveLayerCandidate(
+            byte[] data,
+            F87KeyAssignmentLayer layer)
+        {
+            Directory.CreateDirectory(_candidateDirectory);
+            string layerName = layer == F87KeyAssignmentLayer.Key
+                ? "key"
+                : "fn1";
+            string path = Path.Combine(
+                _candidateDirectory,
+                String.Format(
+                    CultureInfo.InvariantCulture,
+                    "aula-f87pro-wired-{0}-candidate-{1:yyyyMMdd-HHmmssfff}-{2}.bin",
+                    layerName,
+                    DateTime.Now,
+                    Guid.NewGuid().ToString("N").Substring(0, 8)));
+            File.WriteAllBytes(path, data);
             return path;
         }
 
