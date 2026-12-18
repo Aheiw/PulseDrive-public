@@ -36,6 +36,7 @@ namespace PulseDrive.Core.Tests
             WiredSingleKeyAssignmentEncodesStandardPunctuationAndKeypad();
             WiredSingleKeyAssignmentEncodesExtendedStandardUsages();
             WiredSingleKeyAssignmentEncodesMouseAndMedia();
+            WiredSingleKeyAssignmentEncodesObservedChords();
             return _assertions;
         }
 
@@ -663,12 +664,18 @@ namespace PulseDrive.Core.Tests
                     new byte[520],
                     F87KeyAssignmentLayer.Key),
                 "an invalid keybind report is not accepted");
-            True(!F87ProWiredKeyAssignmentCodec.CanApply(
+            True(F87ProWiredKeyAssignmentCodec.CanApply(
                     50,
                     new F87KeyAssignment(
                         F87KeyAssignmentKind.Chord,
                         "Ctrl+B")),
-                "unsupported chord values are not silently encoded");
+                "observed modifier chords are encoded");
+            True(!F87ProWiredKeyAssignmentCodec.CanApply(
+                    50,
+                    new F87KeyAssignment(
+                        F87KeyAssignmentKind.Chord,
+                        "A+B+C")),
+                "chords beyond two ordinary keys remain blocked");
 
             FakeFeatureTransport transport = new FakeFeatureTransport();
             string backupDirectory = Path.Combine(
@@ -893,6 +900,44 @@ namespace PulseDrive.Core.Tests
                         F87KeyAssignmentKind.Media,
                         "UnknownMedia")),
                 "only observed mouse and media names are writable");
+        }
+
+        private static void WiredSingleKeyAssignmentEncodesObservedChords()
+        {
+            byte[] template =
+                F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
+            byte[] modifierChord = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                50,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Chord,
+                    "Ctrl+Shift+A"));
+            byte[] twoKeyChord = F87ProWiredKeyAssignmentCodec.Apply(
+                template,
+                F87KeyAssignmentLayer.Key,
+                51,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Chord,
+                    "Ctrl+A+B"));
+            int firstOffset =
+                8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4;
+            int secondOffset =
+                8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4;
+            Equal((byte)0x00, modifierChord[firstOffset],
+                "keyboard chords use the observed keyboard value type");
+            Equal((byte)0x03, modifierChord[firstOffset + 1],
+                "Ctrl+Shift uses the observed modifier mask");
+            Equal((byte)0x00, modifierChord[firstOffset + 2],
+                "a one-key chord keeps the second usage empty");
+            Equal((byte)0x04, modifierChord[firstOffset + 3],
+                "Ctrl+Shift+A carries the A usage");
+            Equal((byte)0x01, twoKeyChord[secondOffset + 1],
+                "Ctrl+A+B carries the Ctrl modifier");
+            Equal((byte)0x04, twoKeyChord[secondOffset + 2],
+                "the first ordinary chord key is preserved");
+            Equal((byte)0x05, twoKeyChord[secondOffset + 3],
+                "the second ordinary chord key is preserved");
         }
 
         private static HidEndpoint CreateWiredEndpoint()

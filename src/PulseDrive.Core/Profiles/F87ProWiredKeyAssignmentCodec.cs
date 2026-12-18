@@ -146,7 +146,7 @@ namespace PulseDrive.Core.Profiles
                     out third))
             {
                 throw new NotSupportedException(
-                    "Only an observed keyboard, mouse, media, or unassigned value can be written.");
+                    "Only an observed keyboard, mouse, media, supported chord, or unassigned value can be written.");
             }
 
             int offset = SlotOffset + GetMatrixSlot(keyNumber) * 4;
@@ -253,6 +253,16 @@ namespace PulseDrive.Core.Profiles
             if (assignment.Kind == F87KeyAssignmentKind.Unassigned)
             {
                 return true;
+            }
+
+            if (assignment.Kind == F87KeyAssignmentKind.Chord)
+            {
+                return TryEncodeChord(
+                    assignment.Value,
+                    out type,
+                    out first,
+                    out second,
+                    out third);
             }
 
             if (assignment.Kind == F87KeyAssignmentKind.MouseButton)
@@ -417,6 +427,91 @@ namespace PulseDrive.Core.Profiles
                 case "Hanja": third = 0x91; return true;
                 default:
                     return assignment.Kind == F87KeyAssignmentKind.Unassigned;
+            }
+        }
+
+        private static bool TryEncodeChord(
+            string value,
+            out byte type,
+            out byte first,
+            out byte second,
+            out byte third)
+        {
+            type = 0;
+            first = 0;
+            second = 0;
+            third = 0;
+            string[] parts = value.Split('+');
+            int ordinaryKeyCount = 0;
+            foreach (string part in parts)
+            {
+                byte modifier;
+                if (TryEncodeChordModifier(part, out modifier))
+                {
+                    if ((first & modifier) != 0)
+                    {
+                        return false;
+                    }
+                    first |= modifier;
+                    continue;
+                }
+
+                byte partType;
+                byte partFirst;
+                byte partSecond;
+                byte partThird;
+                if (!TryEncode(
+                        new F87KeyAssignment(
+                            F87KeyAssignmentKind.KeyboardKey,
+                            part),
+                        out partType,
+                        out partFirst,
+                        out partSecond,
+                        out partThird) ||
+                    partType != 0 ||
+                    partFirst != 0 ||
+                    partSecond != 0 ||
+                    partThird == 0)
+                {
+                    return false;
+                }
+
+                if (ordinaryKeyCount == 0)
+                {
+                    third = partThird;
+                }
+                else if (ordinaryKeyCount == 1)
+                {
+                    second = partThird;
+                }
+                else
+                {
+                    return false;
+                }
+                ordinaryKeyCount++;
+            }
+
+            return ordinaryKeyCount > 0;
+        }
+
+        private static bool TryEncodeChordModifier(
+            string name,
+            out byte modifier)
+        {
+            switch (name)
+            {
+                case "Ctrl":
+                    modifier = 0x01;
+                    return true;
+                case "Shift":
+                    modifier = 0x02;
+                    return true;
+                case "Alt":
+                    modifier = 0x04;
+                    return true;
+                default:
+                    modifier = 0;
+                    return false;
             }
         }
 

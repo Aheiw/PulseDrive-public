@@ -240,7 +240,7 @@ namespace PulseDrive.App
             description.Children.Add(_official);
             TextBlock boundary = new TextBlock
             {
-                Text = "有线 KEY 层发送会把草稿里所有可编码的键盘、鼠标和多媒体值合成一份 520 字节整层报文；同一有线描述符若有 PulseDrive 最近的候选镜像，会在其上继续合并，否则沿用社区工厂模板。镜像只代表上次 Windows 调用成功后保存的待发送报文，不是设备备份。整层会覆盖键盘当前映射，未读取设备现状，也没有设备 ACK、读回或回滚；无法编码的组合键、宏、未知鼠标/多媒体值或非基线原始值会阻止发送。仅 KEY 有线候选开放；目标键盘尚未连接验证。",
+                Text = "有线 KEY 层发送会把草稿里所有可编码的键盘、鼠标、多媒体和受限组合键值合成一份 520 字节整层报文；同一有线描述符若有 PulseDrive 最近的候选镜像，会在其上继续合并，否则沿用社区工厂模板。镜像只代表上次 Windows 调用成功后保存的待发送报文，不是设备备份。整层会覆盖键盘当前映射，未读取设备现状，也没有设备 ACK、读回或回滚；超过两个普通键、未知修饰键、宏、未知鼠标/多媒体值或非基线原始值会阻止发送。仅 KEY 有线候选开放；目标键盘尚未连接验证。",
                 FontSize = 12,
                 Foreground = WarningBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -994,7 +994,7 @@ namespace PulseDrive.App
                     ? "FN1 没有匹配的可靠模板，设备写入保持禁用"
                     : supported
                         ? "发送当前草稿中的所有可编码键盘、鼠标和多媒体值；设备应用未验证"
-                        : "仅支持已观察的键盘、鼠标、多媒体值或清空；组合键、宏和非基线原始值不开放";
+                        : "仅支持已观察的键盘、鼠标、多媒体值、受限组合键或清空；宏和非基线原始值不开放";
         }
 
         private void RefreshMacroChoices(string selectedName)
