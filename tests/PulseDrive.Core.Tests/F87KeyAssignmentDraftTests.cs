@@ -55,10 +55,17 @@ namespace PulseDrive.Core.Tests
                 new F87KeyAssignment(
                     F87KeyAssignmentKind.Chord,
                     "Ctrl+Alt+Delete"));
+            baseline.Set(
+                F87KeyAssignmentLayer.Key,
+                3,
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.Macro,
+                    "Office"));
             assert(
                 baseline.Get(F87KeyAssignmentLayer.Key, 1).Value == "Escape" &&
                 baseline.Get(F87KeyAssignmentLayer.Fn1, 2).Kind ==
-                    F87KeyAssignmentKind.Chord,
+                    F87KeyAssignmentKind.Chord &&
+                baseline.Get(F87KeyAssignmentLayer.Key, 3).Value == "Office",
                 "F87 assignment edits update only the selected layer and key.");
 
             string json = F87KeyAssignmentDraftCodec.Serialize(baseline);
@@ -68,8 +75,11 @@ namespace PulseDrive.Core.Tests
                 roundTrip.Name == baseline.Name &&
                 roundTrip.Get(F87KeyAssignmentLayer.Key, 1).Value == "Escape" &&
                 roundTrip.Get(F87KeyAssignmentLayer.Fn1, 2).Value ==
-                    "Ctrl+Alt+Delete",
-                "F87 assignment drafts round-trip through the private JSON format.");
+                    "Ctrl+Alt+Delete" &&
+                roundTrip.Get(F87KeyAssignmentLayer.Key, 3).Kind ==
+                    F87KeyAssignmentKind.Macro &&
+                roundTrip.Get(F87KeyAssignmentLayer.Key, 3).Value == "Office",
+                "F87 assignment drafts round-trip a macro reference through the private JSON format.");
 
             bool invalidKeyboardRejected = false;
             try

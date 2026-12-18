@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -23,18 +24,26 @@ namespace PulseDrive.App
         private readonly ComboBox _key;
         private readonly ComboBox _kind;
         private readonly TextBox _value;
+        private readonly ComboBox _macroValue;
+        private readonly TextBlock _macroReferenceStatus;
         private readonly TextBox _name;
         private readonly TextBlock _official;
         private readonly TextBlock _status;
+        private readonly F87MacroLibrary _macroLibrary;
         private F87KeyAssignmentDraft _draft;
         private F87KeyAssignmentLayer _loadedLayer;
         private int _loadedKeyNumber;
         private bool _hasPendingAssignmentEdits;
         private bool _loading;
+        private bool _updatingMacroValue;
 
         internal F87ProAssignmentDraftWindow()
         {
             _draft = F87KeyAssignmentDraft.CreateOfficialBaseline();
+            _macroLibrary = new F87MacroLibrary(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "PulseDrive",
+                "macros"));
 
             Title = "F87 Pro 键位指派草稿";
             Width = 780;
@@ -158,7 +167,28 @@ namespace PulseDrive.App
             };
             AutomationProperties.SetName(_value, "指派值");
             _value.TextChanged += delegate { MarkAssignmentPending(); };
-            AddEditorRow(editor, 3, "指派值", _value);
+            _macroValue = new ComboBox
+            {
+                Height = 30,
+                Margin = new Thickness(8),
+                Visibility = Visibility.Collapsed,
+                ToolTip = "只能选择本机宏库中有效且名称唯一的 .pdm 宏"
+            };
+            AutomationProperties.SetName(_macroValue, "本机宏");
+            _macroValue.SelectionChanged += OnMacroSelectionChanged;
+            _macroReferenceStatus = new TextBlock
+            {
+                FontSize = 11,
+                Foreground = WarningBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(8, 0, 8, 6),
+                Visibility = Visibility.Collapsed
+            };
+            StackPanel assignmentValueEditor = new StackPanel();
+            assignmentValueEditor.Children.Add(_value);
+            assignmentValueEditor.Children.Add(_macroValue);
+            assignmentValueEditor.Children.Add(_macroReferenceStatus);
+            AddEditorRow(editor, 3, "指派值", assignmentValueEditor);
 
             StackPanel description = new StackPanel
             {
@@ -242,6 +272,7 @@ namespace PulseDrive.App
                 F87KeyAssignment assignment = _draft.Get(layer.Layer, key.Key.KeyNumber);
                 SelectKind(assignment.Kind);
                 _value.Text = assignment.Value ?? String.Empty;
+                UpdateValueHint();
                 _official.Text = String.Format(
                     CultureInfo.InvariantCulture,
                     "K{0} · {1} · LED {2}\n官方 KEY 原始值：{3}\n官方 FN1 原始值：{4}",
@@ -380,11 +411,25 @@ namespace PulseDrive.App
                 {
                     return false;
                 }
+                string value = String.IsNullOrWhiteSpace(_value.Text)
+                    ? null
+                    : _value.Text.Trim();
+                if (kind.Kind == F87KeyAssignmentKind.Macro)
+                {
+                    value = _macroValue.SelectedItem as string;
+                    F87MacroLibraryEntry macro =
+                        _macroLibrary.FindUniqueValidByName(value);
+                    if (macro == null)
+                    {
+                        SetMacroReferenceStatus(
+                            "请选择宏库中有效且名称唯一的宏。");
+                        return false;
+                    }
+                    value = macro.Macro.Name;
+                }
                 F87KeyAssignment assignment = new F87KeyAssignment(
                     kind.Kind,
-                    String.IsNullOrWhiteSpace(_value.Text)
-                        ? null
-                        : _value.Text.Trim());
+                    value);
                 string name = String.IsNullOrWhiteSpace(_name.Text)
                     ? _draft.Name
                     : _name.Text.Trim();
@@ -404,6 +449,18 @@ namespace PulseDrive.App
             catch (ArgumentException error)
             {
                 _status.Text = "未保存：" + error.Message;
+                _status.Foreground = WarningBrush;
+                return false;
+            }
+            catch (IOException error)
+            {
+                _status.Text = "无法读取本机宏库：" + error.Message;
+                _status.Foreground = WarningBrush;
+                return false;
+            }
+            catch (UnauthorizedAccessException error)
+            {
+                _status.Text = "无法读取本机宏库：" + error.Message;
                 _status.Foreground = WarningBrush;
                 return false;
             }
@@ -451,6 +508,16 @@ namespace PulseDrive.App
                 if (_hasPendingAssignmentEdits)
                 {
                     _status.Text = "请先应用或丢弃当前键位编辑，再导出草稿。";
+                    _status.Foreground = WarningBrush;
+                    return;
+                }
+                int unresolvedMacros = CountUnresolvedMacroReferences(_draft);
+                if (unresolvedMacros > 0)
+                {
+                    _status.Text = String.Format(
+                        CultureInfo.InvariantCulture,
+                        "导出已阻止：有 {0} 个宏引用不存在或名称不唯一；请逐个修复 KEY / FN1 指派。",
+                        unresolvedMacros);
                     _status.Foreground = WarningBrush;
                     return;
                 }
@@ -510,6 +577,11 @@ namespace PulseDrive.App
             {
                 return;
             }
+            bool isMacro = kind.Kind == F87KeyAssignmentKind.Macro;
+            _value.Visibility = isMacro ? Visibility.Collapsed : Visibility.Visible;
+            _macroValue.Visibility = isMacro ? Visibility.Visible : Visibility.Collapsed;
+            _macroReferenceStatus.Visibility =
+                isMacro ? Visibility.Visible : Visibility.Collapsed;
             _value.IsEnabled = kind.Kind != F87KeyAssignmentKind.Unassigned;
             _value.ToolTip = kind.Kind == F87KeyAssignmentKind.KeyboardKey
                 ? "使用本机键名，例如 Escape、A、F1"
@@ -520,6 +592,163 @@ namespace PulseDrive.App
             {
                 _value.Text = String.Empty;
             }
+            if (isMacro)
+            {
+                RefreshMacroChoices(_value.Text);
+            }
+        }
+
+        private void RefreshMacroChoices(string selectedName)
+        {
+            _updatingMacroValue = true;
+            try
+            {
+                _macroValue.Items.Clear();
+                IList<F87MacroLibraryEntry> entries = _macroLibrary.List();
+                HashSet<string> seen = new HashSet<string>(
+                    StringComparer.OrdinalIgnoreCase);
+                HashSet<string> duplicates = new HashSet<string>(
+                    StringComparer.OrdinalIgnoreCase);
+                List<string> names = new List<string>();
+                foreach (F87MacroLibraryEntry entry in entries)
+                {
+                    if (!entry.IsValid)
+                    {
+                        continue;
+                    }
+
+                    if (!seen.Add(entry.Macro.Name))
+                    {
+                        duplicates.Add(entry.Macro.Name);
+                    }
+                    else
+                    {
+                        names.Add(entry.Macro.Name);
+                    }
+                }
+
+                foreach (string name in names)
+                {
+                    if (!duplicates.Contains(name))
+                    {
+                        _macroValue.Items.Add(name);
+                    }
+                }
+
+                _macroValue.SelectedItem = null;
+                foreach (string name in _macroValue.Items)
+                {
+                    if (String.Equals(
+                        name,
+                        selectedName,
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        _macroValue.SelectedItem = name;
+                        break;
+                    }
+                }
+
+                if (_macroValue.SelectedItem != null)
+                {
+                    SetMacroReferenceStatus(
+                        "已选择本机宏；此草稿不会写入键盘。");
+                }
+                else if (_macroValue.Items.Count == 0)
+                {
+                    SetMacroReferenceStatus(
+                        "本机宏库没有有效且名称唯一的宏；请先创建或导入宏。");
+                }
+                else if (!String.IsNullOrWhiteSpace(selectedName))
+                {
+                    SetMacroReferenceStatus(
+                        "当前宏引用不存在或名称不唯一；请选择一个有效本机宏。");
+                }
+                else
+                {
+                    SetMacroReferenceStatus("请选择宏库中已有的宏。");
+                }
+            }
+            catch (IOException error)
+            {
+                SetMacroReferenceStatus("读取本机宏库失败：" + error.Message);
+            }
+            catch (UnauthorizedAccessException error)
+            {
+                SetMacroReferenceStatus("读取本机宏库失败：" + error.Message);
+            }
+            finally
+            {
+                _updatingMacroValue = false;
+            }
+        }
+
+        private void OnMacroSelectionChanged(
+            object sender,
+            SelectionChangedEventArgs eventArgs)
+        {
+            if (_loading || _updatingMacroValue)
+            {
+                return;
+            }
+
+            string name = _macroValue.SelectedItem as string;
+            if (name == null)
+            {
+                return;
+            }
+
+            _value.Text = name;
+            SetMacroReferenceStatus("已选择本机宏；此草稿不会写入键盘。");
+            MarkAssignmentPending();
+        }
+
+        private void SetMacroReferenceStatus(string message)
+        {
+            _macroReferenceStatus.Text = message;
+            _macroReferenceStatus.ToolTip = message;
+        }
+
+        private int CountUnresolvedMacroReferences(F87KeyAssignmentDraft draft)
+        {
+            IList<F87MacroLibraryEntry> entries = _macroLibrary.List();
+            Dictionary<string, int> nameCounts =
+                new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (F87MacroLibraryEntry entry in entries)
+            {
+                if (!entry.IsValid)
+                {
+                    continue;
+                }
+
+                int count;
+                nameCounts.TryGetValue(entry.Macro.Name, out count);
+                nameCounts[entry.Macro.Name] = count + 1;
+            }
+
+            int unresolved = 0;
+            for (int index = 0; index < F87KeyAssignmentDraft.KeyCount; index++)
+            {
+                unresolved += IsUnresolvedMacro(
+                    draft.KeyAssignments[index],
+                    nameCounts) ? 1 : 0;
+                unresolved += IsUnresolvedMacro(
+                    draft.Fn1Assignments[index],
+                    nameCounts) ? 1 : 0;
+            }
+            return unresolved;
+        }
+
+        private static bool IsUnresolvedMacro(
+            F87KeyAssignment assignment,
+            IDictionary<string, int> nameCounts)
+        {
+            if (assignment.Kind != F87KeyAssignmentKind.Macro)
+            {
+                return false;
+            }
+
+            int count;
+            return !nameCounts.TryGetValue(assignment.Value, out count) || count != 1;
         }
 
         private static void AddEditorRow(

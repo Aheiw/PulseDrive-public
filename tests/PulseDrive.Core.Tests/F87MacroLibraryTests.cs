@@ -34,6 +34,9 @@ namespace PulseDrive.Core.Tests
                 F87MacroLibraryEntry created = library.Create(source);
                 assert(created.IsValid && created.Macro.Name == source.Name,
                     "Macro library creates and returns a valid local entry.");
+                assert(library.FindUniqueValidByName(source.Name).Path == created.Path &&
+                    library.FindUniqueValidByName("missing") == null,
+                    "Macro lookup resolves an existing entry and rejects missing names.");
                 assert(
                     String.Equals(
                         Path.GetDirectoryName(created.Path),
@@ -142,6 +145,17 @@ namespace PulseDrive.Core.Tests
                     !corruptEntry.IsValid &&
                     !String.IsNullOrWhiteSpace(corruptEntry.LoadError),
                     "A corrupt macro is isolated as an error entry without hiding valid macros.");
+                assert(library.FindUniqueValidByName("Office").IsValid &&
+                    library.FindUniqueValidByName("broken") == null,
+                    "Macro lookup ignores corrupt files and returns only valid entries.");
+
+                string duplicatePath = Path.Combine(libraryDirectory, "duplicate.pdm");
+                F87MacroCodec.WriteFile(
+                    duplicatePath,
+                    CreateMacro("OFFICE", new List<F87MacroEvent>()));
+                assert(library.FindUniqueValidByName("office") == null,
+                    "Macro lookup rejects ambiguous duplicate names.");
+                File.Delete(duplicatePath);
 
                 library.Delete(corruptPath);
                 library.Delete(copy.Path);

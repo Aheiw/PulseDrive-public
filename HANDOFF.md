@@ -3,11 +3,9 @@
 Updated: 2026-12-18
 
 - Public repository: `Aheiw/PulseDrive-public`, branch `main`.
-- Verified public commit: `d3ec1514b97e8c10d305f5257b675830c30d20e6`.
-- GitHub Actions run `50249212516` passed Windows build, manifest, whitespace, artifact checks, and 6,768 offline assertions. Artifact `PulseDrive-Windows-d3ec1514b97e8c10d305f5257b675830c30d20e6` is available through 2027-01-01.
+- Last verified public revision: `99ee4ba742421bdd5b4e745fbd0512a61a30820e`; Windows checks run `50250680776` passed and uploaded artifact `PulseDrive-Windows-99ee4ba742421bdd5b4e745fbd0512a61a30820e` (282,594 bytes, available through 2027-01-01).
 - Purpose: Windows control software for the ATK Dragonfly R1 SE long-battery mouse and AULA F87 Pro keyboard.
-- Current code includes the WPF device panel, offline F87 key/color drafts, macro tools, read-only catalogs, and guarded HID read candidates. These host-side tools are not proof of complete official driver compatibility.
-- Local and downloaded cloud test runners both passed `6768 assertions`; build command: `cmd.exe /d /c build.cmd`.
-- Incomplete: F87 device-side key mapping, FN2/Tap, macro binding, and real-device validation of the wired snapshot. Target-device HID responses and keyboard writes remain unverified.
-- Next: continue F87 protocol coverage using verified evidence; keep unverified commands read-only and do not claim official feature parity.
-- CI validates Windows compilation and offline tests only; it does not provide physical-device validation. The build artifact is retained for 14 days.
+- The current keyboard change adds selection of valid, uniquely named local `.pdm` macros to offline key-assignment drafts. Local `build.cmd` passed 6,771 assertions; cloud validation for this change is pending.
+- Build and test: `cmd.exe /d /c build.cmd`. CI validates Windows compilation and offline tests only.
+- Incomplete: device-side F87 key mapping, FN2/Tap, macro binding, and real-device validation. The macro selector only stores a local draft reference; it does not bind or write to the keyboard. Target-device HID responses and keyboard writes remain unverified.
+- Next: verify the same-SHA GitHub Actions run for the keyboard change, then continue protocol-backed F87 coverage without unverified device writes.

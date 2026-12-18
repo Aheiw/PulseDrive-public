@@ -89,6 +89,34 @@ namespace PulseDrive.Core.Profiles
                 .AsReadOnly();
         }
 
+        public F87MacroLibraryEntry FindUniqueValidByName(string name)
+        {
+            if (String.IsNullOrWhiteSpace(name))
+            {
+                return null;
+            }
+
+            F87MacroLibraryEntry match = null;
+            foreach (F87MacroLibraryEntry entry in List())
+            {
+                if (!entry.IsValid ||
+                    !String.Equals(
+                        entry.Macro.Name,
+                        name,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (match != null)
+                {
+                    return null;
+                }
+                match = entry;
+            }
+
+            return match;
+        }
+
         public F87MacroLibraryEntry Create(F87Macro macro)
         {
             if (macro == null)
