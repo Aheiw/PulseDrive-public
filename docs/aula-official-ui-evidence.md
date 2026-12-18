@@ -78,6 +78,6 @@
 
 ## 工程实现边界
 
-F87 键位映射仍未由官方协议确认。PulseDrive 现提供一个受限的有线 KEY 层安全事务候选：先读取并校验指纹和当前矩阵，把草稿中的普通键值、已观察的鼠标/多媒体值和受限组合键合并到可写槽，发送 `SET_MATRIX` 后用 `GET_MATRIX` 逐字节核对，不匹配时尝试一次回滚。无法编码的非基线原始值、宏或未知映射会在设备访问前阻止发送；成功读回后才保存本地镜像。FN1、宏绑定、无线键位、灯效、RGB 和固件写入仍待协议与目标硬件验证。
+F87 键位映射仍未由官方协议确认。PulseDrive 现提供一个受限的有线 KEY 层安全事务候选：先读取并校验指纹和当前矩阵，把草稿中的普通键值、已观察的鼠标/多媒体值和受限组合键合并到可写槽，发送 `SET_MATRIX` 后用 `GET_MATRIX` 逐字节核对，不匹配时尝试一次回滚。无法编码的非基线原始值、宏或未知映射会在设备访问前阻止发送；成功读回后才保存本地镜像。另提供有线 RGB 候选安全事务，只允许社区资料明确的 91 个三字节颜色槽，写后逐字节读回并在失败时回滚。FN1、宏绑定、无线键位、灯效/RGB 命令映射和固件写入仍待目标硬件验证；这些候选事务均不等同官方协议证明。
 
 PulseDrive 已加入通用 Windows HID Feature Report 传输接口；它按枚举到的 Feature 报告长度处理包含 Report ID 的整帧，并与同设备路径的 Input/Output 交换串行化。微软文档说明 [HidD_GetFeature](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_getfeature) 与 [HidD_SetFeature](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_setfeature) 的缓冲区首字节是 Report ID，长度需容纳整个 Feature Report。PulseDrive 另实现了社区逆向候选的有线读取入口和上述 KEY 层候选写入入口；二者均非官方命令映射，也不代表目标键盘真机已验证。
