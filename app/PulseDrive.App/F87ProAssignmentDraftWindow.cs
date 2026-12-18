@@ -35,6 +35,7 @@ namespace PulseDrive.App
         private readonly TextBlock _status;
         private readonly Button _writeDeviceButton;
         private readonly Button _applyAssignmentButton;
+        private readonly Button _restoreSelectionButton;
         private readonly F87MacroLibrary _macroLibrary;
         private readonly F87KeyAssignmentDraftStore _draftStore;
         private readonly F87ProWiredKeyAssignmentService _wiredAssignmentService;
@@ -274,6 +275,15 @@ namespace PulseDrive.App
             selectFromLayout.Margin = new Thickness(8, 0, 0, 0);
             selectFromLayout.Click += delegate { SelectKeysFromLayout(); };
             assignmentActions.Children.Add(selectFromLayout);
+            _restoreSelectionButton = Button(
+                "还原所选键",
+                "仅将当前层所选键恢复到官方原始值；其他键位保持不变，不写入键盘");
+            _restoreSelectionButton.Margin = new Thickness(8, 0, 0, 0);
+            _restoreSelectionButton.Click += delegate
+            {
+                RestoreSelectedAssignments();
+            };
+            assignmentActions.Children.Add(_restoreSelectionButton);
             _writeDeviceButton = Button(
                 "发送 KEY 草稿层",
                 "发送前仍会单独审阅整个 KEY 层；批量选择时禁用");
@@ -1045,6 +1055,59 @@ namespace PulseDrive.App
             }
         }
 
+        private void RestoreSelectedAssignments()
+        {
+            if (_deviceWriteInProgress)
+            {
+                return;
+            }
+
+            LayerOption layer = _layer.SelectedItem as LayerOption;
+            List<int> keyNumbers = GetSelectedKeyNumbers();
+            if (layer == null || keyNumbers.Count == 0)
+            {
+                _status.Text = "未选择层或键位；草稿未更改。";
+                _status.Foreground = WarningBrush;
+                return;
+            }
+            if ((_hasPendingAssignmentEdits || _hasPendingNameEdit) &&
+                !ResolvePendingEdits())
+            {
+                return;
+            }
+
+            keyNumbers = GetSelectedKeyNumbers();
+            int restoredCount = _draft.RestoreOfficialAssignments(
+                layer.Layer,
+                keyNumbers);
+            if (restoredCount == 0)
+            {
+                _status.Text = String.Format(
+                    CultureInfo.InvariantCulture,
+                    "所选 {0} 个键已经是 {1} 官方原始值；草稿未变更。",
+                    DescribeSelectedKeyNumbers(keyNumbers),
+                    layer.Name);
+                _status.Foreground = MutedBrush;
+                return;
+            }
+
+            _hasPendingAssignmentEdits = false;
+            _hasPendingNameEdit = false;
+            bool saved = SaveAutosavedDraft();
+            LoadSelectedAssignment();
+            _status.Text = saved
+                ? String.Format(
+                    CultureInfo.InvariantCulture,
+                    "已将当前 {0} 层的 {1} 个所选键恢复为官方原始值；其他键位保持不变，未写入键盘。",
+                    layer.Name,
+                    restoredCount)
+                : String.Format(
+                    CultureInfo.InvariantCulture,
+                    "已恢复 {0} 个所选键，但自动保存失败；请先导出草稿再关闭。",
+                    restoredCount);
+            _status.Foreground = saved ? AccentBrush : WarningBrush;
+        }
+
         private void ImportDraft()
         {
             OpenFileDialog dialog = new OpenFileDialog
@@ -1314,6 +1377,10 @@ namespace PulseDrive.App
 
         private void UpdateDeviceWriteButton()
         {
+            if (_restoreSelectionButton != null)
+            {
+                _restoreSelectionButton.IsEnabled = !_deviceWriteInProgress;
+            }
             if (_writeDeviceButton == null ||
                 _layer == null ||
                 _key == null ||

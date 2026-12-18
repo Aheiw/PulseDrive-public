@@ -290,6 +290,27 @@ namespace PulseDrive.Core.Profiles
             }
         }
 
+        public int RestoreOfficialAssignments(
+            F87KeyAssignmentLayer layer,
+            IEnumerable<int> keyNumbers)
+        {
+            IList<F87KeyAssignment> assignments = SelectLayer(layer);
+            List<int> indices = ValidateKeyNumbers(keyNumbers);
+            IList<F87KeyAssignment> official =
+                CreateOfficialBaseline().SelectLayer(layer);
+            int changedCount = 0;
+            foreach (int index in indices)
+            {
+                if (!assignments[index].Equals(official[index]))
+                {
+                    changedCount++;
+                    assignments[index] = official[index];
+                }
+            }
+
+            return changedCount;
+        }
+
         public F87KeyAssignmentDraft Rename(string name)
         {
             return new F87KeyAssignmentDraft(name, _keyAssignments, _fn1Assignments);

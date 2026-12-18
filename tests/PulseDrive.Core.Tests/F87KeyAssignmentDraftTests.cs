@@ -128,6 +128,66 @@ namespace PulseDrive.Core.Tests
                 batchDraft.Get(F87KeyAssignmentLayer.Key, 3) == repeatedAssignment,
                 "F87 multi-key assignment targets only the selected layer.");
 
+            F87KeyAssignmentDraft restoreDraft =
+                F87KeyAssignmentDraft.CreateOfficialBaseline();
+            F87KeyAssignment restoredKeyOriginal =
+                restoreDraft.Get(F87KeyAssignmentLayer.Key, 3);
+            F87KeyAssignment restoredFn1Original =
+                restoreDraft.Get(F87KeyAssignmentLayer.Fn1, 3);
+            F87KeyAssignment untouchedKeyOriginal =
+                restoreDraft.Get(F87KeyAssignmentLayer.Key, 4);
+            restoreDraft.SetMany(
+                F87KeyAssignmentLayer.Key,
+                new int[] { 3, 4 },
+                repeatedAssignment);
+            restoreDraft.Set(
+                F87KeyAssignmentLayer.Fn1,
+                3,
+                repeatedAssignment);
+            int restoredCount = restoreDraft.RestoreOfficialAssignments(
+                F87KeyAssignmentLayer.Key,
+                new int[] { 3, 4 });
+            assert(
+                restoredCount == 2 &&
+                restoreDraft.Get(F87KeyAssignmentLayer.Key, 3).Equals(
+                    restoredKeyOriginal) &&
+                restoreDraft.Get(F87KeyAssignmentLayer.Key, 4).Equals(
+                    untouchedKeyOriginal) &&
+                restoreDraft.Get(F87KeyAssignmentLayer.Fn1, 3).Equals(
+                    repeatedAssignment) &&
+                !restoreDraft.Get(F87KeyAssignmentLayer.Fn1, 3).Equals(
+                    restoredFn1Original),
+                "F87 selected-key restore changes only the requested layer and keys.");
+            assert(
+                restoreDraft.RestoreOfficialAssignments(
+                    F87KeyAssignmentLayer.Key,
+                    new int[] { 3, 4 }) == 0,
+                "F87 selected-key restore reports when the selection is already at baseline.");
+            F87KeyAssignment changedBeforeInvalidRestore =
+                new F87KeyAssignment(
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "Escape");
+            restoreDraft.Set(
+                F87KeyAssignmentLayer.Key,
+                3,
+                changedBeforeInvalidRestore);
+            bool invalidRestoreRejected = false;
+            try
+            {
+                restoreDraft.RestoreOfficialAssignments(
+                    F87KeyAssignmentLayer.Key,
+                    new int[] { 3, 88 });
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                invalidRestoreRejected = true;
+            }
+            assert(
+                invalidRestoreRejected &&
+                restoreDraft.Get(F87KeyAssignmentLayer.Key, 3).Equals(
+                    changedBeforeInvalidRestore),
+                "F87 invalid selected-key restore is rejected before changing any key.");
+
             F87KeyAssignment unchangedAssignment =
                 batchDraft.Get(F87KeyAssignmentLayer.Key, 8);
             bool invalidBatchRejected = false;
