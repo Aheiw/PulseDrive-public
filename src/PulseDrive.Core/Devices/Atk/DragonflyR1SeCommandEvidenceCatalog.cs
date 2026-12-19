@@ -324,7 +324,24 @@ namespace PulseDrive.Core.Diagnostics
             string family,
             IList<F87ProOfficialFeature> features)
         {
-            return SummarizeStatuses(family, features.Count, GetStatuses(features));
+            int implemented = 0, hardware = 0, protocol = 0, highRisk = 0, review = 0;
+            foreach (F87ProOfficialFeature feature in features)
+            {
+                if (feature.Encoding == F87ProVerificationState.Confirmed &&
+                    feature.OfficialProtocol == F87ProVerificationState.NotApplicable)
+                    implemented++;
+                if ((feature.OfficialProtocol == F87ProVerificationState.Confirmed ||
+                    feature.OfficialProtocol == F87ProVerificationState.Partial) &&
+                    feature.DeviceReadback != F87ProVerificationState.Confirmed)
+                    hardware++;
+                if (feature.OfficialProtocol == F87ProVerificationState.Partial ||
+                    feature.OfficialProtocol == F87ProVerificationState.Unverified)
+                    protocol++;
+                if (feature.Status.IndexOf("高风险", StringComparison.Ordinal) >= 0) highRisk++;
+                if (feature.Connection == "蓝牙") review++;
+            }
+            return new OfficialCatalogCoverage(family, features.Count,
+                implemented, hardware, protocol, highRisk, review);
         }
 
         private static IList<string> GetStatuses(

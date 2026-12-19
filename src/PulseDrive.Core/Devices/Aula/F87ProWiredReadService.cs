@@ -219,6 +219,37 @@ namespace PulseDrive.Core.Devices.Aula
                 cancellationToken).ConfigureAwait(false);
         }
 
+        public async Task<F87ProWiredReadSnapshot> ReadKeyLayersAsync(
+            HidEndpoint endpoint, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            ValidateEndpoint(endpoint);
+            if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException("timeout");
+            Stopwatch elapsed = Stopwatch.StartNew();
+            using (await DeviceTransactionGate.AcquireAsync(
+                endpoint, timeout, cancellationToken).ConfigureAwait(false))
+            {
+                byte[] fingerprint = await ReadPayloadAsync(endpoint,
+                    F87ProWiredFeatureCommand.GetFingerprint, 1,
+                    F87ProWiredFeatureCodec.FingerprintLength, 0, timeout,
+                    elapsed, cancellationToken).ConfigureAwait(false);
+                if (!F87ProWiredFeatureCodec.IsF87ProFingerprint(fingerprint))
+                    throw new InvalidDataException("KEY/FN1 reading requires the matching F87 Pro identity.");
+                List<byte[]> layers = new List<byte[]>();
+                for (byte layer = 0; layer <= 1; layer++)
+                {
+                    byte[] matrix = await ReadPayloadAsync(endpoint,
+                        F87ProWiredFeatureCommand.GetMatrix, layer,
+                        F87ProWiredFeatureCodec.MatrixLength, 0, timeout,
+                        elapsed, cancellationToken).ConfigureAwait(false);
+                    if (!F87ProWiredFeatureCodec.HasMatrixSignature(matrix))
+                        throw new InvalidDataException("Invalid current key matrix signature.");
+                    layers.Add(matrix);
+                }
+                return new F87ProWiredReadSnapshot(fingerprint, null, null,
+                    layers, DateTimeOffset.UtcNow);
+            }
+        }
+
         public Task<byte[]> ReadLedAsync(
             HidEndpoint endpoint,
             TimeSpan timeout,

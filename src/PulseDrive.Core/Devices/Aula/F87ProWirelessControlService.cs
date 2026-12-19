@@ -83,6 +83,12 @@ namespace PulseDrive.Core.Devices.Aula
             _backupDirectory = backupDirectory;
         }
 
+        public Task<F87ProWirelessConfiguration> ReadWhileWakingAsync(
+            HidEndpoint endpoint, CancellationToken cancellationToken)
+        {
+            return ReadAsync(endpoint, TimeSpan.FromSeconds(3), cancellationToken);
+        }
+
         public async Task<F87ProWirelessConfiguration> ReadAsync(
             HidEndpoint endpoint,
             TimeSpan timeout,
@@ -99,6 +105,8 @@ namespace PulseDrive.Core.Devices.Aula
                 timeout,
                 cancellationToken).ConfigureAwait(false))
             {
+                await new F87ProWirelessIdentityReader(_transport).ConnectWithinTransactionAsync(
+                    endpoint, Remaining(timeout, elapsed), cancellationToken).ConfigureAwait(false);
                 return ToConfiguration(await ReadFramesAsync(
                     endpoint,
                     Remaining(timeout, elapsed),
@@ -156,7 +164,7 @@ namespace PulseDrive.Core.Devices.Aula
         public Task<F87WirelessApplyResult> ApplySleepAsync(
             HidEndpoint endpoint,
             F87ProWirelessConfiguration baseline,
-            int sleepMinutes,
+            decimal sleepMinutes,
             TimeSpan timeout,
             CancellationToken cancellationToken)
         {
@@ -296,7 +304,7 @@ namespace PulseDrive.Core.Devices.Aula
             int? expectedBrightness,
             int? expectedSpeed,
             bool? expectedSpectrumMode,
-            int? expectedSleepMinutes,
+            decimal? expectedSleepMinutes,
             int? expectedDebounceMilliseconds,
             TimeSpan timeout,
             CancellationToken cancellationToken)
@@ -306,6 +314,12 @@ namespace PulseDrive.Core.Devices.Aula
             {
                 throw new ArgumentOutOfRangeException("timeout");
             }
+            if (paletteWrites != null || keyColorWrites != null)
+                throw new NotSupportedException(
+                    "Wireless color writes require a verified color backup/readback and recovery path.");
+            if (!F87ProConnectionClassifier.HasConfirmedWirelessReportIds(endpoint))
+                throw new NotSupportedException(
+                    "Wireless writes require confirmed input/output Report ID 13 capabilities.");
 
             Stopwatch elapsed = Stopwatch.StartNew();
             using (await DeviceTransactionGate.AcquireAsync(
@@ -313,6 +327,8 @@ namespace PulseDrive.Core.Devices.Aula
                 timeout,
                 cancellationToken).ConfigureAwait(false))
             {
+                await new F87ProWirelessIdentityReader(_transport).ConnectWithinTransactionAsync(
+                    endpoint, Remaining(timeout, elapsed), cancellationToken).ConfigureAwait(false);
                 IList<byte[]> current = await ReadFramesAsync(
                     endpoint,
                     Remaining(timeout, elapsed),
@@ -536,7 +552,7 @@ namespace PulseDrive.Core.Devices.Aula
             int? expectedBrightness,
             int? expectedSpeed,
             bool? expectedSpectrumMode,
-            int? expectedSleepMinutes,
+            decimal? expectedSleepMinutes,
             int? expectedDebounceMilliseconds)
         {
             F87ProWirelessConfiguration config = ToConfiguration(frames);

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using PulseDrive.Core.Protocols.Aula;
@@ -16,17 +18,20 @@ namespace PulseDrive.Core.Devices.Aula
         internal F87ProWiredKeyAssignmentResult(
             int appliedKeyCount,
             string candidateReportPath,
+            string originalMatrixPath,
             bool usedLocalMirror,
             bool readbackVerified)
         {
             AppliedKeyCount = appliedKeyCount;
             CandidateReportPath = candidateReportPath;
+            OriginalMatrixPath = originalMatrixPath;
             UsedLocalMirror = usedLocalMirror;
             ReadbackVerified = readbackVerified;
         }
 
         public int AppliedKeyCount { get; private set; }
         public string CandidateReportPath { get; private set; }
+        public string OriginalMatrixPath { get; private set; }
         public bool UsedLocalMirror { get; private set; }
         public bool ReadbackVerified { get; private set; }
     }
@@ -35,6 +40,8 @@ namespace PulseDrive.Core.Devices.Aula
     {
         internal F87ProWiredKeyAssignmentException(
             string candidateReportPath,
+            string originalMatrixPath,
+            string recoveryRequiredPath,
             Exception innerException,
             bool rollbackAttempted,
             bool rollbackComplete,
@@ -46,6 +53,8 @@ namespace PulseDrive.Core.Devices.Aula
                 innerException)
         {
             CandidateReportPath = candidateReportPath;
+            OriginalMatrixPath = originalMatrixPath;
+            RecoveryRequiredPath = recoveryRequiredPath;
             RollbackAttempted = rollbackAttempted;
             RollbackComplete = rollbackComplete;
             DeviceStateUnknown = writeMayHaveChangedDevice &&
@@ -53,6 +62,8 @@ namespace PulseDrive.Core.Devices.Aula
         }
 
         public string CandidateReportPath { get; private set; }
+        public string OriginalMatrixPath { get; private set; }
+        public string RecoveryRequiredPath { get; private set; }
         public bool RollbackAttempted { get; private set; }
         public bool RollbackComplete { get; private set; }
         public bool DeviceStateUnknown { get; private set; }
@@ -114,6 +125,13 @@ namespace PulseDrive.Core.Devices.Aula
                 cancellationToken);
         }
 
+        public Task<F87ProWiredReadSnapshot> ReadCurrentKeyLayersAsync(
+            HidEndpoint endpoint, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            return new F87ProWiredReadService(_transport).ReadKeyLayersAsync(
+                endpoint, timeout, cancellationToken);
+        }
+
         public Task<F87ProWiredKeyAssignmentResult> ApplyDraftWithReadbackAsync(
             HidEndpoint endpoint,
             F87KeyAssignmentDraft draft,
@@ -142,6 +160,7 @@ namespace PulseDrive.Core.Devices.Aula
                 throw new ArgumentOutOfRangeException("layer");
             }
 
+            ValidateOfficialAssignments(draft, layer, null);
             byte[] baseline = CreateValidationMatrix();
             int appliedKeyCount;
             F87ProWiredKeyAssignmentCodec.CreateDraftMatrix(
@@ -171,18 +190,42 @@ namespace PulseDrive.Core.Devices.Aula
                 throw new ArgumentOutOfRangeException("layer");
             }
 
+            List<int> selected = new List<int>(selectedKeyNumbers);
+            ValidateOfficialAssignments(draft, layer, selected);
             byte[] baseline = CreateValidationMatrix();
             int eligibleKeyCount;
             F87ProWiredKeyAssignmentCodec.CreateDraftMatrix(
                 draft,
                 layer,
                 baseline,
-                selectedKeyNumbers,
+                selected,
                 out eligibleKeyCount);
             if (eligibleKeyCount == 0)
             {
                 throw new NotSupportedException(
                     "The selected keys have no encodable assignments.");
+            }
+        }
+
+        private static void ValidateOfficialAssignments(
+            F87KeyAssignmentDraft draft, F87KeyAssignmentLayer layer, IList<int> selected)
+        {
+            foreach (F87ProKeyboardLayoutKey key in F87ProKeyboardLayout.Official.Keys)
+            {
+                if (selected != null && !selected.Contains(key.KeyNumber)) continue;
+                F87KeyAssignment assignment = draft.Get(layer, key.KeyNumber);
+                string factory = layer == F87KeyAssignmentLayer.Key ? key.OfficialCode : key.Fn1RawValue;
+                if (assignment.Kind == F87KeyAssignmentKind.OfficialRaw && assignment.Value == factory)
+                {
+                    byte[] value;
+                    if (selected == null ||
+                        F87OfficialRecordCodec.TryConvertFactory(key, layer, out value)) continue;
+                }
+                if (selected == null && layer == F87KeyAssignmentLayer.Fn1 && factory == null &&
+                    assignment.Kind == F87KeyAssignmentKind.Unassigned) continue;
+                if (!F87ProWiredKeyAssignmentCodec.CanWriteWithOfficialEvidence(key.KeyNumber, assignment))
+                    throw new NotSupportedException("K" + key.KeyNumber.ToString(CultureInfo.InvariantCulture) +
+                        " has no confirmed official encoding for a device write; preserve the original slot.");
             }
         }
 
@@ -265,7 +308,7 @@ namespace PulseDrive.Core.Devices.Aula
             if (layer == F87KeyAssignmentLayer.Fn1)
             {
                 throw new NotSupportedException(
-                    "FN1 device writes are disabled until the layer command is verified.");
+                    "FN1 device writes remain disabled pending target-device validation.");
             }
 
             // Reject unsupported values before opening the device. The live
@@ -280,6 +323,8 @@ namespace PulseDrive.Core.Devices.Aula
             }
 
             string candidatePath = null;
+            string originalPath = null;
+            string recoveryPath = GetRecoveryRequiredPath(endpoint);
             Stopwatch elapsed = Stopwatch.StartNew();
             byte[] currentMatrix = null;
             byte[] nextMatrix = null;
@@ -291,6 +336,12 @@ namespace PulseDrive.Core.Devices.Aula
                     timeout,
                     cancellationToken).ConfigureAwait(false))
                 {
+                    if (File.Exists(recoveryPath))
+                    {
+                        throw new InvalidOperationException(
+                            "A previous keyboard transaction requires verified recovery. " +
+                            "Further writes are blocked; recovery information: " + recoveryPath);
+                    }
                     F87ProWiredReadService reader =
                         new F87ProWiredReadService(_transport);
                     byte[] fingerprint = await reader.ReadPayloadAsync(
@@ -344,6 +395,9 @@ namespace PulseDrive.Core.Devices.Aula
                     candidatePath = SaveLayerCandidate(
                         candidateData,
                         layer);
+                    originalPath = Path.ChangeExtension(
+                        candidatePath, "original-matrix.bin");
+                    SaveDurably(originalPath, currentMatrix);
                     bool writeAttempted = false;
                     Exception writeError = null;
                     try
@@ -359,6 +413,21 @@ namespace PulseDrive.Core.Devices.Aula
                                 throw new TimeoutException(
                                     "The F87 Pro wired key write deadline expired before dispatch.");
                             }
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (!writeAttempted)
+                            {
+                                SaveDurably(recoveryPath, Encoding.UTF8.GetBytes(
+                                    "PulseDrive F87 recovery required\r\n" +
+                                    "Descriptor=" + endpoint.DescriptorIdentity + "\r\n" +
+                                    "Layer=" + ((byte)layer).ToString(CultureInfo.InvariantCulture) + "\r\n" +
+                                    "OriginalMatrix=" + originalPath + "\r\n" +
+                                    "OriginalSha256=" + HashBytes(currentMatrix) + "\r\n" +
+                                    "Candidate=" + candidatePath + "\r\n"));
+                            }
+                            remaining = Remaining(timeout, elapsed);
+                            if (remaining <= TimeSpan.Zero)
+                                throw new TimeoutException("The write deadline expired while saving recovery data.");
+                            cancellationToken.ThrowIfCancellationRequested();
                             writeAttempted = true;
                             await _transport.SetFeatureReportAsync(
                                 endpoint,
@@ -382,6 +451,7 @@ namespace PulseDrive.Core.Devices.Aula
                                 throw new InvalidDataException(
                                     "The F87 Pro wired key matrix did not match after write.");
                             }
+                            File.Delete(recoveryPath);
                         }
                     }
                     catch (Exception error)
@@ -393,6 +463,7 @@ namespace PulseDrive.Core.Devices.Aula
                     {
                         if (!writeAttempted)
                         {
+                            if (File.Exists(recoveryPath)) File.Delete(recoveryPath);
                             throw writeError;
                         }
                         bool rollbackComplete = await TryRollbackAsync(
@@ -400,12 +471,20 @@ namespace PulseDrive.Core.Devices.Aula
                             layer,
                             currentMatrix,
                             reader).ConfigureAwait(false);
+                        if (rollbackComplete)
+                        {
+                            try { File.Delete(recoveryPath); }
+                            catch (IOException) { }
+                            catch (UnauthorizedAccessException) { }
+                        }
                         if (writeError is OperationCanceledException)
                         {
                             if (!rollbackComplete)
                             {
                                 throw new F87ProWiredKeyAssignmentException(
                                     candidatePath,
+                                    originalPath,
+                                    recoveryPath,
                                     writeError,
                                     true,
                                     false,
@@ -418,6 +497,8 @@ namespace PulseDrive.Core.Devices.Aula
                         }
                         throw new F87ProWiredKeyAssignmentException(
                             candidatePath,
+                            originalPath,
+                            recoveryPath,
                             writeError,
                             true,
                             rollbackComplete,
@@ -437,6 +518,8 @@ namespace PulseDrive.Core.Devices.Aula
             {
                 throw new F87ProWiredKeyAssignmentException(
                     candidatePath,
+                    originalPath,
+                    recoveryPath,
                     error,
                     false,
                     false,
@@ -446,8 +529,66 @@ namespace PulseDrive.Core.Devices.Aula
             return new F87ProWiredKeyAssignmentResult(
                 appliedKeyCount,
                 candidatePath,
+                originalPath,
                 false,
                 true);
+        }
+
+        public async Task<string> RecoverInterruptedApplyAsync(
+            HidEndpoint endpoint, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            F87ProWiredReadService.ValidateEndpoint(endpoint);
+            if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException("timeout");
+            string marker = GetRecoveryRequiredPath(endpoint);
+            Stopwatch elapsed = Stopwatch.StartNew();
+            using (await DeviceTransactionGate.AcquireAsync(
+                endpoint, timeout, cancellationToken).ConfigureAwait(false))
+            {
+                Dictionary<string, string> fields = new Dictionary<string, string>(StringComparer.Ordinal);
+                string[] lines = File.ReadAllLines(marker, Encoding.UTF8);
+                if (lines.Length == 0 || lines[0] != "PulseDrive F87 recovery required")
+                    throw new InvalidDataException("Invalid recovery record.");
+                for (int i = 1; i < lines.Length; i++)
+                {
+                    int equals = lines[i].IndexOf('=');
+                    if (equals > 0) fields.Add(lines[i].Substring(0, equals), lines[i].Substring(equals + 1));
+                }
+                if (fields["Descriptor"] != endpoint.DescriptorIdentity || fields["Layer"] != "0")
+                    throw new InvalidDataException("Recovery record device/layer mismatch.");
+                string originalPath = Path.GetFullPath(fields["OriginalMatrix"]);
+                string directory = Path.GetFullPath(_candidateDirectory).TrimEnd(
+                    Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                if (!originalPath.StartsWith(directory, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Recovery matrix must remain in the backup directory.");
+                byte[] original = File.ReadAllBytes(originalPath);
+                if (!F87ProWiredFeatureCodec.HasMatrixSignature(original) ||
+                    HashBytes(original) != fields["OriginalSha256"])
+                    throw new InvalidDataException("Recovery matrix length, signature, or hash mismatch.");
+                F87ProWiredReadService reader = new F87ProWiredReadService(_transport);
+                byte[] identity = await reader.ReadPayloadAsync(endpoint,
+                    F87ProWiredFeatureCommand.GetFingerprint, 1,
+                    F87ProWiredFeatureCodec.FingerprintLength, 0, timeout, elapsed,
+                    cancellationToken).ConfigureAwait(false);
+                if (!F87ProWiredFeatureCodec.IsF87ProFingerprint(identity))
+                    throw new InvalidDataException("Recovery requires the matching F87 Pro identity.");
+                foreach (byte[] frame in F87ProWiredFeatureCodec.CreateWriteFrames(
+                    F87ProWiredFeatureCommand.SetMatrix, 0, original, original))
+                {
+                    TimeSpan remaining = Remaining(timeout, elapsed);
+                    if (remaining <= TimeSpan.Zero) throw new TimeoutException("Recovery deadline expired.");
+                    await _transport.SetFeatureReportAsync(endpoint,
+                        F87ProWiredFeatureCodec.ToWindowsFeatureReport(frame),
+                        remaining, cancellationToken).ConfigureAwait(false);
+                }
+                byte[] observed = await reader.ReadPayloadAsync(endpoint,
+                    F87ProWiredFeatureCommand.GetMatrix, 0,
+                    F87ProWiredFeatureCodec.MatrixLength, 0, timeout, elapsed,
+                    cancellationToken).ConfigureAwait(false);
+                if (!BytesEqual(original, observed))
+                    throw new InvalidDataException("Recovery readback mismatch; subsequent writes remain blocked.");
+                File.Delete(marker);
+                return originalPath;
+            }
         }
 
         private async Task<bool> TryRollbackAsync(
@@ -545,8 +686,36 @@ namespace PulseDrive.Core.Devices.Aula
                     layerName,
                     DateTime.Now,
                     Guid.NewGuid().ToString("N").Substring(0, 8)));
-            File.WriteAllBytes(path, data);
+            SaveDurably(path, data);
             return path;
+        }
+
+        private string GetRecoveryRequiredPath(HidEndpoint endpoint)
+        {
+            using (SHA256 hash = SHA256.Create())
+            {
+                string key = BitConverter.ToString(hash.ComputeHash(
+                    Encoding.UTF8.GetBytes(endpoint.DevicePath.ToUpperInvariant())))
+                    .Replace("-", "");
+                return Path.Combine(_candidateDirectory,
+                    "aula-f87pro-" + key + ".recovery-required.txt");
+            }
+        }
+
+        private static string HashBytes(byte[] bytes)
+        {
+            using (SHA256 hash = SHA256.Create())
+                return BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", "");
+        }
+
+        private static void SaveDurably(string path, byte[] data)
+        {
+            using (FileStream stream = new FileStream(
+                path, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            {
+                stream.Write(data, 0, data.Length);
+                stream.Flush(true);
+            }
         }
 
     }

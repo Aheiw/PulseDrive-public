@@ -36,6 +36,32 @@ namespace PulseDrive.Core.Profiles
                 out third);
         }
 
+        public static bool CanWriteWithOfficialEvidence(int keyNumber, F87KeyAssignment assignment)
+        {
+            if (!CanApply(keyNumber, assignment) ||
+                assignment.Kind == F87KeyAssignmentKind.Unassigned) return false;
+            byte type, first, second, third;
+            if (!TryEncode(assignment, out type, out first, out second, out third)) return false;
+            if (type == 0)
+                return F87OfficialRecordCodec.ContainsHid(second) &&
+                    F87OfficialRecordCodec.ContainsHid(third) &&
+                    (first != 0 || second != 0 || third != 0);
+            if (assignment.Kind == F87KeyAssignmentKind.MouseButton)
+                return assignment.Value != "Back" && assignment.Value != "Forward";
+            if (assignment.Kind == F87KeyAssignmentKind.Media) return true;
+            if (assignment.Kind == F87KeyAssignmentKind.Builtin)
+            {
+                foreach (F87ProKeyboardLayoutKey key in F87ProKeyboardLayout.Official.Keys)
+                {
+                    byte[] factory;
+                    if (F87OfficialRecordCodec.TryConvertFactory(key, F87KeyAssignmentLayer.Fn1, out factory) &&
+                        factory[0] == type && factory[1] == first &&
+                        factory[2] == second && factory[3] == third) return true;
+                }
+            }
+            return false;
+        }
+
         public static byte[] CreateFactoryBaseReport()
         {
             byte[] report = Convert.FromBase64String(FactoryBaseTemplate);
@@ -205,6 +231,20 @@ namespace PulseDrive.Core.Profiles
                             "K" + key.KeyNumber.ToString(
                                 CultureInfo.InvariantCulture) +
                             " has a non-baseline raw value that cannot be encoded.");
+                    }
+                    if (selectedKeys != null)
+                    {
+                        byte[] factoryValue;
+                        if (!F87OfficialRecordCodec.TryConvertFactory(key, layer, out factoryValue))
+                            throw new NotSupportedException("The selected factory mapping has no confirmed conversion.");
+                        int factoryOffset = key.LedIndex * 4;
+                        bool factoryChanged = false;
+                        for (int i = 0; i < 4; i++)
+                        {
+                            if (matrix[factoryOffset + i] != factoryValue[i]) factoryChanged = true;
+                            matrix[factoryOffset + i] = factoryValue[i];
+                        }
+                        if (factoryChanged) appliedKeyCount++;
                     }
                     continue;
                 }
@@ -462,11 +502,11 @@ namespace PulseDrive.Core.Profiles
                 type = 0x01;
                 switch (assignment.Value)
                 {
-                    case "Left": first = 1; return true;
-                    case "Right": first = 2; return true;
-                    case "Middle": first = 3; return true;
-                    case "Back": first = 4; return true;
-                    case "Forward": first = 5; return true;
+                    case "Left": first = 1; second = 1; return true;
+                    case "Right": first = 2; second = 1; return true;
+                    case "Middle": first = 3; second = 1; return true;
+                    case "Back": first = 4; second = 1; return true;
+                    case "Forward": first = 5; second = 1; return true;
                     case "WheelUp": first = 8; return true;
                     case "WheelDown": first = 9; return true;
                     default:
@@ -558,16 +598,16 @@ namespace PulseDrive.Core.Profiles
             switch (name)
             {
                 case "Ctrl":
-                case "LCtrl": third = 0xE0; return true;
+                case "LCtrl": first = 0x01; return true;
                 case "Shift":
-                case "LShift": third = 0xE1; return true;
+                case "LShift": first = 0x02; return true;
                 case "Alt":
-                case "LAlt": third = 0xE2; return true;
-                case "LWin": third = 0xE3; return true;
-                case "RCtrl": third = 0xE4; return true;
-                case "RShift": third = 0xE5; return true;
-                case "RAlt": third = 0xE6; return true;
-                case "RWin": third = 0xE7; return true;
+                case "LAlt": first = 0x04; return true;
+                case "LWin": first = 0x08; return true;
+                case "RCtrl": first = 0x10; return true;
+                case "RShift": first = 0x20; return true;
+                case "RAlt": first = 0x40; return true;
+                case "RWin": first = 0x80; return true;
                 case "Enter": third = 0x28; return true;
                 case "Escape": third = 0x29; return true;
                 case "Backspace": third = 0x2A; return true;
@@ -704,7 +744,7 @@ namespace PulseDrive.Core.Profiles
                 ordinaryKeyCount++;
             }
 
-            return ordinaryKeyCount > 0;
+            return ordinaryKeyCount > 0 || first != 0;
         }
 
         private static bool TryEncodeChordModifier(
@@ -714,16 +754,28 @@ namespace PulseDrive.Core.Profiles
             switch (name)
             {
                 case "Ctrl":
+                case "LCtrl":
                     modifier = 0x01;
                     return true;
                 case "Shift":
+                case "LShift":
                     modifier = 0x02;
                     return true;
                 case "Alt":
+                case "LAlt":
                     modifier = 0x04;
                     return true;
                 case "LWin":
                     modifier = 0x08;
+                    return true;
+                case "RCtrl":
+                    modifier = 0x10;
+                    return true;
+                case "RShift":
+                    modifier = 0x20;
+                    return true;
+                case "RAlt":
+                    modifier = 0x40;
                     return true;
                 case "RWin":
                     modifier = 0x80;

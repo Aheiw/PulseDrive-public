@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using PulseDrive.Core.Devices.Aula;
+using PulseDrive.Core.Profiles;
 
 namespace PulseDrive.App
 {
@@ -23,6 +24,9 @@ namespace PulseDrive.App
         private static readonly Brush BoardBrush = Brush("#F3F6F4");
 
         private readonly F87ProKeyboardLayout _layout;
+        private readonly F87KeyAssignmentDraft _draft;
+        private readonly F87KeyAssignmentDraft _baseline = F87KeyAssignmentDraft.CreateOfficialBaseline();
+        internal F87KeyAssignmentLayer SelectedLayer { get; private set; }
         private readonly Dictionary<int, Button> _keyButtons = new Dictionary<int, Button>();
         private readonly Dictionary<int, Button> _fn1Buttons = new Dictionary<int, Button>();
         private readonly HashSet<int> _selectedKeyNumbers =
@@ -47,8 +51,12 @@ namespace PulseDrive.App
 
         internal F87ProKeyboardLayoutWindow(
             bool selectionOnly,
-            IEnumerable<int> initialSelection)
+            IEnumerable<int> initialSelection,
+            F87KeyAssignmentDraft draft = null,
+            F87KeyAssignmentLayer initialLayer = F87KeyAssignmentLayer.Key,
+            bool importPreview = false)
         {
+            _draft = draft;
             _layout = F87ProKeyboardLayout.Official;
             if (initialSelection != null)
             {
@@ -66,9 +74,9 @@ namespace PulseDrive.App
                 _selectedKeyNumbers.Add(1);
             }
 
-            Title = selectionOnly ? "选择 F87 Pro 实体键" : "F87 Pro 键位布局";
+            Title = importPreview ? "导入官方键位" : selectionOnly ? "选择 F87 Pro 实体键" : "F87 Pro 键位布局";
             Width = 980;
-            Height = 520;
+            Height = Math.Min(660, SystemParameters.WorkArea.Height);
             MinWidth = 820;
             MinHeight = 440;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -88,7 +96,7 @@ namespace PulseDrive.App
             heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             TextBlock title = new TextBlock
             {
-                Text = selectionOnly
+                Text = importPreview ? "官方本机配置 · 键位预览" : selectionOnly
                     ? "选择要批量编辑的实体键"
                     : "F87 Pro 键位布局",
                 FontSize = 20,
@@ -100,7 +108,7 @@ namespace PulseDrive.App
 
             TextBlock provenance = new TextBlock
             {
-                Text = "AULA KB.ini · Fw 24 · 离线只读",
+                Text = draft == null ? "AULA KB.ini · Fw 24 · 离线只读" : DescribeChanges(),
                 FontSize = 12,
                 Foreground = MutedBrush,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -119,12 +127,17 @@ namespace PulseDrive.App
             };
             layers.Items.Add(CreateLayerTab("KEY 默认层", false));
             layers.Items.Add(CreateLayerTab("FN1 层", true));
-            layers.Items.Add(CreateUnavailableLayerTab(
+            if (draft == null)
+            {
+                layers.Items.Add(CreateUnavailableLayerTab(
                 "FN2 层",
                 "官方简体界面包含 FN2 入口，但 F87PRO 的官方 KB.ini 没有 FN2 映射数据。当前只展示证据边界，不猜测按键含义，也不向设备写入。"));
-            layers.Items.Add(CreateUnavailableLayerTab(
+                layers.Items.Add(CreateUnavailableLayerTab(
                 "Tap 层",
                 "官方简体界面包含 Tap 入口，但 F87PRO 的官方 KB.ini 没有 Tap 映射数据。当前只展示证据边界，不猜测按键含义，也不向设备写入。"));
+            }
+            SelectedLayer = initialLayer;
+            layers.SelectedIndex = initialLayer == F87KeyAssignmentLayer.Fn1 ? 1 : 0;
             Grid.SetRow(layers, 1);
             root.Children.Add(layers);
 
@@ -154,7 +167,9 @@ namespace PulseDrive.App
                 new ColumnDefinition { Width = GridLength.Auto });
             TextBlock footerText = new TextBlock
             {
-                Text = selectionOnly
+                Text = importPreview
+                    ? "与出厂表不同的键位已标色。仅导入 KEY 和 FN1 到本机草稿，未知项保留原始值。"
+                    : selectionOnly
                     ? "多选只决定本机草稿编辑范围；不代表设备当前配置，也不会写入键盘。"
                     : "静态默认布局，不代表设备当前设置；FN1 未列出项的行为未确认。",
                 FontSize = 11,
@@ -162,11 +177,11 @@ namespace PulseDrive.App
                 TextWrapping = TextWrapping.Wrap
             };
             footer.Children.Add(footerText);
-            _confirmSelectionButton = selectionOnly
+            Button confirm = selectionOnly || importPreview
                 ? new Button
                 {
-                    Content = "使用所选按键",
-                    IsDefault = true,
+                    Content = importPreview ? "导入到草稿" : "使用所选按键",
+                    IsDefault = !importPreview,
                     MinWidth = 130,
                     MinHeight = 34,
                     Margin = new Thickness(12, 0, 0, 0),
@@ -175,22 +190,35 @@ namespace PulseDrive.App
                     Foreground = Brushes.White
                 }
                 : null;
-            if (_confirmSelectionButton != null)
+            _confirmSelectionButton = selectionOnly ? confirm : null;
+            if (confirm != null)
             {
-                _confirmSelectionButton.Click += delegate
+                confirm.Click += delegate
                 {
-                    if (_selectedKeyNumbers.Count > 0)
+                    if (importPreview || _selectedKeyNumbers.Count > 0)
                     {
                         DialogResult = true;
                     }
                 };
-                Grid.SetColumn(_confirmSelectionButton, 1);
-                footer.Children.Add(_confirmSelectionButton);
+                Grid.SetColumn(confirm, 1);
+                footer.Children.Add(confirm);
+                if (importPreview)
+                {
+                    footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    Button cancel = new Button { Content = "取消", IsCancel = true, MinWidth = 72,
+                        Margin = new Thickness(8, 0, 0, 0) };
+                    Grid.SetColumn(cancel, 2);
+                    footer.Children.Add(cancel);
+                }
             }
             Grid.SetRow(footer, 3);
             root.Children.Add(footer);
 
-            layers.SelectionChanged += delegate { CancelActiveDrag(); };
+            layers.SelectionChanged += delegate
+            {
+                CancelActiveDrag();
+                SelectedLayer = layers.SelectedIndex == 1 ? F87KeyAssignmentLayer.Fn1 : F87KeyAssignmentLayer.Key;
+            };
             Closed += delegate { CancelActiveDrag(); };
             UpdateSelection();
         }
@@ -314,6 +342,9 @@ namespace PulseDrive.App
 
         private Button CreateKeyButton(F87ProKeyboardLayoutKey key, bool fn1)
         {
+            F87KeyAssignmentLayer layer = fn1 ? F87KeyAssignmentLayer.Fn1 : F87KeyAssignmentLayer.Key;
+            F87KeyAssignment mapping = (_draft ?? _baseline).Get(layer, key.KeyNumber);
+            bool changed = !mapping.Equals(_baseline.Get(layer, key.KeyNumber));
             Button button = new Button
             {
                 Width = key.Width,
@@ -329,14 +360,7 @@ namespace PulseDrive.App
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center
             };
-            AutomationProperties.SetName(
-                button,
-                String.Format(
-                    "K{0} {1}; KEY {2}; FN1 {3}",
-                    key.KeyNumber,
-                    key.Label,
-                    key.OfficialCode,
-                    key.HasFn1Mapping ? key.Fn1RawValue : "未列出；行为未确认"));
+            AutomationProperties.SetName(button, CreateKeyDetails(key));
 
             StackPanel contents = new StackPanel
             {
@@ -354,13 +378,15 @@ namespace PulseDrive.App
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            if (fn1)
+            if (fn1 || changed)
             {
                 contents.Children.Add(new TextBlock
                 {
-                    Text = key.HasFn1Mapping ? "FN1" : "—",
+                    Text = KeyCaption(key, mapping, fn1),
+                    MaxWidth = key.Width - 4,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
                     FontSize = 6,
-                    Foreground = key.HasFn1Mapping ? SelectedBorderBrush : MutedBrush,
+                    Foreground = mapping.IsUnassigned ? MutedBrush : SelectedBorderBrush,
                     TextAlignment = TextAlignment.Center,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
@@ -377,13 +403,90 @@ namespace PulseDrive.App
 
         private string CreateKeyDetails(F87ProKeyboardLayoutKey key)
         {
+            string fnDescription = F87ProWiredMatrixDecoder.DescribeDefaultFn(key);
+            if (_draft != null)
+            {
+                F87KeyAssignment primary = _draft.Get(F87KeyAssignmentLayer.Key, key.KeyNumber);
+                F87KeyAssignment fn = _draft.Get(F87KeyAssignmentLayer.Fn1, key.KeyNumber);
+                return String.Format("K{0} · {1}\nKEY  {2}\nFN1  {3}", key.KeyNumber, key.Label,
+                    DescribeMapping(primary), fnDescription != null && fn.Value == key.Fn1RawValue
+                        ? fnDescription + "  ·  " + fn.Value : DescribeMapping(fn));
+            }
             return String.Format(
                 "K{0} · {1}\nKEY 原始码: {2}\nFN1 原始值: {3}\nLED index: {4}",
                 key.KeyNumber,
                 key.Label,
                 key.OfficialCode,
-                key.HasFn1Mapping ? key.Fn1RawValue : "未列出；行为未确认",
+                key.HasFn1Mapping ? fnDescription + "  ·  " + key.Fn1RawValue : "未列出，行为未确认",
                 key.LedIndex);
+        }
+
+        private static string KeyCaption(F87ProKeyboardLayoutKey key, F87KeyAssignment mapping, bool fn)
+        {
+            if (mapping.IsUnassigned) return "—";
+            if (IsUnknown(mapping)) return "?";
+            if (mapping.Kind != F87KeyAssignmentKind.OfficialRaw) return mapping.Value;
+            if (!fn || mapping.Value != key.Fn1RawValue) return "RAW";
+            switch (key.KeyNumber)
+            {
+                case 1: return "复位";
+                case 2: return "屏暗";
+                case 3: return "屏亮";
+                case 4: return "切换";
+                case 5: return "AltEsc";
+                case 6: case 86: return "灯暗";
+                case 7: case 76: return "灯亮";
+                case 8: return "上首";
+                case 9: return "播放";
+                case 10: return "下首";
+                case 11: return "静音";
+                case 12: return "音量-";
+                case 13: return "音量+";
+                case 14: return "2.4G";
+                case 15: case 16: case 17: return "BT" + (key.KeyNumber - 14);
+                case 32: return "安卓";
+                case 33: return "Win";
+                case 34: return "Mac";
+                case 35: return "iOS";
+                case 45: case 65: case 74: return "颜色";
+                case 46: case 64: case 75: return "灯效";
+                case 54: return "?";
+                case 69: return "电量";
+                case 77: case 78: return "速度";
+                case 79: return "锁Win";
+                case 82: return "亮度";
+                case 85: return "减速";
+                case 87: return "加速";
+                default: return "FN1";
+            }
+        }
+
+        private static bool IsUnknown(F87KeyAssignment mapping)
+        {
+            return mapping.Kind == F87KeyAssignmentKind.OfficialRaw &&
+                mapping.Value.StartsWith("DCT:", StringComparison.Ordinal);
+        }
+
+        private static string DescribeMapping(F87KeyAssignment mapping)
+        {
+            if (mapping.IsUnassigned) return "未指派";
+            return IsUnknown(mapping) ? "未知记录 " + mapping.Value : mapping.Value;
+        }
+
+        private string DescribeChanges()
+        {
+            int changed = 0, unknown = 0, fnCount = 0;
+            foreach (F87ProKeyboardLayoutKey key in _layout.Keys)
+            {
+                foreach (F87KeyAssignmentLayer layer in new[] { F87KeyAssignmentLayer.Key, F87KeyAssignmentLayer.Fn1 })
+                {
+                    F87KeyAssignment mapping = _draft.Get(layer, key.KeyNumber);
+                    if (!mapping.Equals(_baseline.Get(layer, key.KeyNumber))) changed++;
+                    if (IsUnknown(mapping)) unknown++;
+                    if (layer == F87KeyAssignmentLayer.Fn1 && !mapping.IsUnassigned) fnCount++;
+                }
+            }
+            return String.Format("FN1 已指派 {0} · 与默认表不同 {1} · 未知 {2}", fnCount, changed, unknown);
         }
 
         private void UpdateSelection()
@@ -435,7 +538,11 @@ namespace PulseDrive.App
             foreach (KeyValuePair<int, Button> entry in buttons)
             {
                 bool selected = _selectedKeyNumbers.Contains(entry.Key);
-                entry.Value.Background = selected ? KeySelectedBrush : KeyBrush;
+                F87KeyAssignmentLayer layer = buttons == _fn1Buttons ? F87KeyAssignmentLayer.Fn1 : F87KeyAssignmentLayer.Key;
+                F87KeyAssignment mapping = (_draft ?? _baseline).Get(layer, entry.Key);
+                bool changed = !mapping.Equals(_baseline.Get(layer, entry.Key));
+                entry.Value.Background = selected ? KeySelectedBrush : IsUnknown(mapping)
+                    ? Brushes.PeachPuff : changed ? Brushes.LightCyan : KeyBrush;
                 entry.Value.BorderBrush = selected ? SelectedBorderBrush : KeyBorderBrush;
                 entry.Value.BorderThickness = selected
                     ? new Thickness(2)

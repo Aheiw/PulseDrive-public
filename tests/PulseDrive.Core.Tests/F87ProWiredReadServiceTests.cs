@@ -19,6 +19,7 @@ namespace PulseDrive.Core.Tests
         {
             _assertions = 0;
             ReadSnapshotUsesOnlyValidatedWiredFeatureCommands();
+            KeyboardReadDoesNotDependOnLightingOrExtraLayers();
             ReadRejectsWrongEndpointBeforeTransport();
             ReadRejectsFingerprintMismatchBeforeReadingConfiguration();
             ReadRejectsInvalidBlockSignature();
@@ -34,7 +35,7 @@ namespace PulseDrive.Core.Tests
             WiredFn1DraftMatrixPreservesCurrentLayerAndRejectsUnknownValues();
             WiredFn1DeviceWriteIsBlockedBeforeTransport();
             WiredDraftAssignmentRejectsUnsupportedValuesBeforeTransport();
-            WiredSingleKeyAssignmentUsesKeyboardUsageForModifiers();
+            WiredSingleKeyAssignmentUsesOfficialModifierMask();
             WiredSingleKeyAssignmentEncodesStandardPunctuationAndKeypad();
             WiredSingleKeyAssignmentEncodesExtendedStandardUsages();
             WiredSingleKeyAssignmentEncodesKeyboardEditingUsages();
@@ -42,6 +43,25 @@ namespace PulseDrive.Core.Tests
             WiredSingleKeyAssignmentEncodesObservedChords();
             WiredSingleKeyAssignmentEncodesObservedBuiltins();
             return _assertions;
+        }
+
+        private static void KeyboardReadDoesNotDependOnLightingOrExtraLayers()
+        {
+            FakeFeatureTransport transport = new FakeFeatureTransport();
+            transport.Add(F87ProWiredFeatureCommand.GetFingerprint, 1, CreateFingerprint());
+            for (byte layer = 0; layer < 2; layer++)
+                transport.Add(F87ProWiredFeatureCommand.GetMatrix, layer,
+                    CreateSignedBlock(512, 0x1FC, true, layer));
+            F87ProWiredReadSnapshot snapshot = new F87ProWiredReadService(transport)
+                .ReadKeyLayersAsync(CreateWiredEndpoint(), TimeSpan.FromSeconds(2),
+                    CancellationToken.None).GetAwaiter().GetResult();
+            Equal(2, snapshot.MatrixLayers.Count, "KEY/FN1 read requests only the supported model layers");
+            True(snapshot.Led == null && snapshot.Rgb == null, "unrequested lighting is not fabricated");
+            Equal(3, transport.Requests.Count, "identity then KEY and FN1 need exactly three requests");
+            Equal((byte)0x82, transport.Requests[0][1], "identity is checked before matrix reads");
+            Equal((byte)0x83, transport.Requests[1][1], "KEY uses official GetMatrix");
+            Equal((byte)0, transport.Requests[1][2], "KEY uses layer zero");
+            Equal((byte)1, transport.Requests[2][2], "FN1 uses layer one");
         }
 
         private static void ReadSnapshotUsesOnlyValidatedWiredFeatureCommands()
@@ -699,7 +719,7 @@ namespace PulseDrive.Core.Tests
                         .GetAwaiter()
                         .GetResult();
                 },
-                "FN1 hardware writes stay blocked until the layer command is verified");
+                "FN1 hardware writes stay blocked pending target-device validation");
             Equal(0, transport.Requests.Count,
                 "blocked FN1 writes do not send HID reports");
             Equal(0, transport.SetCount,
@@ -840,7 +860,7 @@ namespace PulseDrive.Core.Tests
             }
         }
 
-        private static void WiredSingleKeyAssignmentUsesKeyboardUsageForModifiers()
+        private static void WiredSingleKeyAssignmentUsesOfficialModifierMask()
         {
             byte[] template =
                 F87ProWiredKeyAssignmentCodec.CreateFactoryBaseReport();
@@ -850,11 +870,11 @@ namespace PulseDrive.Core.Tests
                 "RCtrl", "RShift", "RAlt", "RWin",
                 "LCtrl", "LShift", "LAlt"
             };
-            byte[] usages =
+            byte[] masks =
             {
-                0xE0, 0xE1, 0xE2, 0xE3,
-                0xE4, 0xE5, 0xE6, 0xE7,
-                0xE0, 0xE1, 0xE2
+                0x01, 0x02, 0x04, 0x08,
+                0x10, 0x20, 0x40, 0x80,
+                0x01, 0x02, 0x04
             };
 
             for (int index = 0; index < names.Length; index++)
@@ -870,12 +890,12 @@ namespace PulseDrive.Core.Tests
                 int offset =
                     8 + F87ProWiredKeyAssignmentCodec.GetMatrixSlot(keyNumber) * 4;
 
-                Equal((byte)0x00, report[offset + 1],
-                    names[index] + " keeps the modifier mask clear");
+                Equal(masks[index], report[offset + 1],
+                    names[index] + " matches OemDrv 48C933..48C98F modifier bits");
                 Equal((byte)0x00, report[offset + 2],
                     names[index] + " keeps the secondary usage clear");
-                Equal(usages[index], report[offset + 3],
-                    names[index] + " maps to its standard keyboard usage");
+                Equal((byte)0x00, report[offset + 3],
+                    names[index] + " leaves ordinary keyboard usages clear");
                 True(F87MacroKeyCatalog.IsSupported(names[index]),
                     names[index] + " is accepted by the key catalog");
             }
@@ -1070,6 +1090,10 @@ namespace PulseDrive.Core.Tests
                 "mouse assignments use the observed mouse value type");
             Equal((byte)0x01, mouse[mouseOffset + 1],
                 "left mouse assignments use button one");
+            Equal((byte)0x01, mouse[mouseOffset + 2],
+                "OemDrv 48C7B6 emits 01 01 01 00 for a single left click");
+            Equal((byte)0x00, mouse[mouseOffset + 3],
+                "a single left click has no interval");
             Equal((byte)0x02, media[mediaOffset],
                 "media assignments use the observed media value type");
             Equal((byte)0x00, media[mediaOffset + 1],
@@ -1143,6 +1167,21 @@ namespace PulseDrive.Core.Tests
                 "observed left and right Windows modifiers use their HID mask bits");
             Equal((byte)0x04, windowsChord[windowsOffset + 3],
                 "Windows modifier chords preserve the ordinary key usage");
+            byte[] rightChord = F87ProWiredKeyAssignmentCodec.Apply(
+                template, F87KeyAssignmentLayer.Key, 50,
+                new F87KeyAssignment(F87KeyAssignmentKind.Chord, "RCtrl+RShift+RAlt+A+B"));
+            Equal((byte)0x70, rightChord[firstOffset + 1],
+                "all three right-side modifier bits match OemDrv");
+            Equal((byte)0x05, rightChord[firstOffset + 2],
+                "right modifier chord retains its second ordinary key");
+            Equal((byte)0x04, rightChord[firstOffset + 3],
+                "right modifier chord retains its first ordinary key");
+            True(!F87ProWiredKeyAssignmentCodec.CanApply(50,
+                new F87KeyAssignment(F87KeyAssignmentKind.Chord, "Ctrl+A+B+C")),
+                "three ordinary keys are rejected before transport");
+            True(!F87ProWiredKeyAssignmentCodec.CanApply(50,
+                new F87KeyAssignment(F87KeyAssignmentKind.Chord, "Ctrl+LCtrl+A")),
+                "aliases cannot duplicate a modifier bit");
         }
 
         private static void WiredSingleKeyAssignmentEncodesObservedBuiltins()

@@ -26,9 +26,8 @@ namespace PulseDrive.Core.Protocols.Aula
             _frames = CloneFrames(frames);
             EffectId = _frames[0][15];
             DebounceMilliseconds = _frames[0][8] <= 4 ? _frames[0][8] + 1 : (int?)null;
-            SleepMinutes = _frames[1][15] <= 120 && _frames[1][15] % 2 == 0
-                ? _frames[1][15] / 2
-                : (int?)null;
+            decimal minutes = _frames[1][15] / 2m;
+            SleepMinutes = F87ProWirelessControlCodec.IsSupportedSleep(minutes) ? minutes : (decimal?)null;
             IsCustomMode = _frames[0][14] == 0x01;
             IsStandardLightingMode = _frames[0][14] == 0x00;
 
@@ -52,7 +51,7 @@ namespace PulseDrive.Core.Protocols.Aula
         public int? Brightness { get; private set; }
         public int? Speed { get; private set; }
         public bool? IsSpectrumMode { get; private set; }
-        public int? SleepMinutes { get; private set; }
+        public decimal? SleepMinutes { get; private set; }
         public int? DebounceMilliseconds { get; private set; }
         public bool IsCustomMode { get; private set; }
         public bool IsStandardLightingMode { get; private set; }
@@ -184,12 +183,19 @@ namespace PulseDrive.Core.Protocols.Aula
             return AsReadOnly(frames);
         }
 
+        public static bool IsSupportedSleep(decimal minutes)
+        {
+            // KB.ini SleepUI=90 corresponds to SleepHW=3. Other odd values are unknown.
+            return minutes == 1.5m ||
+                (minutes >= 0 && minutes <= 60 && minutes == Decimal.Truncate(minutes));
+        }
+
         public static IList<byte[]> CreateSleepWriteFrames(
             IList<byte[]> configuration,
-            int sleepMinutes)
+            decimal sleepMinutes)
         {
             ValidateConfiguration(configuration);
-            if (sleepMinutes < 0 || sleepMinutes > 60)
+            if (!IsSupportedSleep(sleepMinutes))
             {
                 throw new ArgumentOutOfRangeException("sleepMinutes");
             }
@@ -206,10 +212,10 @@ namespace PulseDrive.Core.Protocols.Aula
             int brightness,
             int speed,
             bool spectrumMode,
-            int sleepMinutes,
+            decimal sleepMinutes,
             int debounceMilliseconds)
         {
-            if (sleepMinutes < 0 || sleepMinutes > 60)
+            if (!IsSupportedSleep(sleepMinutes))
             {
                 throw new ArgumentOutOfRangeException("sleepMinutes");
             }

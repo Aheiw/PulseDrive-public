@@ -508,17 +508,18 @@ namespace PulseDrive.App
             };
             TextBlock keyboardSettingsHeading = new TextBlock
             {
-                Text = "无线参数 · 社区协议候选",
+                Text = "键位与宏",
                 FontSize = 15,
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 0, 0, 4)
             };
             _keyboardSettingsPanel.Children.Add(keyboardSettingsHeading);
-            _keyboardLayoutButton = CreateActionButton("查看键盘布局", WhiteBrush, AccentBrush);
+            WrapPanel keyboardTools = new WrapPanel { Margin = new Thickness(0, 4, 0, 10) };
+            _keyboardLayoutButton = CreateActionButton("默认布局", WhiteBrush, AccentBrush);
             _keyboardLayoutButton.BorderBrush = BorderColorBrush;
             _keyboardLayoutButton.BorderThickness = new Thickness(1);
             _keyboardLayoutButton.HorizontalAlignment = HorizontalAlignment.Left;
-            _keyboardLayoutButton.Margin = new Thickness(0, 8, 0, 8);
+            _keyboardLayoutButton.Margin = new Thickness(0, 0, 8, 8);
             _keyboardLayoutButton.Click += delegate
             {
                 F87ProKeyboardLayoutWindow window = new F87ProKeyboardLayoutWindow
@@ -527,7 +528,6 @@ namespace PulseDrive.App
                 };
                 window.ShowDialog();
             };
-            _keyboardSettingsPanel.Children.Add(_keyboardLayoutButton);
             Button assignmentCatalogButton = CreateActionButton(
                 "官方指派目录",
                 WhiteBrush,
@@ -547,15 +547,14 @@ namespace PulseDrive.App
                     };
                 window.ShowDialog();
             };
-            _keyboardSettingsPanel.Children.Add(assignmentCatalogButton);
             Button assignmentDraftButton = CreateActionButton(
-                "键位指派草稿",
-                WhiteBrush,
-                AccentBrush);
+                "键位编辑与官方导入",
+                AccentBrush,
+                WhiteBrush);
             assignmentDraftButton.BorderBrush = BorderColorBrush;
             assignmentDraftButton.BorderThickness = new Thickness(1);
             assignmentDraftButton.HorizontalAlignment = HorizontalAlignment.Left;
-            assignmentDraftButton.Margin = new Thickness(0, 0, 0, 8);
+            assignmentDraftButton.Margin = new Thickness(0, 0, 8, 8);
             assignmentDraftButton.ToolTip =
                 "编辑 KEY / FN1 键位；USB 有线 KEY 通过读回核对事务应用";
             assignmentDraftButton.Click += delegate
@@ -573,12 +572,13 @@ namespace PulseDrive.App
                     };
                 window.ShowDialog();
             };
-            _keyboardSettingsPanel.Children.Add(assignmentDraftButton);
+            keyboardTools.Children.Add(assignmentDraftButton);
+            keyboardTools.Children.Add(_keyboardLayoutButton);
             Button keyboardMacroButton = CreateActionButton("本地宏库", WhiteBrush, AccentBrush);
             keyboardMacroButton.BorderBrush = BorderColorBrush;
             keyboardMacroButton.BorderThickness = new Thickness(1);
             keyboardMacroButton.HorizontalAlignment = HorizontalAlignment.Left;
-            keyboardMacroButton.Margin = new Thickness(0, 0, 0, 8);
+            keyboardMacroButton.Margin = new Thickness(0, 0, 8, 8);
             keyboardMacroButton.ToolTip = "新建、管理和编辑本机宏；不会写入键盘";
             keyboardMacroButton.Click += delegate
             {
@@ -588,10 +588,17 @@ namespace PulseDrive.App
                 };
                 window.ShowDialog();
             };
-            _keyboardSettingsPanel.Children.Add(keyboardMacroButton);
+            keyboardTools.Children.Add(keyboardMacroButton);
+            keyboardTools.Children.Add(assignmentCatalogButton);
+            _keyboardSettingsPanel.Children.Add(keyboardTools);
+            _keyboardSettingsPanel.Children.Add(new TextBlock
+            {
+                Text = "灯光与性能 · 2.4G",
+                FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4)
+            });
             TextBlock keyboardSettingsNote = new TextBlock
             {
-                Text = "仅限唯一匹配的 2.4G 接收器。灯效名称来自官方列表；协议映射待核对项不可选。颜色数据不可读回；写入前会复核并备份可读配置。",
+                Text = "无线协议待真机验证。写入前会备份可读配置，颜色数据无法读回。",
                 FontSize = 12,
                 Foreground = MutedBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -608,35 +615,20 @@ namespace PulseDrive.App
             }
 
             _keyboardEffect = new ComboBox { MinWidth = 320, Height = 32 };
-            for (int effectId = 0; effectId <= 18; effectId++)
+            foreach (F87ProOfficialLightingOption option in
+                F87ProOfficialLightingCatalog.All.OrderBy(item => item.HardwareId))
             {
-                bool supported = effectId == 0 ||
-                    F87ProWirelessControlCodec.IsSupportedEffect(effectId);
-                IList<F87ProOfficialLightingOption> officialMatches =
-                    F87ProOfficialLightingCatalog.FindByEffectId(effectId);
+                int effectId = option.HardwareId;
+                bool supported = F87ProWirelessControlCodec.IsSupportedEffect(effectId);
                 _keyboardEffect.Items.Add(new ComboBoxItem
                 {
-                    Content = String.Format(
-                        CultureInfo.InvariantCulture,
-                        "{0}{1}",
-                        FormatProtocolEffectLabel(
-                            effectId,
-                            officialMatches),
-                        supported ? String.Empty : "（协议待核对）"),
+                    Content = option.Name + (supported ? String.Empty :
+                        option.IsCustom ? "（逐键配色）" : "（待验证）"),
                     Tag = effectId,
                     IsEnabled = supported,
-                    ToolTip = officialMatches.Count == 0
-                        ? "当前无线候选值没有静态 LedOpt 同值项；不能从官方目录推断名称"
-                        : "官方 effect 列仅作静态对照，不能证明它就是无线帧字段"
+                    ToolTip = "AULA 硬件编号 " + effectId + " · 无线映射待真机核对"
                 });
             }
-            _keyboardEffect.Items.Add(new ComboBoxItem
-            {
-                Content = "候选值 21 · 官方自定义模式（字段不同，映射未确认）",
-                Tag = F87ProWirelessControlCodec.CustomEffectId,
-                IsEnabled = false,
-                ToolTip = "通过“逐键配色”入口编辑；设备字段映射仍待真机验证"
-            });
             _keyboardEffect.SelectedIndex = -1;
 
             _keyboardBrightness = new ComboBox { MinWidth = 160, Height = 32 };
@@ -661,10 +653,12 @@ namespace PulseDrive.App
                 VerticalContentAlignment = VerticalAlignment.Center,
                 MaxLength = 7
             };
-            _keyboardSleep = new ComboBox { MinWidth = 160, Height = 32 };
+            _keyboardSleep = new ComboBox { MinWidth = 160, Height = 32, SelectedValuePath = "Tag" };
             for (int minutes = 0; minutes <= 60; minutes++)
             {
-                _keyboardSleep.Items.Add(minutes + " 分钟");
+                _keyboardSleep.Items.Add(new ComboBoxItem { Content = minutes + " 分钟", Tag = (decimal)minutes });
+                if (minutes == 1)
+                    _keyboardSleep.Items.Add(new ComboBoxItem { Content = "90 秒", Tag = 1.5m });
             }
             _keyboardSleep.SelectedIndex = -1;
             _keyboardDebounce = new ComboBox { MinWidth = 160, Height = 32 };
@@ -674,7 +668,7 @@ namespace PulseDrive.App
             }
             _keyboardDebounce.SelectedIndex = -1;
 
-            AddSettingsControlRow(keyboardSettingsRows, 0, "灯效编号", _keyboardEffect);
+            AddSettingsControlRow(keyboardSettingsRows, 0, "灯效", _keyboardEffect);
             AddSettingsControlRow(keyboardSettingsRows, 1, "亮度", _keyboardBrightness);
             AddSettingsControlRow(keyboardSettingsRows, 2, "速度", _keyboardSpeed);
             AddSettingsControlRow(keyboardSettingsRows, 3, "颜色模式", _keyboardColorMode);
@@ -1325,28 +1319,38 @@ namespace PulseDrive.App
             _keyboardColor.IsEnabled = keyboardBaselineMatches && !_busy;
             _keyboardSleep.IsEnabled = keyboardBaselineMatches && !_busy;
             _keyboardDebounce.IsEnabled = keyboardBaselineMatches && !_busy;
+            bool verifiedWirelessLighting =
+                F87ProOfficialFeatureCatalog.All[3].HasVerifiedDevicePath;
+            bool verifiedWirelessSettings =
+                F87ProOfficialFeatureCatalog.All[9].HasVerifiedDevicePath;
             _applyKeyboardEffectButton.IsEnabled =
+                verifiedWirelessLighting &&
                 keyboardBaselineMatches &&
                 !_busy &&
                 _keyboardEffect.SelectedItem != null &&
                 F87ProWirelessControlCodec.IsSupportedEffect(SelectedKeyboardEffectId()) &&
-                _keyboardColorMode.SelectedIndex >= 0 &&
                 (SelectedKeyboardEffectId() == 0 ||
-                    (_keyboardBrightness.SelectedIndex >= 0 &&
+                    (_keyboardColorMode.SelectedIndex >= 0 &&
+                    (_keyboardColorMode.SelectedIndex == 0 || (_keyboardColorExplicitlySet && HasValidKeyboardColor())) &&
+                    _keyboardBrightness.SelectedIndex >= 0 &&
                     _keyboardSpeed.SelectedIndex >= 0));
             _applyKeyboardAllKeysButton.IsEnabled =
+                F87ProOfficialFeatureCatalog.All[4].HasVerifiedDevicePath &&
                 keyboardBaselineMatches && !_busy;
             _applyKeyboardPerKeyButton.IsEnabled =
+                F87ProOfficialFeatureCatalog.All[4].HasVerifiedDevicePath &&
                 keyboardBaselineMatches && !_busy;
             _applyKeyboardSleepButton.IsEnabled =
+                verifiedWirelessSettings &&
                 keyboardBaselineMatches && !_busy && _keyboardSleep.SelectedIndex >= 0;
             _applyKeyboardDebounceButton.IsEnabled =
+                verifiedWirelessSettings &&
                 keyboardBaselineMatches && !_busy && _keyboardDebounce.SelectedIndex >= 0;
             bool profileHasStandardMode = _keyboardSettingsBaseline != null &&
                 _keyboardSettingsBaseline.IsStandardLightingMode;
             bool canCreateProfile = keyboardBaselineMatches &&
                 profileHasStandardMode &&
-                SelectedKeyboardEffectId() >= 0 &&
+                F87ProWirelessControlCodec.IsSupportedEffect(SelectedKeyboardEffectId()) &&
                 _keyboardSleep.SelectedIndex >= 0 &&
                 _keyboardDebounce.SelectedIndex >= 0 &&
                 (SelectedKeyboardEffectId() == 0 ||
@@ -1360,7 +1364,14 @@ namespace PulseDrive.App
             _keyboardProfile.IsEnabled = keyboard && !_busy;
             _saveKeyboardProfileButton.IsEnabled = keyboard && !_busy && canCreateProfile;
             _applyKeyboardProfileButton.IsEnabled =
+                verifiedWirelessSettings &&
                 keyboard && !_busy && keyboardBaselineMatches && hasSelectedProfile;
+            foreach (Button blocked in new[] {
+                _applyKeyboardEffectButton, _applyKeyboardAllKeysButton,
+                _applyKeyboardPerKeyButton, _applyKeyboardSleepButton,
+                _applyKeyboardDebounceButton, _applyKeyboardProfileButton })
+                if (!blocked.IsEnabled)
+                    blocked.ToolTip = "当前连接方式尚未通过目标设备的身份、配置回读及恢复验证";
             _importKeyboardProfileButton.IsEnabled = keyboard && !_busy;
             _exportKeyboardProfileButton.IsEnabled = keyboard && !_busy && hasSelectedProfile;
             _copyKeyboardProfileButton.IsEnabled = keyboard && !_busy && hasSelectedProfile;
@@ -1901,7 +1912,7 @@ namespace PulseDrive.App
             _settingsObservationStale = false;
             _keyboardSettingsStale = false;
             _keyboardSettingsBaseline = null;
-            _settingsObservationMessage = "正在读取";
+            _settingsObservationMessage = "正在等待键盘响应，请轻按 Shift 唤醒";
             _keyboardControlMessage = "正在读取候选参数";
             _settingsStatus.Text = _settingsObservationMessage;
             _keyboardSettingsStatus.Text = _keyboardControlMessage;
@@ -1912,11 +1923,11 @@ namespace PulseDrive.App
 
             try
             {
-                F87ProWirelessConfiguration configuration = await _keyboardControl.ReadAsync(
+                F87ProWirelessConfiguration configuration = await _keyboardControl.ReadWhileWakingAsync(
                     endpoint,
-                    TimeSpan.FromSeconds(8),
                     CancellationToken.None);
                 _keyboardSettingsBaseline = configuration;
+                _keyboardColorExplicitlySet = false;
                 PopulateKeyboardSettings(configuration);
                 _settingsObservationMessage = String.Format(
                     "设置帧已校验 · 10 帧 · {0}",
@@ -1926,7 +1937,7 @@ namespace PulseDrive.App
             }
             catch (TimeoutException)
             {
-                _settingsObservationMessage = "读取超时";
+                _settingsObservationMessage = "接收器未响应，请确认 2.4G 模式并唤醒键盘";
                 _keyboardSettingsBaseline = null;
                 _keyboardSettingsStale = true;
                 _keyboardControlMessage = "读取超时 · 本机设备尚无有效配置基线";
@@ -1969,9 +1980,7 @@ namespace PulseDrive.App
             _keyboardColorMode.SelectedIndex = configuration.IsSpectrumMode.HasValue
                 ? configuration.IsSpectrumMode.Value ? 0 : 1
                 : -1;
-            _keyboardSleep.SelectedIndex = configuration.SleepMinutes.HasValue
-                ? configuration.SleepMinutes.Value
-                : -1;
+            _keyboardSleep.SelectedValue = configuration.SleepMinutes;
             _keyboardDebounce.SelectedIndex =
                 configuration.DebounceMilliseconds.HasValue &&
                 configuration.DebounceMilliseconds.Value >= 1 &&
@@ -1989,8 +1998,8 @@ namespace PulseDrive.App
                 !F87ProWirelessControlCodec.IsSupportedEffect(selectedEffect) ||
                 (selectedEffect != 0 &&
                     (_keyboardBrightness.SelectedIndex < 0 ||
-                    _keyboardSpeed.SelectedIndex < 0)) ||
-                _keyboardColorMode.SelectedIndex < 0 ||
+                    _keyboardSpeed.SelectedIndex < 0 ||
+                    _keyboardColorMode.SelectedIndex < 0)) ||
                 candidates.Count != 1)
             {
                 return;
@@ -1998,8 +2007,8 @@ namespace PulseDrive.App
 
             int effectId = (int)effectItem.Tag;
             F87RgbColor color = null;
-            bool spectrumMode = _keyboardColorMode.SelectedIndex == 0;
-            if (effectId != 0 && !spectrumMode && !TryReadKeyboardColor(out color))
+            bool spectrumMode = effectId == 0 || _keyboardColorMode.SelectedIndex == 0;
+            if (!spectrumMode && (!_keyboardColorExplicitlySet || !TryReadKeyboardColor(out color)))
             {
                 _keyboardControlMessage = "颜色格式无效，请输入 #RRGGBB";
                 UpdateSelectedDevice();
@@ -2133,7 +2142,7 @@ namespace PulseDrive.App
                 return;
             }
 
-            int minutes = _keyboardSleep.SelectedIndex;
+            decimal minutes = (decimal)_keyboardSleep.SelectedValue;
             HidEndpoint endpoint = candidates[0];
             F87ProWirelessConfiguration baseline = _keyboardSettingsBaseline;
             await ApplyKeyboardTransactionAsync(
@@ -2556,7 +2565,7 @@ namespace PulseDrive.App
                 brightness,
                 speed,
                 spectrumMode,
-                _keyboardSleep.SelectedIndex,
+                (decimal)_keyboardSleep.SelectedValue,
                 _keyboardDebounce.SelectedIndex + 1,
                 color);
             return true;
@@ -2572,36 +2581,6 @@ namespace PulseDrive.App
         {
             ComboBoxItem effectItem = _keyboardEffect.SelectedItem as ComboBoxItem;
             return effectItem == null ? -1 : (int)effectItem.Tag;
-        }
-
-        private static string FormatProtocolEffectLabel(
-            int effectId,
-            IList<F87ProOfficialLightingOption> officialMatches)
-        {
-            if (officialMatches == null || officialMatches.Count == 0)
-            {
-                return String.Format(
-                    CultureInfo.InvariantCulture,
-                    "协议候选值 {0} · 官方 LedOpt 映射未确认",
-                    effectId);
-            }
-
-            List<string> names = new List<string>(officialMatches.Count);
-            for (int index = 0; index < officialMatches.Count; index++)
-            {
-                names.Add(
-                    String.Format(
-                        CultureInfo.InvariantCulture,
-                        "第 {0} 项 {1}",
-                        officialMatches[index].Index,
-                        officialMatches[index].Name));
-            }
-
-            return String.Format(
-                CultureInfo.InvariantCulture,
-                "协议候选值 {0} · 官方 effect 同值：{1}（映射未确认）",
-                effectId,
-                String.Join(" / ", names.ToArray()));
         }
 
         private F87ProfileLibraryEntry SelectedKeyboardProfile()

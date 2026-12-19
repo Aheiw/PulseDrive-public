@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using PulseDrive.Core.Devices.Aula;
 using PulseDrive.Core.Profiles;
 using PulseDrive.Core.Protocols.Aula;
 
@@ -11,6 +12,7 @@ namespace PulseDrive.Core.Tests
     {
         public static void Run(Action<bool, string> assert)
         {
+            VerifyOfficialPlanarColors(assert);
             IDictionary<int, F87RgbColor> colors = CreateColors();
             F87PerKeyColorDraft draft = new F87PerKeyColorDraft(colors);
             string encoded = F87PerKeyColorDraftCodec.Serialize(draft);
@@ -174,6 +176,44 @@ namespace PulseDrive.Core.Tests
             {
                 Directory.Delete(root, true);
             }
+        }
+
+        private static void VerifyOfficialPlanarColors(Action<bool, string> assert)
+        {
+            byte[] baseline = new byte[384];
+            for (int i = 0; i < baseline.Length; i++) baseline[i] = (byte)(i % 251);
+            byte[] next = F87ProOfficialPerKeyColorCodec.CreateCandidate(baseline,
+                new Dictionary<int, F87RgbColor> { { 9, new F87RgbColor(0x12, 0x34, 0x56) } });
+            assert(next[9] == 0x12 && next[135] == 0x34 && next[261] == 0x56,
+                "Official per-key colors use three 126-byte planes, not the 0A palette.");
+            bool preserved = true;
+            for (int i = 0; i < next.Length; i++)
+                if (i != 9 && i != 135 && i != 261 && next[i] != baseline[i]) preserved = false;
+            assert(preserved && baseline[9] == 9,
+                "A color edit preserves every other index and all six trailing bytes.");
+            byte[] read = F87ProWiredFeatureCodec.ToWindowsFeatureReport(
+                F87ProWiredFeatureCodec.CreateReadFrame(
+                    F87ProWiredFeatureCommand.GetKeyColors, 0, 384, 0));
+            assert(BitConverter.ToString(read, 0, 8) == "06-86-00-00-01-00-80-01",
+                "Official per-key read request uses 86 and MatrixLen*3, with Windows Report ID06.");
+            byte[] write = F87ProWiredFeatureCodec.ToWindowsFeatureReport(
+                F87ProWiredFeatureCodec.CreateWriteFrames(
+                    F87ProWiredFeatureCommand.SetKeyColors, 0, baseline, next)[0]);
+            assert(BitConverter.ToString(write, 0, 8) == "06-06-00-00-01-00-80-01" &&
+                write[17] == 0x12 && write[143] == 0x34 && write[269] == 0x56,
+                "Official per-key setter uses command06 and literal planar offsets.");
+            byte[] invalid = (byte[])next.Clone();
+            invalid[383] ^= 1;
+            Throws<ArgumentException>(delegate
+            {
+                F87ProWiredFeatureCodec.CreateWriteFrames(
+                    F87ProWiredFeatureCommand.SetKeyColors, 0, baseline, invalid);
+            }, "Unknown color tail bytes cannot be rewritten.");
+            Throws<ArgumentException>(delegate
+            {
+                F87ProOfficialPerKeyColorCodec.CreateCandidate(new byte[378],
+                    new Dictionary<int, F87RgbColor>());
+            }, "Official color payload is not shortened to the channel stride.");
         }
 
         private static IDictionary<int, F87RgbColor> CreateColors()

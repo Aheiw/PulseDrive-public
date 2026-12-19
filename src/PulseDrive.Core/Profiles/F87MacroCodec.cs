@@ -6,6 +6,159 @@ using System.Text;
 
 namespace PulseDrive.Core.Profiles
 {
+    public sealed class F87OfficialDeviceMacroRecord
+    {
+        private readonly byte[] _raw;
+        private readonly IList<byte[]> _events;
+        internal F87OfficialDeviceMacroRecord(string name, byte[] raw, IList<byte[]> events)
+        {
+            Name = name;
+            _raw = (byte[])raw.Clone();
+            _events = events;
+        }
+        public string Name { get; private set; }
+        public byte[] RawBytes { get { return (byte[])_raw.Clone(); } }
+        public IList<byte[]> RawEvents
+        {
+            get
+            {
+                List<byte[]> events = new List<byte[]>();
+                foreach (byte[] item in _events) events.Add((byte[])item.Clone());
+                return events.AsReadOnly();
+            }
+        }
+    }
+
+    // Offline OEM format only. This is intentionally separate from host .pdm.
+    // OemDrv 91710C95..., 48CE60 (record), 48D5ED..48D690 (directory).
+    public static class F87OfficialDeviceMacroCodec
+    {
+        private static readonly UnicodeEncoding StrictUtf16 =
+            new UnicodeEncoding(false, false, true);
+
+        public static F87OfficialDeviceMacroRecord DecodeRecord(byte[] record)
+        {
+            if (record == null || record.Length == 0 || record[0] > 60 ||
+                (record[0] & 1) != 0 || record.Length < 1 + record[0] ||
+                (record.Length - 1 - record[0]) % 4 != 0)
+                throw new FormatException("Invalid official macro record length.");
+            string name = StrictUtf16.GetString(record, 1, record[0]);
+            if (name.IndexOf('\0') >= 0) throw new FormatException("Embedded zero in macro name.");
+            List<byte[]> events = new List<byte[]>();
+            for (int offset = 1 + record[0]; offset < record.Length; offset += 4)
+            {
+                byte[] item = new byte[4];
+                Buffer.BlockCopy(record, offset, item, 0, 4);
+                events.Add(item);
+            }
+            return new F87OfficialDeviceMacroRecord(name, record, events.AsReadOnly());
+        }
+
+        public static IList<F87OfficialDeviceMacroRecord> DecodeImage(byte[] image, int macroCount)
+        {
+            if (image == null || macroCount < 0 || macroCount > image.Length / 4)
+                throw new FormatException("Invalid official macro directory count.");
+            List<F87OfficialDeviceMacroRecord> records = new List<F87OfficialDeviceMacroRecord>();
+            List<Tuple<int, int>> ranges = new List<Tuple<int, int>>();
+            for (int index = 0; index < macroCount; index++)
+            {
+                int offset = BitConverter.ToUInt16(image, index * 4);
+                int length = BitConverter.ToUInt16(image, index * 4 + 2);
+                if (offset < macroCount * 4 || length == 0 || offset > image.Length - length)
+                    throw new FormatException("Official macro directory points outside record data.");
+                foreach (Tuple<int, int> range in ranges)
+                    if (offset < range.Item2 && offset + length > range.Item1)
+                        throw new FormatException("Overlapping official macro records.");
+                byte[] record = new byte[length];
+                Buffer.BlockCopy(image, offset, record, 0, length);
+                records.Add(DecodeRecord(record));
+                ranges.Add(Tuple.Create(offset, offset + length));
+            }
+            return records.AsReadOnly();
+        }
+
+        public static byte[] CreateOfflineImage(IList<byte[]> records, int maximumLength)
+        {
+            if (records == null) throw new ArgumentNullException("records");
+            if (maximumLength <= 0 || maximumLength > UInt16.MaxValue)
+                throw new ArgumentOutOfRangeException("maximumLength");
+            long length = (long)records.Count * 4;
+            foreach (byte[] record in records) { DecodeRecord(record); length += record.Length; }
+            if (length > maximumLength)
+                throw new NotSupportedException("Official macro data exceeds the supplied capacity.");
+            byte[] image = new byte[(int)length];
+            int offset = records.Count * 4;
+            for (int index = 0; index < records.Count; index++)
+            {
+                byte[] record = records[index];
+                Buffer.BlockCopy(BitConverter.GetBytes((ushort)offset), 0, image, index * 4, 2);
+                Buffer.BlockCopy(BitConverter.GetBytes((ushort)record.Length), 0, image, index * 4 + 2, 2);
+                Buffer.BlockCopy(record, 0, image, offset, record.Length);
+                offset += record.Length;
+            }
+            return image;
+        }
+
+        public static byte[] CreateOfflineRecord(string name, IList<byte[]> officialEvents)
+        {
+            if (name == null || name.Length > 30 || name.IndexOf('\0') >= 0)
+                throw new ArgumentException("The official name is limited to 30 UTF-16 units.", "name");
+            if (officialEvents == null) throw new ArgumentNullException("officialEvents");
+            byte[] encodedName = StrictUtf16.GetBytes(name);
+            List<byte[]> converted = new List<byte[]>();
+            foreach (byte[] source in officialEvents) converted.Add(ConvertOfficialEvent(source));
+            if (1 + encodedName.Length + converted.Count * 4 > 4096)
+                throw new NotSupportedException("Official macro record exceeds its 4096-byte conversion buffer.");
+            byte[] record = new byte[1 + encodedName.Length + converted.Count * 4];
+            record[0] = (byte)encodedName.Length;
+            Buffer.BlockCopy(encodedName, 0, record, 1, encodedName.Length);
+            for (int index = 0; index < converted.Count; index++)
+                Buffer.BlockCopy(converted[index], 0, record, 1 + encodedName.Length + index * 4, 4);
+            return record;
+        }
+
+        private static byte[] ConvertOfficialEvent(byte[] source)
+        {
+            if (source == null || source.Length != 12)
+                throw new FormatException("An official source event is exactly 12 bytes.");
+            int vk = BitConverter.ToUInt16(source, 0);
+            int delay = BitConverter.ToInt32(source, 4);
+            if (delay < 0 || delay > 0xFFFFF)
+                throw new NotSupportedException("Delay is outside the official 20-bit raw range; units are unverified.");
+            byte category = 0;
+            byte code = 0;
+            switch (vk)
+            {
+                case 0x10: case 0xA0: category = 1; code = 0xE1; break;
+                case 0x11: case 0xA2: category = 1; code = 0xE0; break;
+                case 0x12: case 0xA4: category = 1; code = 0xE2; break;
+                case 0xA1: category = 1; code = 0xE5; break;
+                case 0xA3: category = 1; code = 0xE4; break;
+                case 0xA5: category = 1; code = 0xE6; break;
+                case 0x5B: category = 1; code = 0xE3; break;
+                case 0x5C: category = 1; code = 0xE7; break;
+                // F3/F4 have a device-type dependent swap. Keep them unconverted.
+                case 0xF0: category = 2; code = 1; break;
+                case 0xF1: category = 2; code = 2; break;
+                case 0xF2: category = 2; code = 4; break;
+                case 0xF5: category = 5; code = source[8]; break;
+                case 0xF6: category = 5; code = unchecked((byte)-source[8]); break;
+                case 0xF8: category = 3; code = source[8]; break;
+                case 0xF9: category = 4; code = source[8]; break;
+                case 0xF3: case 0xF4:
+                    throw new NotSupportedException("Macro button translation needs the confirmed board-type flag.");
+                default:
+                    if (vk > 255 || !F87OfficialRecordCodec.TryVk((byte)vk, out code) || code == 0)
+                        throw new NotSupportedException("Unknown official macro event; preserve its source bytes.");
+                    break;
+            }
+            if (code == 0) throw new NotSupportedException("Zero-valued movement event needs the OEM fallback branch.");
+            byte flags = (byte)((category << 4) | (delay >> 16));
+            if (category < 3 && BitConverter.ToUInt16(source, 2) == 0) flags |= 0x80;
+            return new byte[] { flags, (byte)(delay >> 8), (byte)delay, code };
+        }
+    }
+
     public static class F87MacroCodec
     {
         public const int MaximumDocumentBytes = 65536;

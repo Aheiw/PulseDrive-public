@@ -115,6 +115,10 @@ namespace PulseDrive.Core.Tests
                 {
                     return ReadF87SettingsOnce();
                 }
+                if (Environment.CommandLine.IndexOf("--read-f87-identity", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return ReadF87IdentityOnce();
+                }
                 FreshBatteryValuesAreBounded();
                 UnknownBatteryDoesNotInventAValue();
                 StaleBatteryKeepsTheOriginalTimestamp();
@@ -213,16 +217,69 @@ namespace PulseDrive.Core.Tests
 
                 matches++;
                 Console.WriteLine(
-                    "{0} page={1:X4} usage={2:X4} in={3} out={4} feature={5}",
+                    "{0} page={1:X4} usage={2:X4} in={3} out={4} feature={5} inputIds={6} outputIds={7} featureIds={8}",
                     endpoint.DescriptorIdentity,
                     endpoint.UsagePage,
                     endpoint.Usage,
                     endpoint.InputReportLength,
                     endpoint.OutputReportLength,
-                    endpoint.FeatureReportLength);
+                    endpoint.FeatureReportLength,
+                    FormatReportIds(endpoint.InputReportIds),
+                    FormatReportIds(endpoint.OutputReportIds),
+                    FormatReportIds(endpoint.FeatureReportIds));
             }
 
             Console.WriteLine("Target-vendor endpoints: {0}", matches);
+        }
+
+        private static string FormatReportIds(IList<byte> ids)
+        {
+            if (ids == null) return "unknown";
+            List<string> values = new List<string>();
+            foreach (byte id in ids) values.Add(id.ToString("X2"));
+            return "[" + String.Join(",", values) + "]";
+        }
+
+        private static int ReadF87IdentityOnce()
+        {
+            WindowsHidTransport transport = new WindowsHidTransport();
+            IList<HidEndpoint> endpoints = transport.EnumerateAsync(
+                CancellationToken.None).GetAwaiter().GetResult();
+            List<HidEndpoint> candidates = new List<HidEndpoint>();
+            foreach (HidEndpoint endpoint in endpoints)
+                if (F87ProConnectionClassifier.HasConfirmedWirelessReportIds(endpoint))
+                    candidates.Add(endpoint);
+            if (candidates.Count != 1)
+            {
+                Console.Error.WriteLine("Identity skipped: expected one Report ID 13 receiver; found {0}.", candidates.Count);
+                return 2;
+            }
+            F87ProWirelessIdentityReader reader = new F87ProWirelessIdentityReader(transport);
+            try
+            {
+                F87ProWirelessConnectionObservation connection = reader.ConnectAsync(candidates[0],
+                    TimeSpan.FromSeconds(3), CancellationToken.None).GetAwaiter().GetResult();
+                Console.WriteLine("Receiver status=0x{0:X2}; notification observed={1}.",
+                    connection.ReceiverStatus, connection.ConnectionNotificationObserved);
+                Console.WriteLine("F87 Pro identity matched: {0}",
+                    BitConverter.ToString(connection.Fingerprint));
+                Console.WriteLine("One status query and one identity query; no configuration or reset commands.");
+                return 0;
+            }
+            catch (F87ProWirelessConnectionTimeoutException error)
+            {
+                Console.Error.WriteLine("Connection stopped at {0}; raw status={1}.",
+                    error.Stage, error.ReceiverStatus.HasValue
+                        ? error.ReceiverStatus.Value.ToString("X2") : "unknown");
+                Console.Error.WriteLine(error.Message);
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine("Connection query failed: {0}: {1}",
+                    error.GetType().Name, error.Message);
+            }
+            Console.WriteLine("No settings/matrix writes, reset, initialization writes, or wake retries.");
+            return 1;
         }
 
         private static int ReadF87BatteryOnce()
@@ -634,7 +691,7 @@ namespace PulseDrive.Core.Tests
             }
         }
 
-        private static string FormatOptional(int? value)
+        private static string FormatOptional(decimal? value)
         {
             return value.HasValue ? value.Value.ToString() : "unknown";
         }
@@ -1493,14 +1550,12 @@ namespace PulseDrive.Core.Tests
                         false),
                     "device readback matches the original readable configuration");
 
-                F87ProWirelessConfiguration current = restored;
-                transport.FailPaletteSequenceOnce = 5;
-                F87WirelessApplyException paletteFailure = null;
-                try
+                int writes = transport.WriteCount;
+                Throws<NotSupportedException>(delegate
                 {
                     service.ApplyEffectAsync(
                             endpoint,
-                            current,
+                            restored,
                             1,
                             2,
                             2,
@@ -1510,19 +1565,8 @@ namespace PulseDrive.Core.Tests
                             CancellationToken.None)
                         .GetAwaiter()
                         .GetResult();
-                }
-                catch (F87WirelessApplyException error)
-                {
-                    paletteFailure = error;
-                }
-
-                True(paletteFailure != null, "partial color palette write is reported");
-                True(
-                    paletteFailure.WriteOnlyDataMayHaveChanged,
-                    "partial color palette write is identified as unverifiable data");
-                True(
-                    !paletteFailure.RollbackComplete,
-                    "readable-setting rollback does not claim to restore write-only colors");
+                }, "unrecoverable color writes are blocked before sending");
+                Equal(writes, transport.WriteCount, "blocked colors do not change readable configuration");
             }
             finally
             {
@@ -2607,7 +2651,7 @@ namespace PulseDrive.Core.Tests
                 0x0002,
                 20,
                 20,
-                0);
+                0, new byte[] { 0x13 }, new byte[] { 0x13 }, new byte[0]);
         }
 
         private static bool IsKeyboardChecksumValid(byte[] report)
@@ -2766,6 +2810,14 @@ namespace PulseDrive.Core.Tests
                     return Task.FromException<byte[]>(new InvalidDataException("Invalid F87 control frame."));
                 }
 
+                if (request[1] == 0x07)
+                    return Task.FromResult(new byte[] {
+                        0x13, 7, 1, 0, 1, 1, 0, 0, 0, 0,
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1D });
+                if (request[1] == 0x05)
+                    return Task.FromResult(new byte[] {
+                        0x13, 5, 1, 0, 6, 3, 0, 0, 0, 1, 0x0B,
+                        0, 0, 0, 0, 0, 0, 0, 0, 0x2E });
                 if (request[1] == 0x04 && request[2] == 0x0A)
                 {
                     if (WriteCount == 0)

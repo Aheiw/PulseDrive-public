@@ -10,6 +10,7 @@ namespace PulseDrive.Core.Tests
     {
         public static void Run(Action<bool, string> assert)
         {
+            VerifyOfficialDeviceFormat(assert);
             F87Macro macro = CreateMacro(
                 F87MacroLoopMode.FixedCount,
                 3,
@@ -402,6 +403,101 @@ namespace PulseDrive.Core.Tests
             VerifyFileRoundTrip(assert, macro, document);
         }
 
+        private static void VerifyOfficialDeviceFormat(Action<bool, string> assert)
+        {
+            // OemDrv 91710C95..., VA 48CE60..48D0E3 and 48D5ED..48D690.
+            // Expected bytes below are literal translations of those instructions.
+            byte[] source = { 0x41, 0, 0, 0, 0x45, 0x23, 1, 0, 0, 0, 0, 0 };
+            byte[] record = F87OfficialDeviceMacroCodec.CreateOfflineRecord(
+                "A", new List<byte[]> { source });
+            assert(BitConverter.ToString(record) == "02-41-00-81-23-45-04",
+                "Official A event packs the 20-bit raw delay and flag without .pdm conversion.");
+            source[2] = 1;
+            record = F87OfficialDeviceMacroCodec.CreateOfflineRecord(
+                "", new List<byte[]> { source });
+            assert(BitConverter.ToString(record) == "00-01-23-45-04",
+                "Official nonzero event flag clears the high bit.");
+            byte[][] eventSources =
+            {
+                new byte[] { 0xA3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+                new byte[] { 0xF0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+                new byte[] { 0xF5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0 },
+                new byte[] { 0xF6, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0 },
+                new byte[] { 0xF8, 0, 0, 0, 0, 0, 0, 0, 0xFE, 0, 0, 0 },
+                new byte[] { 0xF9, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0 }
+            };
+            record = F87OfficialDeviceMacroCodec.CreateOfflineRecord("", eventSources);
+            assert(BitConverter.ToString(record) ==
+                "00-90-00-00-E4-A0-00-00-01-50-00-00-03-50-00-00-FD-30-00-00-FE-40-00-00-07",
+                "Official modifier, button, wheel, and axis branches match independent literal bytes.");
+
+            byte[] unknown = { 2, 0x41, 0, 0xFF, 0xFE, 0xFD, 0xFC };
+            F87OfficialDeviceMacroRecord decoded =
+                F87OfficialDeviceMacroCodec.DecodeRecord(unknown);
+            assert(decoded.Name == "A" && decoded.RawEvents.Count == 1 &&
+                BitConverter.ToString(decoded.RawEvents[0]) == "FF-FE-FD-FC",
+                "Unknown device macro events survive decoding without invented semantics.");
+            unknown[3] = 0;
+            byte[] exposed = decoded.RawEvents[0];
+            exposed[0] = 0;
+            assert(decoded.RawBytes[3] == 0xFF && decoded.RawEvents[0][0] == 0xFF,
+                "Raw macro record and event accessors do not expose mutable storage.");
+
+            byte[] image = { 8, 0, 7, 0, 15, 0, 1, 0,
+                2, 0x41, 0, 0xFF, 0xFE, 0xFD, 0xFC, 0 };
+            IList<F87OfficialDeviceMacroRecord> records =
+                F87OfficialDeviceMacroCodec.DecodeImage(image, 2);
+            assert(records.Count == 2 && records[0].Name == "A" &&
+                records[1].RawEvents.Count == 0,
+                "Official offset-length directory reads a literal two-record image.");
+            byte[] generated = F87OfficialDeviceMacroCodec.CreateOfflineImage(
+                new List<byte[]> { decoded.RawBytes, new byte[] { 0 } }, 16);
+            assert(BitConverter.ToString(generated) ==
+                "08-00-07-00-0F-00-01-00-02-41-00-FF-FE-FD-FC-00",
+                "Official macro directory offsets include the directory itself.");
+            Rejects(assert, delegate
+            {
+                F87OfficialDeviceMacroCodec.DecodeRecord(new byte[] { 1, 0 });
+            }, "Official macro names must have an even UTF-16 byte length.");
+            Rejects(assert, delegate
+            {
+                F87OfficialDeviceMacroCodec.DecodeRecord(new byte[] { 0, 1, 2, 3 });
+            }, "Official macro event records cannot be truncated.");
+            Rejects(assert, delegate
+            {
+                F87OfficialDeviceMacroCodec.DecodeRecord(new byte[] { 2, 0, 0xD8 });
+            }, "Official macro names reject invalid UTF-16.");
+            Rejects(assert, delegate
+            {
+                byte[] overlapping = (byte[])image.Clone();
+                overlapping[4] = 8;
+                F87OfficialDeviceMacroCodec.DecodeImage(overlapping, 2);
+            }, "Official macro directory rejects overlapping records.");
+            Rejects(assert, delegate
+            {
+                byte[] outside = (byte[])image.Clone();
+                outside[0] = 7;
+                F87OfficialDeviceMacroCodec.DecodeImage(outside, 2);
+            }, "Official macro offsets cannot point into the directory.");
+            Rejects(assert, delegate
+            {
+                F87OfficialDeviceMacroCodec.CreateOfflineImage(
+                    new List<byte[]> { decoded.RawBytes }, 10);
+            }, "Official macro packing enforces caller-supplied capacity.");
+            Rejects(assert, delegate
+            {
+                byte[] dependent = new byte[12];
+                dependent[0] = 0xF3;
+                F87OfficialDeviceMacroCodec.CreateOfflineRecord("", new[] { dependent });
+            }, "Board-dependent macro button events stay blocked.");
+            Rejects(assert, delegate
+            {
+                byte[] excessive = (byte[])source.Clone();
+                excessive[6] = 0x10;
+                F87OfficialDeviceMacroCodec.CreateOfflineRecord("", new[] { excessive });
+            }, "Official macro delays are rejected instead of silently clamped.");
+        }
+
         private static F87Macro CreateMacro(
             F87MacroLoopMode loopMode,
             int count,
@@ -478,6 +574,10 @@ namespace PulseDrive.Core.Tests
                 rejected = true;
             }
             catch (FormatException)
+            {
+                rejected = true;
+            }
+            catch (NotSupportedException)
             {
                 rejected = true;
             }

@@ -27,7 +27,7 @@ namespace PulseDrive.App
         private readonly ComboBox _layer;
         private readonly ComboBox _key;
         private readonly ComboBox _kind;
-        private readonly TextBox _value;
+        private readonly ComboBox _value;
         private readonly ComboBox _macroValue;
         private readonly TextBlock _macroReferenceStatus;
         private readonly TextBox _name;
@@ -107,8 +107,8 @@ namespace PulseDrive.App
             }
 
             Title = "F87 Pro 键位指派草稿";
-            Width = 780;
-            Height = 560;
+            Width = 930;
+            Height = 680;
             MinWidth = 640;
             MinHeight = 460;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -152,6 +152,7 @@ namespace PulseDrive.App
             toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             TextBlock draftNameLabel = Label("草稿名称", 0);
             Grid.SetRow(draftNameLabel, 0);
             toolbar.Children.Add(draftNameLabel);
@@ -178,8 +179,13 @@ namespace PulseDrive.App
             Grid.SetColumn(export, 3);
             Grid.SetRow(export, 0);
             toolbar.Children.Add(export);
+            Button official = Button("读取官方配置", "预览本机 AULA F87 PRO 的 profile.dct，不修改官方文件");
+            official.Margin = new Thickness(8, 0, 0, 0);
+            official.Click += delegate { ImportDraft(true); };
+            Grid.SetColumn(official, 4);
+            toolbar.Children.Add(official);
 
-            StackPanel profileBar = new StackPanel
+            WrapPanel profileBar = new WrapPanel
             {
                 Orientation = Orientation.Horizontal,
                 Margin = new Thickness(0, 8, 0, 0),
@@ -248,7 +254,7 @@ namespace PulseDrive.App
             _deleteProfileButton.Click += delegate { DeleteAssignmentProfile(); };
             profileBar.Children.Add(_deleteProfileButton);
             Grid.SetRow(profileBar, 1);
-            Grid.SetColumnSpan(profileBar, 4);
+            Grid.SetColumnSpan(profileBar, 5);
             toolbar.Children.Add(profileBar);
             Grid.SetRow(toolbar, 1);
             root.Children.Add(toolbar);
@@ -295,20 +301,26 @@ namespace PulseDrive.App
             _kind.Items.Add(new KindOption("官方原始值", F87KeyAssignmentKind.OfficialRaw));
             _kind.SelectionChanged += delegate
             {
+                if (!_loading && _value != null) _value.Text = String.Empty;
                 UpdateValueHint();
                 MarkAssignmentPending();
             };
             AutomationProperties.SetName(_kind, "指派类别");
             AddEditorRow(editor, 2, "指派类别", _kind);
 
-            _value = new TextBox
+            _value = new ComboBox
             {
+                IsEditable = true,
+                IsTextSearchEnabled = false,
+                MaxDropDownHeight = 250,
                 Height = 30,
                 Margin = new Thickness(8),
                 Padding = new Thickness(7, 4, 7, 4)
             };
             AutomationProperties.SetName(_value, "指派值");
-            _value.TextChanged += delegate { MarkAssignmentPending(); };
+            _value.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent,
+                new TextChangedEventHandler(delegate { MarkAssignmentPending(); }), true);
+            _value.SelectionChanged += delegate { MarkAssignmentPending(); };
             _macroValue = new ComboBox
             {
                 Height = 30,
@@ -345,16 +357,17 @@ namespace PulseDrive.App
             description.Children.Add(_official);
             TextBlock boundary = new TextBlock
             {
-                Text = "KEY 有线候选事务会先读取并校验 F87 指纹与当前矩阵，只修改草稿中的可写槽，再发送并逐字节读回核对；不匹配时尝试一次恢复原矩阵。协议来自社区逆向资料，读回也不等于 AULA 官方确认。FN1 可离线编辑，但 SET_MATRIX 层命令语义尚未确认，因此设备写入保持禁用。超过两个普通键、未知修饰键、未知内置功能、宏、未知鼠标/多媒体值或非基线原始值会在访问设备前阻止发送。FN2/Tap、宏绑定、无线和固件写入仍关闭。",
+                Text = "草稿仅保存在本机。设备改键限有线 KEY 层，协议尚待真机验证。FN1、宏和未知原始值不会发送。",
                 FontSize = 12,
                 Foreground = WarningBrush,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 10, 0, 0)
             };
             description.Children.Add(boundary);
-            Grid.SetRow(description, 4);
-            Grid.SetColumnSpan(description, 2);
-            editor.Children.Add(description);
+            ScrollViewer details = new ScrollViewer { Content = description, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            Grid.SetRow(details, 4);
+            Grid.SetColumnSpan(details, 2);
+            editor.Children.Add(details);
 
             StackPanel assignmentActions = new StackPanel
             {
@@ -367,7 +380,7 @@ namespace PulseDrive.App
             _applyAssignmentButton.Click += delegate { ApplyAssignment(); };
             assignmentActions.Children.Add(_applyAssignmentButton);
             Button selectFromLayout = Button(
-                "布局多选",
+                "键盘布局与多选",
                 "从官方 F87 键盘布局中点击或框选多个实体键");
             selectFromLayout.Margin = new Thickness(8, 0, 0, 0);
             selectFromLayout.Click += delegate { SelectKeysFromLayout(); };
@@ -406,7 +419,7 @@ namespace PulseDrive.App
             Grid.SetRow(_status, 3);
             root.Children.Add(_status);
 
-            StackPanel footer = new StackPanel
+            WrapPanel footer = new WrapPanel
             {
                 Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Right
@@ -414,6 +427,52 @@ namespace PulseDrive.App
             Button reset = Button("恢复官方基线", "丢弃当前编辑并恢复官方 KEY/FN1 原始值");
             reset.Click += delegate { ResetDraft(); };
             footer.Children.Add(reset);
+            Button readCurrent = Button("读取当前 KEY/FN1", "读取当前设备矩阵");
+            readCurrent.Margin = new Thickness(8, 0, 0, 0);
+            readCurrent.IsEnabled = _wiredEndpoint != null && _wiredAssignmentService != null;
+            readCurrent.Click += async delegate
+            {
+                if (_deviceWriteInProgress) return;
+                _deviceWriteInProgress = true;
+                UpdateDeviceWriteButton();
+                try
+                {
+                    F87ProWiredReadSnapshot current =
+                        await _wiredAssignmentService.ReadCurrentKeyLayersAsync(
+                            _wiredEndpoint, TimeSpan.FromSeconds(5), CancellationToken.None);
+                    new F87ProWiredSnapshotWindow(current) { Owner = this }.ShowDialog();
+                }
+                catch (Exception error)
+                {
+                    _status.Text = "当前设备矩阵读取失败：" + error.Message;
+                    _status.Foreground = WarningBrush;
+                }
+                finally { _deviceWriteInProgress = false; UpdateDeviceWriteButton(); }
+            };
+            footer.Children.Add(readCurrent);
+            Button recover = Button("恢复中断前矩阵", "恢复最近中断事务的原矩阵");
+            recover.Margin = new Thickness(8, 0, 0, 0);
+            recover.IsEnabled = _wiredEndpoint != null && _wiredAssignmentService != null;
+            recover.Click += async delegate
+            {
+                if (_deviceWriteInProgress) return;
+                _deviceWriteInProgress = true;
+                UpdateDeviceWriteButton();
+                try
+                {
+                    string path = await _wiredAssignmentService.RecoverInterruptedApplyAsync(
+                        _wiredEndpoint, TimeSpan.FromSeconds(5), CancellationToken.None);
+                    _status.Text = "原矩阵已恢复并逐字节核对：" + path;
+                    _status.Foreground = AccentBrush;
+                }
+                catch (Exception error)
+                {
+                    _status.Text = "未完成恢复：" + error.Message;
+                    _status.Foreground = WarningBrush;
+                }
+                finally { _deviceWriteInProgress = false; UpdateDeviceWriteButton(); }
+            };
+            footer.Children.Add(recover);
             Button close = Button("关闭", "关闭键位草稿窗口");
             close.Margin = new Thickness(8, 0, 0, 0);
             close.Click += delegate { Close(); };
@@ -496,7 +555,8 @@ namespace PulseDrive.App
                     key.Key.Label,
                     key.Key.LedIndex,
                     key.Key.OfficialCode,
-                    key.Key.HasFn1Mapping ? key.Key.Fn1RawValue : "未列出");
+                    key.Key.HasFn1Mapping ? F87ProWiredMatrixDecoder.DescribeDefaultFn(key.Key) +
+                        "  ·  " + key.Key.Fn1RawValue : "未列出");
                 if (selectedKeyNumbers.Count > 1)
                 {
                     _official.Text += String.Format(
@@ -756,7 +816,7 @@ namespace PulseDrive.App
                 "即将通过 USB 有线候选通道读取指纹和当前 " + layerName +
                     " 矩阵，然后仅应用所选键位 " +
                     DescribeKeyNumbers(selectedKeyNumbers) +
-                    "。只会发送与实时矩阵不同的可编码映射；选择外的草稿修改不会发送，实际变更将在读取实时矩阵后确定。写后会读回逐字节核对，失败时尝试一次恢复该层原矩阵。内置功能可能切换连接/系统模式或锁定键盘，请确认指派位置。协议来自社区逆向资料，并非 AULA 厂商确认；保存的 .bin 是候选数据，不是设备备份。继续？",
+                    "。只会发送与实时矩阵不同的可编码映射；选择外的草稿修改不会发送。写入前保存原矩阵和候选数据，写后读回逐字节核对，失败时尝试恢复原矩阵；恢复失败会阻断后续改键。内置功能可能切换连接/系统模式或锁定键盘。报文流程已对照官方程序，目标设备的实际按键效果和断电保存仍待验证。继续？",
                 "确认发送有线 " + layerName + " 候选",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
@@ -785,19 +845,22 @@ namespace PulseDrive.App
                         " 矩阵读回与目标数据完全匹配。" +
                         "候选报文含 " +
                         result.AppliedKeyCount.ToString(CultureInfo.InvariantCulture) +
-                        " 个所选草稿键位。协议仍是社区逆向候选，候选数据：" +
-                        result.CandidateReportPath;
+                        " 个所选草稿键位。实际效果及断电保存未验证。原矩阵备份：" +
+                        result.OriginalMatrixPath + "；候选数据：" + result.CandidateReportPath;
                 _status.Foreground = AccentBrush;
             }
             catch (F87ProWiredKeyAssignmentException error)
             {
                 _status.Text = error.Message + " 候选报文：" +
-                    error.CandidateReportPath;
+                    error.CandidateReportPath + "；原矩阵：" + error.OriginalMatrixPath +
+                    "；恢复状态：" + error.RecoveryRequiredPath;
                 _status.Foreground = WarningBrush;
                 MessageBox.Show(
                     this,
                     error.Message + Environment.NewLine +
-                        "候选报文：" + error.CandidateReportPath,
+                        "原矩阵备份：" + error.OriginalMatrixPath + Environment.NewLine +
+                        "候选报文：" + error.CandidateReportPath + Environment.NewLine +
+                        "恢复状态：" + error.RecoveryRequiredPath,
                     "F87 Pro 有线键位写入",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -981,7 +1044,9 @@ namespace PulseDrive.App
             F87ProKeyboardLayoutWindow picker =
                 new F87ProKeyboardLayoutWindow(
                     true,
-                    GetSelectedKeyNumbers())
+                    GetSelectedKeyNumbers(),
+                    _draft,
+                    _loadedLayer)
                 {
                     Owner = this
                 };
@@ -1014,6 +1079,7 @@ namespace PulseDrive.App
             _loading = true;
             try
             {
+                _layer.SelectedIndex = picker.SelectedLayer == F87KeyAssignmentLayer.Fn1 ? 1 : 0;
                 for (int index = 0; index < _key.Items.Count; index++)
                 {
                     KeyOption option = _key.Items[index] as KeyOption;
@@ -1578,15 +1644,40 @@ namespace PulseDrive.App
             return _profileName.Text.Trim();
         }
 
-        private void ImportDraft()
+        private void ImportDraft(bool localProfile = false)
         {
-            OpenFileDialog dialog = new OpenFileDialog
+            string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "BYCOMBO4", "AULA F87 PRO", "profile.dct");
+            if (!localProfile || !File.Exists(path))
             {
-                Title = "导入 F87 Pro 键位草稿",
-                Filter = "PulseDrive 键位草稿 (*.pdassign)|*.pdassign|JSON 文件 (*.json)|*.json"
-            };
-            if (dialog.ShowDialog(this) != true)
+                OpenFileDialog dialog = new OpenFileDialog
+                {
+                    Title = "导入 F87 Pro 键位",
+                    Filter = "PulseDrive 键位草稿 (*.pdassign)|*.pdassign|AULA 官方配置 (*.dct)|*.dct|JSON 文件 (*.json)|*.json",
+                    FilterIndex = localProfile ? 2 : 1
+                };
+                if (dialog.ShowDialog(this) != true) return;
+                path = dialog.FileName;
+            }
+
+            bool official = String.Equals(Path.GetExtension(path), ".dct", StringComparison.OrdinalIgnoreCase);
+            F87KeyAssignmentDraft incoming;
+            F87KeyAssignmentLayer initialLayer = _loadedLayer;
+            try
             {
+                incoming = official ? F87OfficialProfileReader.ReadFile(path) : F87KeyAssignmentDraftCodec.ReadFile(path);
+                if (official)
+                {
+                    F87ProKeyboardLayoutWindow preview = new F87ProKeyboardLayoutWindow(
+                        false, null, incoming, F87KeyAssignmentLayer.Fn1, true) { Owner = this };
+                    if (preview.ShowDialog() != true) return;
+                    initialLayer = preview.SelectedLayer;
+                }
+            }
+            catch (Exception error)
+            {
+                _status.Text = "导入失败：" + error.Message;
+                _status.Foreground = WarningBrush;
                 return;
             }
 
@@ -1609,7 +1700,13 @@ namespace PulseDrive.App
 
             try
             {
-                _draft = F87KeyAssignmentDraftCodec.ReadFile(dialog.FileName);
+                _draft = incoming;
+                _activeProfilePath = null;
+                _profileLibraryList.SelectedIndex = -1;
+                _profileName.Text = incoming.Name;
+                _loading = true;
+                try { _layer.SelectedIndex = initialLayer == F87KeyAssignmentLayer.Fn1 ? 1 : 0; }
+                finally { _loading = false; }
                 _hasPendingAssignmentEdits = false;
                 _hasPendingNameEdit = false;
                 _autosaveLoadFailed = false;
@@ -1806,6 +1903,25 @@ namespace PulseDrive.App
             }
         }
 
+        private static IList<string> Choices(F87KeyAssignmentKind kind)
+        {
+            switch (kind)
+            {
+                case F87KeyAssignmentKind.KeyboardKey: return F87MacroKeyCatalog.All;
+                case F87KeyAssignmentKind.Builtin: return F87BuiltinKeyCatalog.All;
+                case F87KeyAssignmentKind.MouseButton:
+                    return new[] { "Left", "Right", "Middle", "Back", "Forward", "WheelUp", "WheelDown" };
+                case F87KeyAssignmentKind.Media:
+                    return new[] { "PlayPause", "Mute", "Stop", "Previous", "Next", "VolumeUp", "VolumeDown",
+                        "BrowserHome", "Calculator", "Mail", "MyComputer", "Favorites", "BrightnessUp",
+                        "BrightnessDown", "Player", "Search", "BrowserBack", "BrowserForward", "BrowserStop", "BrowserRefresh" };
+                case F87KeyAssignmentKind.Chord:
+                    return new[] { "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Z", "Ctrl+S", "Ctrl+A",
+                        "Ctrl+Shift+Escape", "Alt+Tab", "Alt+F4", "LWin+D", "LWin+Shift+S" };
+                default: return null;
+            }
+        }
+
         private void UpdateValueHint()
         {
             if (_kind == null || _value == null)
@@ -1824,6 +1940,13 @@ namespace PulseDrive.App
                 return;
             }
             bool isMacro = kind.Kind == F87KeyAssignmentKind.Macro;
+            if (!Object.Equals(_value.Tag, kind.Kind))
+            {
+                string text = _value.Text;
+                _value.Tag = kind.Kind;
+                _value.ItemsSource = Choices(kind.Kind);
+                _value.Text = text;
+            }
             _value.Visibility = isMacro ? Visibility.Collapsed : Visibility.Visible;
             _macroValue.Visibility = isMacro ? Visibility.Visible : Visibility.Collapsed;
             _macroReferenceStatus.Visibility =
@@ -1892,7 +2015,7 @@ namespace PulseDrive.App
                     supported = true;
                     foreach (int keyNumber in selectedKeyNumbers)
                     {
-                        if (!F87ProWiredKeyAssignmentCodec.CanApply(
+                        if (!F87ProWiredKeyAssignmentCodec.CanWriteWithOfficialEvidence(
                             keyNumber,
                             assignment))
                         {
@@ -1939,9 +2062,9 @@ namespace PulseDrive.App
                 : _wiredEndpoint == null
                 ? "需要唯一的 258A:010C / FF00:0001 / 520 字节 Feature 接口"
                 : layer != null && layer.Layer == F87KeyAssignmentLayer.Fn1
-                    ? "FN1 可离线编辑；设备写入禁用，直到层命令得到验证"
+                    ? "FN1 层命令已有官方代码证据；目标设备受控写入与恢复尚未验证，暂不开放"
                 : supported
-                    ? "只应用选择中的已编辑键位；先读取指纹和 KEY 基线，写入后逐字节读回核对，失败时回滚；协议仍是社区候选"
+                    ? "只应用选择中的已编辑键位；先读取指纹和 KEY 基线并备份，写入后逐字节读回核对，失败时回滚；实际效果未验证"
                     : "选择中含锁定键、无改动键或不支持的映射；宏和非基线原始值不开放";
         }
 

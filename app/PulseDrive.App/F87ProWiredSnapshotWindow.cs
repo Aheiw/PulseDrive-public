@@ -66,10 +66,16 @@ namespace PulseDrive.App
                 Background = SurfaceBrush,
                 BorderBrush = BorderColorBrush
             };
-            tabs.Items.Add(CreateLightingTab(snapshot.Led));
-            tabs.Items.Add(CreateRawBlockTab("灯效原始字节", snapshot.Led));
-            tabs.Items.Add(CreateRgbTab(snapshot.Rgb));
-            tabs.Items.Add(CreateRawBlockTab("RGB 原始字节", snapshot.Rgb));
+            if (snapshot.Led != null)
+            {
+                tabs.Items.Add(CreateLightingTab(snapshot.Led));
+                tabs.Items.Add(CreateRawBlockTab("灯效原始字节", snapshot.Led));
+            }
+            if (snapshot.Rgb != null)
+            {
+                tabs.Items.Add(CreateRgbTab(snapshot.Rgb));
+                tabs.Items.Add(CreateRawBlockTab("RGB 原始字节", snapshot.Rgb));
+            }
             string[] layerNames = { "默认层", "FN1", "FN2", "Tap" };
             IList<IList<F87ProWiredMatrixSlot>> layers =
                 snapshot.DecodedMatrixLayers;
@@ -84,7 +90,7 @@ namespace PulseDrive.App
 
             TextBlock footer = new TextBlock
             {
-                Text = "候选 Feature Get 请求由 SetFeatureReport 发送；本次未发送配置/固件写命令。数据未保存或导出。字段解释来自社区逆向资料，不代表官方兼容或目标设备真机验证。",
+                Text = "来源：本次设备回读，与编辑草稿和出厂映射分别保存。KEY/FN1 报文已对照官方程序；实际按键效果及断电保存未验证。灯效字段仍保留候选解释。",
                 FontSize = 11,
                 Foreground = MutedBrush,
                 TextWrapping = TextWrapping.Wrap,

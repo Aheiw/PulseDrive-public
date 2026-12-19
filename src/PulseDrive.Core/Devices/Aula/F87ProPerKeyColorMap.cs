@@ -4,6 +4,33 @@ using PulseDrive.Core.Protocols.Aula;
 
 namespace PulseDrive.Core.Devices.Aula
 {
+    // OemDrv 91710C95..., 48E419..48E552. F87 GameRGBIndex=0,1,2.
+    // Channel stride is 126 but the transmitted length is MatrixLen(128)*3.
+    // Offline conversion only; trailing bytes retain the caller's baseline.
+    public static class F87ProOfficialPerKeyColorCodec
+    {
+        public const int ChannelStride = 126;
+        public const int PayloadLength = 384;
+
+        public static byte[] CreateCandidate(
+            byte[] current, IDictionary<int, F87RgbColor> changes)
+        {
+            if (current == null || current.Length != PayloadLength)
+                throw new ArgumentException("A complete 384-byte color baseline is required.", "current");
+            if (changes == null) throw new ArgumentNullException("changes");
+            byte[] result = (byte[])current.Clone();
+            foreach (KeyValuePair<int, F87RgbColor> change in changes)
+            {
+                if (change.Key < 0 || change.Key >= ChannelStride || change.Value == null)
+                    throw new ArgumentException("Invalid official color index or value.", "changes");
+                result[change.Key] = change.Value.Red;
+                result[ChannelStride + change.Key] = change.Value.Green;
+                result[ChannelStride * 2 + change.Key] = change.Value.Blue;
+            }
+            return result;
+        }
+    }
+
     public static class F87ProPerKeyColorMap
     {
         public static IDictionary<int, F87RgbColor> Create(F87RgbColor defaultColor)

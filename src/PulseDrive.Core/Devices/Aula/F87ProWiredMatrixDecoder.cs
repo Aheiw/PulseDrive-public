@@ -124,6 +124,14 @@ namespace PulseDrive.Core.Devices.Aula
             return decoded.AsReadOnly();
         }
 
+        public static string DescribeDefaultFn(F87ProKeyboardLayoutKey key)
+        {
+            if (key == null || !key.HasFn1Mapping) return null;
+            uint action = Convert.ToUInt32(key.Fn1RawValue.Split(',')[2].Trim(), 16);
+            byte[] bytes = { (byte)(action >> 24), (byte)(action >> 16), (byte)(action >> 8), (byte)action };
+            return DecodeValue(1, key.LedIndex, key.Label, bytes).Description;
+        }
+
         private static F87ProWiredMatrixSlot DecodeValue(
             byte layer,
             int slot,
@@ -137,36 +145,12 @@ namespace PulseDrive.Core.Devices.Aula
 
             if (type == 0 && first == 0 && second == 0 && third == 0)
             {
-                if (layer == 1)
-                {
-                    return Create(
-                        layer,
-                        slot,
-                        keyLabel,
-                        F87ProWiredMatrixValueKind.Empty,
-                        "沿用默认层映射",
-                        raw,
-                        true,
-                        F87ProWiredMatrixEmptyMeaning.InheritDefault);
-                }
-                if (layer == 0)
-                {
-                    return Create(
-                        layer,
-                        slot,
-                        keyLabel,
-                        F87ProWiredMatrixValueKind.Empty,
-                        "无功能",
-                        raw,
-                        true,
-                        F87ProWiredMatrixEmptyMeaning.NoFunction);
-                }
                 return Create(
                     layer,
                     slot,
                     keyLabel,
                     F87ProWiredMatrixValueKind.Empty,
-                    "空值（FN2/Tap 层行为未验证）",
+                    "全零记录（设备行为未验证）",
                     raw,
                     false,
                     F87ProWiredMatrixEmptyMeaning.Unverified);

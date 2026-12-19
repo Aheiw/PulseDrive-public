@@ -10,7 +10,7 @@ namespace PulseDrive.Core.Profiles
             int brightness,
             int speed,
             bool spectrumMode,
-            int sleepMinutes,
+            decimal sleepMinutes,
             int debounceMilliseconds,
             F87RgbColor color)
         {
@@ -26,7 +26,7 @@ namespace PulseDrive.Core.Profiles
             {
                 throw new ArgumentOutOfRangeException("speed", "速度必须在 0 至 4 之间。");
             }
-            if (sleepMinutes < 0 || sleepMinutes > 60)
+            if (!F87ProWirelessControlCodec.IsSupportedSleep(sleepMinutes))
             {
                 throw new ArgumentOutOfRangeException("sleepMinutes", "休眠时间必须在 0 至 60 分钟之间。");
             }
@@ -59,7 +59,7 @@ namespace PulseDrive.Core.Profiles
         public int Brightness { get; private set; }
         public int Speed { get; private set; }
         public bool SpectrumMode { get; private set; }
-        public int SleepMinutes { get; private set; }
+        public decimal SleepMinutes { get; private set; }
         public int DebounceMilliseconds { get; private set; }
         public F87RgbColor Color { get; private set; }
     }

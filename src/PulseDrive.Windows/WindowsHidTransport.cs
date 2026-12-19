@@ -12,7 +12,8 @@ using PulseDrive.Core.Transport;
 
 namespace PulseDrive.Windows
 {
-    public sealed class WindowsHidTransport : IHidTransport, IHidFeatureReportTransport
+    public sealed class WindowsHidTransport : IHidTransport, IHidFeatureReportTransport,
+        IFilteredHidTransport
     {
         private const uint GenericRead = 0x80000000;
         private const uint GenericWrite = 0x40000000;
@@ -125,6 +126,23 @@ namespace PulseDrive.Windows
                 timeout,
                 elapsed,
                 cancellationToken);
+        }
+
+        public async Task<byte[]> ExchangeUntilAsync(
+            HidEndpoint endpoint,
+            byte[] request,
+            Func<byte[], bool> acceptReport,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            ValidateExchange(endpoint, request, 1, timeout, false);
+            if (acceptReport == null) throw new ArgumentNullException("acceptReport");
+            cancellationToken.ThrowIfCancellationRequested();
+            Stopwatch elapsed = Stopwatch.StartNew();
+            IList<byte[]> responses = await ExchangeCoreAsync(
+                endpoint, (byte[])request.Clone(), 1, timeout, elapsed,
+                cancellationToken, new InputReportSelection(acceptReport)).ConfigureAwait(false);
+            return responses[0];
         }
 
         public Task<System.Collections.Generic.IList<byte[]>> ExchangeManyAsync(
@@ -429,7 +447,8 @@ namespace PulseDrive.Windows
             int responseCount,
             TimeSpan timeout,
             Stopwatch elapsed,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            InputReportSelection selection = null)
         {
             SemaphoreSlim gate = EndpointGates.GetOrAdd(
                 endpoint.DevicePath,
@@ -468,7 +487,8 @@ namespace PulseDrive.Windows
                             timeout,
                             elapsed,
                             operationCancellation.Token,
-                            progress);
+                            progress,
+                            selection);
                     },
                     CancellationToken.None,
                     TaskCreationOptions.LongRunning,
@@ -602,7 +622,8 @@ namespace PulseDrive.Windows
             TimeSpan timeout,
             Stopwatch elapsed,
             CancellationToken cancellationToken,
-            ExchangeProgress progress)
+            ExchangeProgress progress,
+            InputReportSelection selection = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
             progress.SetPhase("opening HID handles");
@@ -681,7 +702,14 @@ namespace PulseDrive.Windows
                                 read.Buffer.Length));
                         }
 
-                        responseList.Add((byte[])read.Buffer.Clone());
+                        byte[] response = (byte[])read.Buffer.Clone();
+                        if (selection != null && !selection.Accept(response))
+                        {
+                            read.RestartRead();
+                            index--;
+                            continue;
+                        }
+                        responseList.Add(response);
                         if (index + 1 < responseCount)
                         {
                             read.RestartRead();
@@ -760,6 +788,28 @@ namespace PulseDrive.Windows
         private static TimeSpan Remaining(TimeSpan timeout, Stopwatch elapsed)
         {
             return timeout - elapsed.Elapsed;
+        }
+
+        internal sealed class InputReportSelection
+        {
+            private const int MaximumIgnoredReports = 32;
+            private readonly Func<byte[], bool> _acceptReport;
+            private int _ignoredReports;
+
+            internal InputReportSelection(Func<byte[], bool> acceptReport)
+            {
+                if (acceptReport == null) throw new ArgumentNullException("acceptReport");
+                _acceptReport = acceptReport;
+            }
+
+            internal bool Accept(byte[] report)
+            {
+                if (_acceptReport((byte[])report.Clone())) return true;
+                if (++_ignoredReports >= MaximumIgnoredReports)
+                    throw new System.IO.InvalidDataException(
+                        "HID input did not reach the expected state within 32 reports.");
+                return false;
+            }
         }
 
         private static TimeoutException CreateTimeout(HidEndpoint endpoint, string operation)

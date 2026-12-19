@@ -237,7 +237,13 @@ namespace PulseDrive.Windows
                         caps.Usage,
                         caps.InputReportByteLength,
                         caps.OutputReportByteLength,
-                        caps.FeatureReportByteLength);
+                        caps.FeatureReportByteLength,
+                        ReadReportIds(preparsedData, 0, caps.NumberInputButtonCaps,
+                            caps.NumberInputValueCaps),
+                        ReadReportIds(preparsedData, 1, caps.NumberOutputButtonCaps,
+                            caps.NumberOutputValueCaps),
+                        ReadReportIds(preparsedData, 2, caps.NumberFeatureButtonCaps,
+                            caps.NumberFeatureValueCaps));
                 }
                 finally
                 {
@@ -251,6 +257,43 @@ namespace PulseDrive.Windows
                     }
                 }
             }
+        }
+
+        private static IList<byte> ReadReportIds(
+            IntPtr preparsedData, int reportType, ushort buttons, ushort values)
+        {
+            HashSet<byte> ids = new HashSet<byte>();
+            if (!ReadCapabilityIds(preparsedData, reportType, buttons, true, ids) ||
+                !ReadCapabilityIds(preparsedData, reportType, values, false, ids))
+            {
+                return null;
+            }
+            return new List<byte>(ids);
+        }
+
+        private static bool ReadCapabilityIds(
+            IntPtr preparsedData, int reportType, ushort count,
+            bool buttons, HashSet<byte> ids)
+        {
+            if (count == 0) return true;
+            if (count > 4096) return false;
+            // Both HIDP_BUTTON_CAPS and HIDP_VALUE_CAPS are 72 bytes;
+            // ReportID is at byte 2 in the Windows SDK hidpi.h layouts.
+            IntPtr buffer = Marshal.AllocHGlobal(count * 72);
+            try
+            {
+                ushort returned = count;
+                int status = buttons
+                    ? Native.HidP_GetButtonCaps(reportType, buffer, ref returned, preparsedData)
+                    : Native.HidP_GetValueCaps(reportType, buffer, ref returned, preparsedData);
+                if (status != HidpStatusSuccess || returned > count) return false;
+                for (int index = 0; index < returned; index++)
+                {
+                    ids.Add(Marshal.ReadByte(buffer, index * 72 + 2));
+                }
+                return true;
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
         }
 
         private static string GetDiagnosticLabel(string devicePath)
@@ -385,6 +428,14 @@ namespace PulseDrive.Windows
 
             [DllImport("hid.dll")]
             internal static extern int HidP_GetCaps(IntPtr preparsedData, ref HidpCaps capabilities);
+
+            [DllImport("hid.dll")]
+            internal static extern int HidP_GetButtonCaps(
+                int reportType, IntPtr caps, ref ushort count, IntPtr preparsedData);
+
+            [DllImport("hid.dll")]
+            internal static extern int HidP_GetValueCaps(
+                int reportType, IntPtr caps, ref ushort count, IntPtr preparsedData);
 
             [DllImport("setupapi.dll", SetLastError = true)]
             internal static extern IntPtr SetupDiGetClassDevs(

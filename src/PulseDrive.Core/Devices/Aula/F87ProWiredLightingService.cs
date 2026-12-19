@@ -89,7 +89,7 @@ namespace PulseDrive.Core.Devices.Aula
             byte[] currentLed,
             int? debounceRawValue,
             int? effectId,
-            int? sleepMinutes)
+            decimal? sleepMinutes)
         {
             if (!F87ProWiredFeatureCodec.HasLedSignature(currentLed))
             {
@@ -124,7 +124,7 @@ namespace PulseDrive.Core.Devices.Aula
                 {
                     throw new ArgumentOutOfRangeException("sleepMinutes");
                 }
-                next[0x18] = (byte)sleepMinutes.Value;
+                next[0x18] = (byte)(sleepMinutes.Value * 2m);
             }
 
             if (!F87ProWiredFeatureCodec.IsSafeLedUpdate(

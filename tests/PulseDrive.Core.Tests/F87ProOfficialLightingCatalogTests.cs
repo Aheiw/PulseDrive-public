@@ -30,6 +30,9 @@ namespace PulseDrive.Core.Tests
             }
 
             F87ProOfficialLightingOption breathing = options[1];
+            assert(options[14].Random == 0 && options[14].Color == 0 &&
+                options[15].Random == 0 && options[15].Color == 0,
+                "current F87PRO KB.ini LedOpt15/16 do not expose color/random controls.");
             assert(breathing.HardwareId == 2 &&
                 breathing.EffectId == 3 &&
                 breathing.Speed == 1 &&

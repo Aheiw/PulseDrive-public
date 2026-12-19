@@ -5,6 +5,18 @@ using System.Threading.Tasks;
 
 namespace PulseDrive.Core.Transport
 {
+    public interface IFilteredHidTransport
+    {
+        // Sends once, then keeps the input handle open until a report is
+        // accepted. The deadline includes every discarded input report.
+        Task<byte[]> ExchangeUntilAsync(
+            HidEndpoint endpoint,
+            byte[] request,
+            Func<byte[], bool> acceptReport,
+            TimeSpan timeout,
+            CancellationToken cancellationToken);
+    }
+
     public interface IHidTransport
     {
         Task<IList<HidEndpoint>> EnumerateAsync(CancellationToken cancellationToken);

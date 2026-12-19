@@ -12,8 +12,9 @@ namespace PulseDrive.Core.Tests
                 F87ProOfficialFeatureCatalog.All;
             assert(features.Count == 19,
                 "F87 official feature catalog contains the documented entries.");
-            assert(features[0].Name == "默认层 / FN1 离线布局查看" &&
-                features[0].Status == "主机只读已实现",
+            assert(features[0].Name == "KEY / FN1 布局、草稿和当前矩阵" &&
+                features[0].OfficialProtocol == F87ProVerificationState.Confirmed &&
+                features[0].DeviceReadback == F87ProVerificationState.Unverified,
                 "F87 feature catalog records the implemented offline layout viewer.");
             assert(features[1].Name == "FN2 / Tap 入口证据页" &&
                 features[1].Status == "只读证据已实现",
@@ -24,8 +25,8 @@ namespace PulseDrive.Core.Tests
             assert(features[15].Name == "官方指派类别与素材目录" &&
                 features[15].Status == "只读证据已实现",
                 "F87 feature catalog records the read-only assignment catalog.");
-            assert(features[16].Name == "指纹、灯效、RGB 与四层键位快照" &&
-                features[16].Status == "候选读取待真机" &&
+            assert(features[16].Name == "指纹与 KEY/FN1 独立读取" &&
+                features[16].Status == "官方代码确认，待设备" &&
                 features[16].Evidence.IndexOf(
                     "SetFeatureReport",
                     StringComparison.Ordinal) >= 0,
@@ -39,9 +40,19 @@ namespace PulseDrive.Core.Tests
             assert(features[18].Name == "配置快照与已知参数展示" &&
                 features[18].Status == "候选读取待真机" &&
                 features[18].Evidence.IndexOf(
-                    "10 帧快照",
+                    "10帧快照",
                     StringComparison.Ordinal) >= 0,
                 "F87 feature catalog records wireless settings reads as unverified candidates.");
+            assert(features[4].Encoding == F87ProVerificationState.Confirmed &&
+                features[4].DeviceReadback == F87ProVerificationState.Unverified &&
+                !features[4].HasVerifiedDevicePath,
+                "Offline RGB encoding cannot authorize a hardware write.");
+            assert(features[12].DeviceReadback == F87ProVerificationState.Partial &&
+                features[12].ActualEffect == F87ProVerificationState.Unverified,
+                "A raw receiver status reply does not verify identity, configuration, or physical effects.");
+            foreach (F87ProOfficialFeature feature in features)
+                assert(!feature.HasVerifiedDevicePath,
+                    "No keyboard capability is marked as accepted without target-device evidence.");
 
             bool immutable = false;
             try

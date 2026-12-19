@@ -19,10 +19,66 @@ namespace PulseDrive.Core.Tests
             InvalidFeatureRequestsAreRejectedBeforeNativeCalls();
             PreCanceledFeatureRequestsDoNotReachNativeCode();
             ExchangeTimeoutReportsStageAndWriteCompletion();
+            FilteredInputIsBoundedAndDoesNotExposeTheReadBuffer();
+            InvalidFilteredExchangesStopBeforeOpeningHandles();
             NativeFeatureFailuresArePropagated();
             TimedOutFeatureCallsKeepTheEndpointGateUntilNativeCompletion();
             CanceledFeatureCallsKeepTheEndpointGateUntilNativeCompletion();
             return _assertions;
+        }
+
+        private static void FilteredInputIsBoundedAndDoesNotExposeTheReadBuffer()
+        {
+            WindowsHidTransport.InputReportSelection selection =
+                new WindowsHidTransport.InputReportSelection(delegate(byte[] report)
+                {
+                    bool accepted = report[0] == 0x13;
+                    report[0] = 0;
+                    return accepted;
+                });
+            byte[] original = { 0x13, 0x0A };
+            True(selection.Accept(original), "filtered input accepts the protocol-selected report");
+            Equal((byte)0x13, original[0], "filter callback cannot mutate the returned input report");
+            selection = new WindowsHidTransport.InputReportSelection(delegate { return false; });
+            for (int index = 0; index < 31; index++)
+                True(!selection.Accept(original), "unrelated input can be discarded without new output");
+            Throws<System.IO.InvalidDataException>(delegate { selection.Accept(original); },
+                "continuous unrelated input cannot exceed the report limit");
+            selection = new WindowsHidTransport.InputReportSelection(
+                delegate { throw new OperationCanceledException(); });
+            Throws<OperationCanceledException>(delegate { selection.Accept(original); },
+                "filter cancellation propagates to the existing I/O cleanup path");
+        }
+
+        private static void InvalidFilteredExchangesStopBeforeOpeningHandles()
+        {
+            WindowsHidTransport transport = new WindowsHidTransport(new FakeFeatureNative());
+            HidEndpoint endpoint = CreateEndpoint(20, 20, 0);
+            Func<byte[], bool> accept = delegate { return true; };
+            Throws<ArgumentNullException>(delegate
+            {
+                transport.ExchangeUntilAsync(endpoint, new byte[20], null,
+                    TimeSpan.FromSeconds(1), CancellationToken.None).GetAwaiter().GetResult();
+            }, "null response filter is rejected before native input");
+            Throws<ArgumentException>(delegate
+            {
+                transport.ExchangeUntilAsync(endpoint, new byte[19], accept,
+                    TimeSpan.FromSeconds(1), CancellationToken.None).GetAwaiter().GetResult();
+            }, "filtered exchange requires the descriptor output length");
+            Throws<ArgumentOutOfRangeException>(delegate
+            {
+                transport.ExchangeUntilAsync(endpoint, new byte[20], accept,
+                    TimeSpan.Zero, CancellationToken.None).GetAwaiter().GetResult();
+            }, "filtered exchange requires a positive deadline");
+            using (CancellationTokenSource source = new CancellationTokenSource())
+            {
+                source.Cancel();
+                Throws<OperationCanceledException>(delegate
+                {
+                    transport.ExchangeUntilAsync(endpoint, new byte[20], accept,
+                        TimeSpan.FromSeconds(1), source.Token).GetAwaiter().GetResult();
+                }, "pre-canceled filtered exchange opens no handles");
+            }
         }
 
         private static void ExchangeTimeoutReportsStageAndWriteCompletion()

@@ -26,7 +26,20 @@ namespace PulseDrive.Core.Devices.Aula
                    endpoint.UsagePage == UsagePage &&
                    endpoint.Usage == Usage &&
                    endpoint.InputReportLength == WirelessReportLength &&
-                   endpoint.OutputReportLength == WirelessReportLength;
+                   endpoint.OutputReportLength == WirelessReportLength &&
+                   (endpoint.InputReportIds == null ||
+                    endpoint.InputReportIds.Contains(0x13)) &&
+                   (endpoint.OutputReportIds == null ||
+                    endpoint.OutputReportIds.Contains(0x13));
+        }
+
+        public static bool HasConfirmedWirelessReportIds(HidEndpoint endpoint)
+        {
+            return IsWirelessReceiverEndpoint(endpoint) &&
+                endpoint.InputReportIds != null &&
+                endpoint.OutputReportIds != null &&
+                endpoint.InputReportIds.Contains(0x13) &&
+                endpoint.OutputReportIds.Contains(0x13);
         }
 
         public static bool IsWiredKeyboardEvidenceEndpoint(HidEndpoint endpoint)

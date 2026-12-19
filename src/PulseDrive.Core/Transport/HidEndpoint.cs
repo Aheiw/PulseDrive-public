@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace PulseDrive.Core.Transport
 {
@@ -13,6 +14,24 @@ namespace PulseDrive.Core.Transport
             int inputReportLength,
             int outputReportLength,
             int featureReportLength)
+            : this(devicePath, vendorId, productId, usagePage, usage,
+                inputReportLength, outputReportLength, featureReportLength,
+                null, null, null)
+        {
+        }
+
+        public HidEndpoint(
+            string devicePath,
+            ushort vendorId,
+            ushort productId,
+            ushort usagePage,
+            ushort usage,
+            int inputReportLength,
+            int outputReportLength,
+            int featureReportLength,
+            IEnumerable<byte> inputReportIds,
+            IEnumerable<byte> outputReportIds,
+            IEnumerable<byte> featureReportIds)
         {
             if (String.IsNullOrWhiteSpace(devicePath))
             {
@@ -31,6 +50,9 @@ namespace PulseDrive.Core.Transport
             InputReportLength = inputReportLength;
             OutputReportLength = outputReportLength;
             FeatureReportLength = featureReportLength;
+            InputReportIds = CopyIds(inputReportIds);
+            OutputReportIds = CopyIds(outputReportIds);
+            FeatureReportIds = CopyIds(featureReportIds);
         }
 
         public string DevicePath { get; private set; }
@@ -41,6 +63,18 @@ namespace PulseDrive.Core.Transport
         public int InputReportLength { get; private set; }
         public int OutputReportLength { get; private set; }
         public int FeatureReportLength { get; private set; }
+        // Null means the capabilities could not be read; empty means none.
+        public IList<byte> InputReportIds { get; private set; }
+        public IList<byte> OutputReportIds { get; private set; }
+        public IList<byte> FeatureReportIds { get; private set; }
+
+        private static IList<byte> CopyIds(IEnumerable<byte> source)
+        {
+            if (source == null) return null;
+            List<byte> ids = new List<byte>(new HashSet<byte>(source));
+            ids.Sort();
+            return ids.AsReadOnly();
+        }
 
         public string DescriptorIdentity
         {

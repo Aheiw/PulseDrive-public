@@ -16,6 +16,50 @@ namespace PulseDrive.Core.Tests
             SafeUpdateChecksOnlyDocumentedWritableRegions(assert);
             WriteFramesPreserveTheCompletePayload(assert);
             WindowsFeatureReportAddsTheReportId(assert);
+            OfficialLiteralRequestVectors(assert);
+        }
+
+        private static void OfficialLiteralRequestVectors(Action<bool, string> assert)
+        {
+            // OemDrv SHA256 91710C954C1B1BCC1B0C15D10E0D4FA2543D68816E8B9901FFB29EDA22935988.
+            // Header builder 0x48B539..0x48B57C; identity 0x48C4B0;
+            // matrix reader 0x48B6C0; setter 0x48B680.
+            byte[][] headers =
+            {
+                new byte[] { 0x06, 0x82, 0x01, 0, 1, 0, 6, 0 },
+                new byte[] { 0x06, 0x83, 0x00, 0, 1, 0, 0, 2 },
+                new byte[] { 0x06, 0x83, 0x01, 0, 1, 0, 0, 2 }
+            };
+            F87ProWiredFeatureCommand[] commands =
+            {
+                F87ProWiredFeatureCommand.GetFingerprint,
+                F87ProWiredFeatureCommand.GetMatrix,
+                F87ProWiredFeatureCommand.GetMatrix
+            };
+            for (int index = 0; index < headers.Length; index++)
+            {
+                byte[] expected = new byte[520];
+                Buffer.BlockCopy(headers[index], 0, expected, 0, 8);
+                byte[] actual = F87ProWiredFeatureCodec.ToWindowsFeatureReport(
+                    F87ProWiredFeatureCodec.CreateReadFrame(
+                        commands[index], headers[index][2], index == 0 ? 6 : 512, 0));
+                assert(BytesEqual(expected, actual),
+                    "F87 read frame matches an independent official literal, including padding.");
+            }
+            byte[] payload = new byte[512];
+            payload[4] = 0x02;
+            payload[7] = 0xEA;
+            payload[510] = 0x5A;
+            payload[511] = 0xA5;
+            byte[] expectedWrite = new byte[520];
+            byte[] writeHeader = { 0x06, 0x03, 0x01, 0, 1, 0, 0, 2 };
+            Buffer.BlockCopy(writeHeader, 0, expectedWrite, 0, 8);
+            Buffer.BlockCopy(payload, 0, expectedWrite, 8, 512);
+            IList<byte[]> frames = F87ProWiredFeatureCodec.CreateWriteFrames(
+                F87ProWiredFeatureCommand.SetMatrix, 1, payload, payload);
+            assert(frames.Count == 1 && BytesEqual(expectedWrite,
+                F87ProWiredFeatureCodec.ToWindowsFeatureReport(frames[0])),
+                "F87 FN1 write matches the official literal header and unchanged payload.");
         }
 
         private static void ReadFrameUsesTheObservedBodyLayout(

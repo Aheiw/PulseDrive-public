@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,14 +18,16 @@ namespace PulseDrive.Core.Tests
         {
             _assertions = 0;
             LegacyEntryUsesVerifiedTransaction();
+            InvalidIdentityAndBaselineStopBeforeMatrixWrite();
             LiveMatrixBaselinePreservesUneditedSlots();
             SelectedApplyOnlyWritesSelectedKeys();
             SelectedApplyRejectsInvalidTargetsBeforeHid();
             SelectedApplySkipsNoOpAssignments();
             ExpiredDeadlineBeforeWriteDoesNotRollback();
             SuccessfulWriteIsReadBack();
-            ExtendedKeyboardUsagePassesThroughVerifiedTransaction();
-            KeyboardEditingUsageBatchPassesThroughVerifiedTransaction();
+            BackupFailureStopsBeforeWrite();
+            ModifierKeysPassThroughVerifiedTransaction();
+            UnconfirmedAssignmentsAreRejectedBeforeHid();
             ReadbackFailureRestoresOriginalMatrix();
             AmbiguousWriteFailureRestoresOriginalMatrix();
             FailedRollbackReportsUnknownState();
@@ -58,10 +61,46 @@ namespace PulseDrive.Core.Tests
                     "the compatibility entry point sends one verified matrix write");
                 Equal(3, transport.FeatureReadCount,
                     "the compatibility entry point reads identity, baseline, and readback");
+                Equal("S82:1,G82,S83:0,G83,S03:0,S83:0,G83",
+                    String.Join(",", transport.Operations),
+                    "KEY follows identity, baseline, matrix write, readback without reset/commit");
             }
             finally
             {
                 DeleteDirectory(directory);
+            }
+        }
+
+        private static void InvalidIdentityAndBaselineStopBeforeMatrixWrite()
+        {
+            for (int fault = 0; fault < 3; fault++)
+            {
+                FakeFeatureTransport transport = new FakeFeatureTransport(CreateMatrix())
+                {
+                    InvalidIdentity = fault == 0,
+                    TruncateBaseline = fault == 1,
+                    WrongBaselineLayer = fault == 2
+                };
+                string directory = CreateTempDirectory();
+                try
+                {
+                    F87ProWiredKeyAssignmentException error =
+                        Throws<F87ProWiredKeyAssignmentException>(
+                            delegate
+                            {
+                                CreateService(transport, directory)
+                                    .ApplyDraftAsync(CreateEndpoint(), CreateDraft(),
+                                        TimeSpan.FromSeconds(3), CancellationToken.None)
+                                    .GetAwaiter().GetResult();
+                            }, "identity, length, and echoed layer errors stop an apply");
+                    Equal(0, transport.MatrixWriteCount,
+                        "invalid identity/baseline never sends a matrix write");
+                    True(!error.RollbackAttempted && !error.DeviceStateUnknown,
+                        "pre-write validation errors do not attempt rollback");
+                    Equal(fault == 0 ? 1 : 2, transport.FeatureReadCount,
+                        "an invalid reply stops at the failing read");
+                }
+                finally { DeleteDirectory(directory); }
             }
         }
 
@@ -109,16 +148,16 @@ namespace PulseDrive.Core.Tests
             byte[] original = CreateMatrix();
             int unselectedOffset =
                 F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4;
-            int clearOffset =
+            int thirdSelectedOffset =
                 F87ProWiredKeyAssignmentCodec.GetMatrixSlot(53) * 4;
             original[unselectedOffset] = 0x81;
             original[unselectedOffset + 1] = 0x27;
             original[unselectedOffset + 2] = 0x49;
             original[unselectedOffset + 3] = 0x63;
-            original[clearOffset] = 0x11;
-            original[clearOffset + 1] = 0x22;
-            original[clearOffset + 2] = 0x33;
-            original[clearOffset + 3] = 0x44;
+            original[thirdSelectedOffset] = 0x11;
+            original[thirdSelectedOffset + 1] = 0x22;
+            original[thirdSelectedOffset + 2] = 0x33;
+            original[thirdSelectedOffset + 3] = 0x44;
             FakeFeatureTransport transport =
                 new FakeFeatureTransport(original);
             F87KeyAssignmentDraft draft =
@@ -145,8 +184,8 @@ namespace PulseDrive.Core.Tests
                 F87KeyAssignmentLayer.Key,
                 53,
                 new F87KeyAssignment(
-                    F87KeyAssignmentKind.Unassigned,
-                    null));
+                    F87KeyAssignmentKind.KeyboardKey,
+                    "E"));
             string directory = CreateTempDirectory();
             try
             {
@@ -178,13 +217,16 @@ namespace PulseDrive.Core.Tests
                     "the first selected key receives its draft assignment");
                 Equal((byte)0x07, transport.Matrix[secondSelectedOffset + 3],
                     "the second selected key receives its draft assignment");
+                Equal((byte)0x08, transport.Matrix[thirdSelectedOffset + 3],
+                    "the third selected key replaces its unknown live value");
                 for (int index = 0; index < 4; index++)
                 {
                     Equal(original[unselectedOffset + index],
                         transport.Matrix[unselectedOffset + index],
                         "an unselected live slot is preserved even when its draft mapping is unsupported");
-                    Equal((byte)0, transport.Matrix[clearOffset + index],
-                        "a selected unassigned mapping clears its live slot");
+                    if (index < 3)
+                        Equal((byte)0, transport.Matrix[thirdSelectedOffset + index],
+                            "a selected ordinary key clears the previous type and parameters");
                 }
                 Equal(1, transport.MatrixWriteCount,
                     "the selected batch uses one candidate matrix write");
@@ -372,7 +414,7 @@ namespace PulseDrive.Core.Tests
             }
         }
 
-        private static void ExtendedKeyboardUsagePassesThroughVerifiedTransaction()
+        private static void ModifierKeysPassThroughVerifiedTransaction()
         {
             byte[] original = CreateMatrix();
             FakeFeatureTransport transport =
@@ -386,13 +428,13 @@ namespace PulseDrive.Core.Tests
                     50,
                     new F87KeyAssignment(
                         F87KeyAssignmentKind.KeyboardKey,
-                        "F24"));
+                        "LCtrl"));
                 draft.Set(
                     F87KeyAssignmentLayer.Key,
                     51,
                     new F87KeyAssignment(
                         F87KeyAssignmentKind.KeyboardKey,
-                        "NumEqual"));
+                        "LShift"));
                 draft.Set(
                     F87KeyAssignmentLayer.Key,
                     52,
@@ -434,7 +476,7 @@ namespace PulseDrive.Core.Tests
                         .GetResult();
                 int offset =
                     F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50) * 4;
-                int keypadEqualOffset =
+                int leftShiftOffset =
                     F87ProWiredKeyAssignmentCodec.GetMatrixSlot(51) * 4;
                 int leftWinOffset =
                     F87ProWiredKeyAssignmentCodec.GetMatrixSlot(52) * 4;
@@ -448,21 +490,21 @@ namespace PulseDrive.Core.Tests
                     F87ProWiredKeyAssignmentCodec.GetMatrixSlot(56) * 4;
 
                 True(result.ReadbackVerified,
-                    "an extended keyboard usage uses the existing exact readback transaction");
-                Equal((byte)0x73, transport.Matrix[offset + 3],
-                    "F24 reaches the fake KEY matrix as HID usage 0x73");
-                Equal((byte)0x67, transport.Matrix[keypadEqualOffset + 3],
-                    "keypad equal reaches the fake KEY matrix as HID usage 0x67");
-                Equal((byte)0xE3, transport.Matrix[leftWinOffset + 3],
-                    "left Win reaches the candidate KEY matrix as HID usage 0xE3");
-                Equal((byte)0xE4, transport.Matrix[rightControlOffset + 3],
-                    "right Ctrl reaches the candidate KEY matrix as HID usage 0xE4");
-                Equal((byte)0xE5, transport.Matrix[rightShiftOffset + 3],
-                    "right Shift reaches the candidate KEY matrix as HID usage 0xE5");
-                Equal((byte)0xE6, transport.Matrix[rightAltOffset + 3],
-                    "right Alt reaches the candidate KEY matrix as HID usage 0xE6");
-                Equal((byte)0xE7, transport.Matrix[rightWinOffset + 3],
-                    "right Win reaches the candidate KEY matrix as HID usage 0xE7");
+                    "official modifier assignments use the exact readback transaction");
+                Equal((byte)0x01, transport.Matrix[offset + 1],
+                    "left Ctrl uses the official modifier mask");
+                Equal((byte)0x02, transport.Matrix[leftShiftOffset + 1],
+                    "left Shift uses the official modifier mask");
+                Equal((byte)0x08, transport.Matrix[leftWinOffset + 1],
+                    "left Win uses the official modifier mask");
+                Equal((byte)0x10, transport.Matrix[rightControlOffset + 1],
+                    "right Ctrl uses the official modifier mask");
+                Equal((byte)0x20, transport.Matrix[rightShiftOffset + 1],
+                    "right Shift uses the official modifier mask");
+                Equal((byte)0x40, transport.Matrix[rightAltOffset + 1],
+                    "right Alt uses the official modifier mask");
+                Equal((byte)0x80, transport.Matrix[rightWinOffset + 1],
+                    "right Win uses the official modifier mask");
                 Equal(1, transport.MatrixWriteCount,
                     "keyboard assignments use one candidate KEY write");
             }
@@ -472,76 +514,55 @@ namespace PulseDrive.Core.Tests
             }
         }
 
-        private static void KeyboardEditingUsageBatchPassesThroughVerifiedTransaction()
+        private static void UnconfirmedAssignmentsAreRejectedBeforeHid()
         {
             string[] names =
             {
+                "F24", "NumEqual",
                 "Execute", "Help", "Menu", "Select", "Stop", "Again",
                 "Undo", "Cut", "Copy", "Paste", "Find"
             };
-            byte[] usages =
+            List<F87KeyAssignment> assignments = new List<F87KeyAssignment>();
+            foreach (string name in names)
+                assignments.Add(new F87KeyAssignment(F87KeyAssignmentKind.KeyboardKey, name));
+            assignments.Add(new F87KeyAssignment(F87KeyAssignmentKind.Unassigned, null));
+            assignments.Add(new F87KeyAssignment(F87KeyAssignmentKind.MouseButton, "Back"));
+            assignments.Add(new F87KeyAssignment(F87KeyAssignmentKind.MouseButton, "Forward"));
+            assignments.Add(new F87KeyAssignment(F87KeyAssignmentKind.Chord, "Ctrl+F24"));
+            foreach (F87KeyAssignment assignment in assignments)
             {
-                0x74, 0x75, 0x76, 0x77, 0x78, 0x79,
-                0x7A, 0x7B, 0x7C, 0x7D, 0x7E
-            };
-            byte[] original = CreateMatrix();
-            FakeFeatureTransport transport =
-                new FakeFeatureTransport(original);
-            string directory = CreateTempDirectory();
-            try
-            {
-                F87KeyAssignmentDraft draft = CreateDraft();
-                for (int index = 0; index < names.Length; index++)
+                True(F87ProWiredKeyAssignmentCodec.CanApply(50, assignment),
+                    "legacy offline encoding remains compatible for " + assignment.Value);
+                True(!F87ProWiredKeyAssignmentCodec.CanWriteWithOfficialEvidence(50, assignment),
+                    "offline encodability cannot authorize " + assignment.Value);
+                string directory = CreateTempDirectory();
+                try
                 {
-                    draft.Set(
-                        F87KeyAssignmentLayer.Key,
-                        50 + index,
-                        new F87KeyAssignment(
-                            F87KeyAssignmentKind.KeyboardKey,
-                            names[index]));
+                    for (int entry = 0; entry < 2; entry++)
+                    {
+                        F87KeyAssignmentDraft draft = CreateDraft();
+                        draft.Set(F87KeyAssignmentLayer.Key, 50, assignment);
+                        FakeFeatureTransport transport = new FakeFeatureTransport(CreateMatrix());
+                        Throws<NotSupportedException>(delegate
+                        {
+                            Task<F87ProWiredKeyAssignmentResult> task = entry == 0
+                                ? CreateService(transport, directory).ApplyDraftAsync(
+                                    CreateEndpoint(), draft, TimeSpan.FromSeconds(3), CancellationToken.None)
+                                : CreateService(transport, directory).ApplySelectedDraftWithReadbackAsync(
+                                    CreateEndpoint(), draft, F87KeyAssignmentLayer.Key, new[] { 50 },
+                                    TimeSpan.FromSeconds(3), CancellationToken.None);
+                            task.GetAwaiter().GetResult();
+                        }, "both apply entries reject unconfirmed " + assignment.Value);
+                        Equal(0, transport.Operations.Count,
+                            "unconfirmed assignments stop before any feature call");
+                        Equal(0, Directory.GetFiles(directory).Length,
+                            "rejection does not create a candidate or recovery marker");
+                    }
                 }
-
-                F87ProWiredKeyAssignmentResult result =
-                    CreateService(transport, directory)
-                        .ApplyDraftWithReadbackAsync(
-                            CreateEndpoint(),
-                            draft,
-                            TimeSpan.FromSeconds(3),
-                            CancellationToken.None)
-                        .GetAwaiter()
-                        .GetResult();
-
-                True(result.ReadbackVerified,
-                    "editing-key assignments require exact matrix readback");
-                Equal(1, transport.MatrixWriteCount,
-                    "the editing-key batch uses one candidate matrix write");
-                for (int index = 0; index < names.Length; index++)
+                finally
                 {
-                    int slot =
-                        F87ProWiredKeyAssignmentCodec.GetMatrixSlot(50 + index);
-                    int offset = slot * 4;
-                    Equal((byte)0x00, transport.Matrix[offset],
-                        names[index] + " is stored as a keyboard assignment");
-                    Equal((byte)0x00, transport.Matrix[offset + 1],
-                        names[index] + " leaves modifier bits clear");
-                    Equal((byte)0x00, transport.Matrix[offset + 2],
-                        names[index] + " leaves the second usage clear");
-                    Equal(usages[index], transport.Matrix[offset + 3],
-                        names[index] + " reaches the fake matrix as the expected usage");
-
-                    F87ProWiredMatrixSlot decoded =
-                        F87ProWiredMatrixDecoder.DecodeLayer(
-                            0,
-                            transport.Matrix)[slot];
-                    Equal("键盘：" + names[index], decoded.Description,
-                        names[index] + " round-trips through matrix decoding");
-                    True(decoded.IsFullyDecoded,
-                        names[index] + " is reported as fully decoded");
+                    DeleteDirectory(directory);
                 }
-            }
-            finally
-            {
-                DeleteDirectory(directory);
             }
         }
 
@@ -569,11 +590,35 @@ namespace PulseDrive.Core.Tests
                     "a verified KEY change sends one matrix write");
                 True(!ArraysEqual(original, transport.Matrix),
                     "the fake matrix contains the requested change");
+                True(File.Exists(result.OriginalMatrixPath) &&
+                    ArraysEqual(original, File.ReadAllBytes(result.OriginalMatrixPath)),
+                    "the exact live baseline is durably saved separately from the candidate");
+                Equal(0, Directory.GetFiles(directory, "*.recovery-required.txt").Length,
+                    "a verified apply clears its in-flight recovery marker");
             }
             finally
             {
                 DeleteDirectory(directory);
             }
+        }
+
+        private static void BackupFailureStopsBeforeWrite()
+        {
+            string directory = CreateTempDirectory();
+            string occupied = Path.Combine(directory, "occupied");
+            File.WriteAllText(occupied, "not a directory");
+            FakeFeatureTransport transport = new FakeFeatureTransport(CreateMatrix());
+            try
+            {
+                F87ProWiredKeyAssignmentException error =
+                    Throws<F87ProWiredKeyAssignmentException>(delegate
+                    {
+                        Apply(transport, occupied, CancellationToken.None);
+                    }, "an unwritable backup location prevents an apply");
+                Equal(0, transport.MatrixWriteCount, "no matrix write without recovery artifacts");
+                True(!error.DeviceStateUnknown, "a backup failure leaves the device unchanged");
+            }
+            finally { DeleteDirectory(directory); }
         }
 
         private static void ReadbackFailureRestoresOriginalMatrix()
@@ -675,6 +720,36 @@ namespace PulseDrive.Core.Tests
                     "a failed rollback explicitly marks device state unknown");
                 True(!ArraysEqual(original, transport.Matrix),
                     "the fake device retains the candidate after rollback failure");
+                True(File.Exists(error.RecoveryRequiredPath) &&
+                    ArraysEqual(original, File.ReadAllBytes(error.OriginalMatrixPath)),
+                    "failed rollback retains recovery marker and byte-exact original");
+                int reads = transport.FeatureReadCount;
+                int writes = transport.MatrixWriteCount;
+                Throws<F87ProWiredKeyAssignmentException>(delegate
+                {
+                    Apply(transport, directory, CancellationToken.None);
+                }, "a new service instance also refuses further writes after failed rollback");
+                Equal(reads, transport.FeatureReadCount, "recovery lockout stops before HID");
+                Equal(writes, transport.MatrixWriteCount, "lockout cannot dispatch another write");
+                byte[] savedOriginal = File.ReadAllBytes(error.OriginalMatrixPath);
+                byte[] corrupt = (byte[])savedOriginal.Clone();
+                corrupt[0] ^= 1;
+                File.WriteAllBytes(error.OriginalMatrixPath, corrupt);
+                Throws<InvalidDataException>(delegate
+                {
+                    CreateService(transport, directory).RecoverInterruptedApplyAsync(
+                        CreateEndpoint(), TimeSpan.FromSeconds(3), CancellationToken.None)
+                        .GetAwaiter().GetResult();
+                }, "tampered backup cannot be restored");
+                Equal(writes, transport.MatrixWriteCount, "corrupt recovery is refused before writing");
+                File.WriteAllBytes(error.OriginalMatrixPath, savedOriginal);
+                transport.FailRollbackWrite = false;
+                CreateService(transport, directory).RecoverInterruptedApplyAsync(
+                    CreateEndpoint(), TimeSpan.FromSeconds(3), CancellationToken.None)
+                    .GetAwaiter().GetResult();
+                True(ArraysEqual(original, transport.Matrix) &&
+                    !File.Exists(error.RecoveryRequiredPath),
+                    "explicit recovery restores and verifies baseline before releasing lockout");
             }
             finally
             {
@@ -888,6 +963,10 @@ namespace PulseDrive.Core.Tests
             }
 
             public byte[] Matrix;
+            public readonly List<string> Operations = new List<string>();
+            public bool InvalidIdentity;
+            public bool TruncateBaseline;
+            public bool WrongBaselineLayer;
             public bool FailMatrixReadAfterWrite;
             public bool ConsumeTimeoutOnMatrixReadAfterWrite;
             public TimeSpan DelayOnInitialMatrixRead;
@@ -913,6 +992,7 @@ namespace PulseDrive.Core.Tests
                     throw new OperationCanceledException(cancellationToken);
                 }
                 FeatureReadCount++;
+                Operations.Add("G" + ((byte)_pendingCommand).ToString("X2"));
                 if (reportId != F87ProWiredFeatureCodec.ReportId ||
                     _pending == null)
                 {
@@ -921,6 +1001,15 @@ namespace PulseDrive.Core.Tests
 
                 byte[] result = _pending;
                 _pending = null;
+                if (_pendingCommand == F87ProWiredFeatureCommand.GetFingerprint &&
+                    InvalidIdentity)
+                    result[8] ^= 0x80;
+                if (_pendingCommand == F87ProWiredFeatureCommand.GetMatrix &&
+                    MatrixWriteCount == 0)
+                {
+                    if (TruncateBaseline) Array.Resize(ref result, result.Length - 1);
+                    if (WrongBaselineLayer) result[2] = 1;
+                }
                 if (_pendingCommand == F87ProWiredFeatureCommand.GetMatrix &&
                     MatrixWriteCount == 0 &&
                     DelayOnInitialMatrixRead > TimeSpan.Zero)
@@ -976,6 +1065,7 @@ namespace PulseDrive.Core.Tests
                 F87ProWiredFeatureCommand command =
                     (F87ProWiredFeatureCommand)body[0];
                 byte sub = body[1];
+                Operations.Add("S" + ((byte)command).ToString("X2") + ":" + sub);
                 if (command == F87ProWiredFeatureCommand.SetMatrix)
                 {
                     if (sub != 0 ||
@@ -1024,18 +1114,15 @@ namespace PulseDrive.Core.Tests
                     return Task.FromResult(0);
                 }
 
-                int length;
                 byte[] payload;
                 if (command == F87ProWiredFeatureCommand.GetFingerprint &&
                     sub == 1)
                 {
-                    length = F87ProWiredFeatureCodec.FingerprintLength;
                     payload = CreateFingerprint();
                 }
                 else if (command == F87ProWiredFeatureCommand.GetMatrix &&
                     sub == 0)
                 {
-                    length = F87ProWiredFeatureCodec.MatrixLength;
                     payload = Matrix;
                 }
                 else
@@ -1045,11 +1132,12 @@ namespace PulseDrive.Core.Tests
                             "Unexpected wired keyboard command."));
                 }
 
-                byte[] expected = F87ProWiredFeatureCodec.CreateReadFrame(
-                    command,
-                    sub,
-                    length,
-                    0);
+                // Fixed official-derived requests, independent of the codec.
+                byte[] expected = new byte[519];
+                byte[] header = command == F87ProWiredFeatureCommand.GetFingerprint
+                    ? new byte[] { 0x82, 1, 0, 1, 0, 6, 0 }
+                    : new byte[] { 0x83, 0, 0, 1, 0, 0, 2 };
+                Buffer.BlockCopy(header, 0, expected, 0, header.Length);
                 if (!ArraysEqual(body, expected))
                 {
                     return Task.FromException(

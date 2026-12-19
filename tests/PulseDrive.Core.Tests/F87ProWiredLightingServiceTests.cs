@@ -18,6 +18,7 @@ namespace PulseDrive.Core.Tests
             _assertions = 0;
             CandidateChangesOnlyObservedFields();
             CandidateRejectsUnsupportedValues();
+            SleepUsesOfficialHardwareValues();
             EndpointAndFingerprintAreGates();
             StaleBaselineDoesNotWrite();
             UnchangedCandidateDoesNotWrite();
@@ -35,7 +36,7 @@ namespace PulseDrive.Core.Tests
                     current,
                     4,
                     18,
-                    30);
+                    15);
 
             Equal((byte)4, candidate[0x03],
                 "the LED candidate changes the observed debounce field");
@@ -98,9 +99,35 @@ namespace PulseDrive.Core.Tests
                         current,
                         null,
                         null,
-                        5);
+                        7);
                 },
                 "unsupported sleep values are rejected");
+        }
+
+        private static void SleepUsesOfficialHardwareValues()
+        {
+            // Current F87PRO KB.ini SleepUI seconds and SleepHW, respectively.
+            int[] seconds = { 60, 90, 120, 180, 240, 300, 600, 900, 1200 };
+            byte[] hardware = { 2, 3, 4, 6, 8, 10, 20, 30, 40 };
+            byte[] current = CreateLedBlock();
+            for (int index = 0; index < seconds.Length; index++)
+            {
+                decimal minutes = seconds[index] / 60m;
+                byte[] candidate = F87ProWiredLightingService.CreateCandidate(
+                    current, null, null, minutes);
+                Equal(hardware[index], candidate[0x18],
+                    "official sleep selection is converted from minutes to its hardware byte");
+                for (int offset = 0; offset < candidate.Length; offset++)
+                    Equal(offset == 0x18 ? hardware[index] : current[offset], candidate[offset],
+                        "sleep conversion preserves every unrelated LED byte");
+            }
+            foreach (decimal minutes in new decimal[] { -1, 0, 1.25m, 2.5m, 7, 30, Decimal.MaxValue })
+            {
+                Throws<ArgumentOutOfRangeException>(delegate
+                {
+                    F87ProWiredLightingService.CreateCandidate(current, null, null, minutes);
+                }, "values outside the official sleep table are rejected");
+            }
         }
 
         private static void EndpointAndFingerprintAreGates()

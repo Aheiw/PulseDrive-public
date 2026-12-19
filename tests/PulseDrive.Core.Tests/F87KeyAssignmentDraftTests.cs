@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using PulseDrive.Core.Devices.Aula;
 using PulseDrive.Core.Profiles;
 
 namespace PulseDrive.Core.Tests
@@ -9,6 +10,7 @@ namespace PulseDrive.Core.Tests
     {
         public static void Run(Action<bool, string> assert)
         {
+            CheckOfficialImport(assert);
             F87KeyAssignmentDraft baseline =
                 F87KeyAssignmentDraft.CreateOfficialBaseline();
             assert(
@@ -493,6 +495,209 @@ namespace PulseDrive.Core.Tests
             assert(
                 invalidLayerRejected,
                 "F87 assignment access rejects unknown layers.");
+        }
+
+        private static void CheckOfficialImport(Action<bool, string> assert)
+        {
+            byte[] file = new byte[0x3400];
+            foreach (F87ProKeyboardLayoutKey key in F87ProKeyboardLayout.Official.Keys)
+            {
+                int offset = 0x3C + 16 * (key.KeyNumber - 1);
+                file[offset + 12] = file[offset + 13] = (byte)key.LedIndex;
+                file[offset + 3] = 2;
+                file[offset + 5] = Convert.ToByte(key.OfficialCode.Split(',')[1].Trim(), 16);
+            }
+            file[0x41] = 0x42;
+            file[0x93C] = 1;
+            file[0x93F] = 9;
+            file[0x944] = 4;
+            file[0x947] = 7;
+            file[0x94F] = 2;
+            file[0x951] = 0x67;
+            file[0x95F] = 4;
+            file[0x95C] = 0x2B;
+            F87KeyAssignmentDraft draft = F87OfficialProfileReader.Decode(file);
+            assert(draft.KeyAssignments[0].Value == "B", "OEM KEY remap uses the target virtual key.");
+            assert(draft.KeyAssignments[1].Value == "0x02, 0x70, 0x00", "Unchanged OEM KEY preserves its baseline.");
+            assert(draft.Fn1Assignments[0].Value == "0x09, 0x01, 0x07000004", "FN1 action is little endian.");
+            assert(draft.Fn1Assignments[1].Value == "Num7", "FN1 numeric keypad remap is decoded.");
+            F87KeyAssignment emptyFn1 = F87KeyAssignmentDraftCodec.Deserialize(
+                F87KeyAssignmentDraftCodec.Serialize(draft)).Fn1Assignments[3];
+            assert(emptyFn1.Kind == F87KeyAssignmentKind.OfficialRaw &&
+                emptyFn1.Value == "DCT:00000000000000000000000000000000",
+                "An empty FN1 record preserves all bytes without assigning firmware semantics.");
+            F87KeyAssignment unknown = F87KeyAssignmentDraftCodec.Deserialize(
+                F87KeyAssignmentDraftCodec.Serialize(draft)).Fn1Assignments[2];
+            assert(unknown.Kind == F87KeyAssignmentKind.OfficialRaw &&
+                unknown.Value == "DCT:2B000004000000000000000000000000",
+                "Unknown OEM actions survive export without becoming executable.");
+            CheckOfficialMediaImport(file, assert);
+            CheckOfficialConversionFixtures(assert);
+            file[0x48] = 1;
+            foreach (byte[] invalid in new[] { file, new byte[0x33FF], new byte[0x3401] })
+            {
+                bool rejected = false;
+                try { F87OfficialProfileReader.Decode(invalid); }
+                catch (FormatException) { rejected = true; }
+                assert(rejected, "Reject a foreign or incorrectly sized OEM profile.");
+            }
+        }
+
+        private static void CheckOfficialConversionFixtures(Action<bool, string> assert)
+        {
+            // Fixed outputs from OemDrv 91710C95..., not encoder/decoder round trips.
+            string[] records =
+            {
+                "01000009000000000400000700000000",
+                "00000009000000000400000700000000",
+                "11000001000000000000000000000000",
+                "12000001000000000000000000000000",
+                "13000001000000000000000000000000",
+                "00000002704142000000000000000000",
+                "00000002010000110000000000000000",
+                "0000000200FA00000000000000000000",
+                "00000002008800000000000000000000",
+                "00000002004000000000000000000000"
+            };
+            string[] expected =
+            {
+                "07-00-00-04", "04-00-00-07",
+                "01-01-01-00", "01-03-01-00", "01-02-01-00",
+                "00-70-05-04", "00-01-00-00", "0D-00-00-00",
+                "02-00-01-83", "00-00-00-2C"
+            };
+            for (int i = 0; i < records.Length; i++)
+            {
+                byte[] record = ParseHexRecord(records[i]);
+                byte[] wire;
+                string evidence;
+                assert(F87OfficialRecordCodec.TryConvert(record, out wire, out evidence) &&
+                    BitConverter.ToString(wire) == expected[i] && evidence.Length != 0,
+                    "official literal record-to-matrix conversion " + i);
+            }
+            byte[] ignored;
+            string missing;
+            assert(!F87OfficialRecordCodec.TryConvert(new byte[16], out ignored, out missing),
+                "tag-zero records are skipped without assigning firmware semantics");
+            assert(!F87OfficialRecordCodec.TryConvert(
+                ParseHexRecord("0000000200FE00000000000000000000"), out ignored, out missing),
+                "an unknown VK is preserved rather than silently becoming zero");
+            byte[] baseline = new byte[512];
+            baseline[510] = 0x5A;
+            baseline[511] = 0xA5;
+            baseline[200] = 0x91;
+            int count;
+            byte[] restored = F87ProWiredKeyAssignmentCodec.CreateDraftMatrix(
+                F87KeyAssignmentDraft.CreateOfficialBaseline(),
+                F87KeyAssignmentLayer.Key, baseline, new int[] { 50 }, out count);
+            assert(count == 1 && restored[39] == 0x04 && restored[200] == 0x91,
+                "explicit factory restoration changes only selected K50 slot 9 to A");
+            F87ProKeyboardLayoutKey reset = F87ProKeyboardLayout.Official.Keys[0];
+            byte[] factoryFn;
+            assert(F87OfficialRecordCodec.TryConvertFactory(
+                reset, F87KeyAssignmentLayer.Fn1, out factoryFn) &&
+                BitConverter.ToString(factoryFn) == "07-00-00-04",
+                "factory FN1 major9 conversion matches the official byte swap");
+        }
+
+        private static byte[] ParseHexRecord(string hex)
+        {
+            byte[] record = new byte[16];
+            for (int i = 0; i < 16; i++) record[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
+            return record;
+        }
+
+        private static void CheckOfficialMediaImport(
+            byte[] baseline, Action<bool, string> assert)
+        {
+            // Independent literals from OemDrv 91710C95... 0x48CDF4
+            // and its branch immediates, not generated by our media encoder.
+            byte[] actions =
+            {
+                0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A,
+                0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39
+            };
+            string[] names =
+            {
+                "Player", "PlayPause", "Stop", "Previous", "Next",
+                "VolumeUp", "VolumeDown", "Mute", "BrightnessUp", "BrightnessDown",
+                "Mail", "Calculator", "MyComputer", "Search", "BrowserHome",
+                "BrowserBack", "BrowserForward", "BrowserStop", "BrowserRefresh", "Favorites"
+            };
+            uint[] wire =
+            {
+                0x83010002, 0xCD000002, 0xB7000002, 0xB6000002, 0xB5000002,
+                0xE9000002, 0xEA000002, 0xE2000002, 0x6F000002, 0x70000002,
+                0x8A010002, 0x92010002, 0x94010002, 0x21020002, 0x23020002,
+                0x24020002, 0x25020002, 0x26020002, 0x27020002, 0x2A020002
+            };
+            const int keyNumber = 50;
+            int keyOffset = 0x3C + (keyNumber - 1) * 16;
+            foreach (byte major in new byte[] { 3, 4 })
+            foreach (F87KeyAssignmentLayer layer in new[]
+                { F87KeyAssignmentLayer.Key, F87KeyAssignmentLayer.Fn1 })
+            for (int index = 0; index < actions.Length; index++)
+            {
+                byte[] file = (byte[])baseline.Clone();
+                int offset = keyOffset +
+                    (layer == F87KeyAssignmentLayer.Fn1 ? 0x900 : 0);
+                Array.Clear(file, offset, 12);
+                file[offset] = actions[index];
+                file[offset + 3] = major;
+                F87KeyAssignment assignment =
+                    F87OfficialProfileReader.Decode(file).Get(layer, keyNumber);
+                assert(assignment.Kind == F87KeyAssignmentKind.Media &&
+                    assignment.Value == names[index],
+                    "OEM consumer records decode for both majors and layers.");
+                byte[] report = new byte[512];
+                report[200] = 0x91;
+                report[510] = 0x5A;
+                report[511] = 0xA5;
+                byte[] updated = F87ProWiredKeyAssignmentCodec.Apply(
+                    report, layer, keyNumber, assignment);
+                // KB.ini K50 ends with matrix slot 9; the binary uses layout +0x0C.
+                byte[] expected = (byte[])report.Clone();
+                Buffer.BlockCopy(BitConverter.GetBytes(wire[index]), 0, expected, 9 * 4, 4);
+                assert(BitConverter.ToString(updated) == BitConverter.ToString(expected),
+                    "Imported consumer action matches official slot 9 and leaves all other bytes intact.");
+            }
+
+            // The user's stored FN1 Up/Down records are custom mappings.
+            byte[] localExample = (byte[])baseline.Clone();
+            int up = 0x93C + (76 - 1) * 16;
+            int down = 0x93C + (86 - 1) * 16;
+            Array.Clear(localExample, up, 16);
+            Array.Clear(localExample, down, 16);
+            localExample[up] = 0x27;
+            localExample[up + 3] = 4;
+            localExample[down] = 0x26;
+            localExample[down + 3] = 4;
+            F87KeyAssignmentDraft localDraft = F87OfficialProfileReader.Decode(localExample);
+            assert(localDraft.Get(F87KeyAssignmentLayer.Fn1, 76).Value == "VolumeDown" &&
+                localDraft.Get(F87KeyAssignmentLayer.Fn1, 86).Value == "VolumeUp",
+                "Stored FN1 Up/Down volume mappings are not silently inverted.");
+
+            foreach (int changedByte in new[] { 1, 2, 3, 4, 7, 8, 11, 12, 15 })
+            {
+                byte[] file = (byte[])baseline.Clone();
+                int offset = keyOffset + 0x900;
+                Array.Clear(file, offset, 16);
+                file[offset] = 0x26;
+                file[offset + 3] = 4;
+                file[offset + changedByte] |= 0x80;
+                F87KeyAssignment assignment =
+                    F87OfficialProfileReader.Decode(file).Get(
+                        F87KeyAssignmentLayer.Fn1, keyNumber);
+                string raw = "DCT:" + BitConverter.ToString(file, offset, 16).Replace("-", "");
+                F87KeyAssignment restored = F87KeyAssignmentDraftCodec.Deserialize(
+                    F87KeyAssignmentDraftCodec.Serialize(
+                        F87OfficialProfileReader.Decode(file))).Get(
+                            F87KeyAssignmentLayer.Fn1, keyNumber);
+                assert(assignment.Kind == F87KeyAssignmentKind.OfficialRaw &&
+                    assignment.Value == raw && restored.Value == raw &&
+                    !F87ProWiredKeyAssignmentCodec.CanApply(keyNumber, assignment),
+                    "Unproved media parameters and tails remain byte-exact, non-writable raw records.");
+            }
         }
     }
 }

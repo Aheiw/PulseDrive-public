@@ -28,13 +28,15 @@ namespace PulseDrive.Core.Tests
             {
                 ProfileApplyUsesOneTransactionAndPreservesOtherBytes();
                 UnchangedProfileDoesNotWriteOrCreateBackup();
-                SingleColorProfileSendsWriteOnlyPalette();
-                PartialPaletteFailureRestoresReadableConfiguration();
+                SingleColorProfileRequiresColorRecovery();
+                InvalidWirelessIdentityStopsBeforeWrite();
+                InvalidConnectionStopsSettingsRead();
                 CancelledConfigurationTransactionRestoresAndRethrows();
                 StaleBaselineIsRejectedWithoutWrites();
                 ReadWaitsForTheSameEndpointTransactionGate();
                 TurningLightingOffPreservesUnmappedEffectData();
                 UnknownConfigurationValuesRemainUnknown();
+                BoundedRefreshAndNinetySecondTimer();
                 return _assertions;
             }
             finally
@@ -53,6 +55,8 @@ namespace PulseDrive.Core.Tests
                 F87ProWirelessControlService service =
                     new F87ProWirelessControlService(transport, backupDirectory);
                 F87ProWirelessConfiguration baseline = ReadBaseline(service, endpoint);
+                Equal("07-05-44", BitConverter.ToString(transport.Commands.ToArray()),
+                    "settings reads follow status, identity, then snapshot under one transaction");
                 F87ProfileSettings settings = new F87ProfileSettings(
                     2,
                     4,
@@ -75,6 +79,11 @@ namespace PulseDrive.Core.Tests
                 Equal(10, transport.ConfigurationWriteCount, "all ten configuration reports use one batch");
                 Equal(0, transport.PaletteWriteCount, "spectrum profiles do not send color palette data");
                 Equal(1, transport.SaveCount, "all profile fields share one save command");
+                Equal(2, transport.StatusReadCount, "apply repeats the connection observation once");
+                Equal(2, transport.IdentityReadCount, "apply verifies identity before its baseline refresh");
+                Equal((byte)7, transport.Commands[3], "apply begins with status");
+                Equal((byte)5, transport.Commands[4], "apply queries identity after status");
+                Equal((byte)0x44, transport.Commands[5], "apply reads the baseline after identity");
 
                 IList<byte[]> expected = F87ProWirelessControlCodec.CreateSettingsWriteFrames(
                     baseline.CopyFrames(),
@@ -143,7 +152,7 @@ namespace PulseDrive.Core.Tests
             }
         }
 
-        private static void SingleColorProfileSendsWriteOnlyPalette()
+        private static void SingleColorProfileRequiresColorRecovery()
         {
             string backupDirectory = CreateTemporaryDirectory();
             try
@@ -153,6 +162,7 @@ namespace PulseDrive.Core.Tests
                 F87ProWirelessControlService service =
                     new F87ProWirelessControlService(transport, backupDirectory);
                 F87ProWirelessConfiguration baseline = ReadBaseline(service, endpoint);
+                int readsBeforeRejection = transport.IdentityReadCount;
                 F87RgbColor color = new F87RgbColor(12, 34, 56);
                 F87ProfileSettings settings = new F87ProfileSettings(
                     1,
@@ -163,20 +173,22 @@ namespace PulseDrive.Core.Tests
                     2,
                     color);
 
-                F87WirelessApplyResult result = service.ApplyProfileAsync(
-                    endpoint,
-                    baseline,
-                    settings,
-                    TimeSpan.FromSeconds(8),
-                    CancellationToken.None).GetAwaiter().GetResult();
-
-                Verify(result.Changed, "a single-color profile reports that writes were performed");
-                Verify(result.PaletteWritten, "the result identifies palette data as write-only");
-                Equal(F87ProWirelessControlCodec.PaletteFrameCount, transport.PaletteWriteCount,
-                    "a single-color profile sends the complete palette");
-                Equal(10, transport.ConfigurationWriteCount, "the profile also applies its readable settings");
-                Equal(1, transport.SaveCount, "palette and configuration share one save command");
-                Verify(transport.SawRequestedColor, "the requested RGB value was echoed by the transport");
+                Throws<NotSupportedException>(delegate
+                {
+                    service.ApplyProfileAsync(endpoint, baseline, settings,
+                        TimeSpan.FromSeconds(8), CancellationToken.None).GetAwaiter().GetResult();
+                }, "single-color upload is blocked until color backup/readback and recovery are proved");
+                Throws<NotSupportedException>(delegate
+                {
+                    service.ApplyPerKeyColorsAsync(endpoint, baseline,
+                        F87ProPerKeyColorMap.Create(color),
+                        TimeSpan.FromSeconds(8), CancellationToken.None).GetAwaiter().GetResult();
+                }, "per-key color upload has the same recovery requirement");
+                Equal(0, transport.ConfigurationWriteCount, "color rejection does not write settings");
+                Equal(0, transport.PaletteWriteCount, "color rejection does not write palette bytes");
+                Equal(0, transport.SaveCount, "color rejection does not persist anything");
+                Equal(readsBeforeRejection, transport.IdentityReadCount,
+                    "color rejection happens before additional HID access");
             }
             finally
             {
@@ -184,7 +196,7 @@ namespace PulseDrive.Core.Tests
             }
         }
 
-        private static void PartialPaletteFailureRestoresReadableConfiguration()
+        private static void InvalidWirelessIdentityStopsBeforeWrite()
         {
             string backupDirectory = CreateTemporaryDirectory();
             try
@@ -194,46 +206,71 @@ namespace PulseDrive.Core.Tests
                 F87ProWirelessControlService service =
                     new F87ProWirelessControlService(transport, backupDirectory);
                 F87ProWirelessConfiguration baseline = ReadBaseline(service, endpoint);
-                IList<byte[]> original = baseline.CopyFrames();
-                transport.FailPaletteSequenceOnce = 4;
-                F87ProfileSettings settings = new F87ProfileSettings(
-                    2,
-                    4,
-                    1,
-                    false,
-                    22,
-                    5,
-                    new F87RgbColor(1, 2, 3));
-
-                F87WirelessApplyException failure = Throws<F87WirelessApplyException>(
-                    delegate
+                for (int fault = 1; fault <= 3; fault++)
+                {
+                    transport.IdentityFault = fault;
+                    int reads = transport.SnapshotReadCount;
+                    try
                     {
-                        service.ApplyProfileAsync(
-                                endpoint,
-                                baseline,
-                                settings,
-                                TimeSpan.FromSeconds(8),
-                                CancellationToken.None)
-                            .GetAwaiter()
-                            .GetResult();
-                    },
-                    "a partial write-only palette failure is surfaced");
-
-                Verify(failure.WriteOnlyDataMayHaveChanged,
-                    "the failure warns that some write-only color data may have changed");
-                Verify(!failure.RollbackComplete,
-                    "rollback does not claim to restore write-only color data");
-                Verify(File.Exists(failure.BackupPath), "the failed transaction retains its recovery backup");
-                Equal(1, transport.SaveCount, "the rollback persists the restored readable configuration");
-                F87ProWirelessConfiguration restored = ReadBaseline(service, endpoint);
-                Verify(
-                    F87ProWirelessControlCodec.FramesEqual(original, restored.CopyFrames(), false),
-                    "all readable configuration bytes are restored after palette failure");
+                        service.ApplySleepAsync(endpoint, baseline, 12,
+                            TimeSpan.FromSeconds(2), CancellationToken.None).GetAwaiter().GetResult();
+                        Verify(false, "bad identity must be refused");
+                    }
+                    catch (InvalidDataException) { Verify(fault < 3, "wrong/truncated identity rejected"); }
+                    catch (TimeoutException) { Verify(fault == 3, "identity timeout propagated without retry"); }
+                    Equal(reads, transport.SnapshotReadCount, "identity failure stops before baseline refresh");
+                    Equal(0, transport.ConfigurationWriteCount, "identity failure sends no setting writes");
+                    Equal(0, transport.SaveCount, "identity failure sends no save");
+                }
+                Equal(4, transport.IdentityReadCount,
+                    "the initial read and each failed operation make one identity query");
             }
             finally
             {
                 DeleteTemporaryDirectory(backupDirectory);
             }
+        }
+
+        private static void InvalidConnectionStopsSettingsRead()
+        {
+            string directory = CreateTemporaryDirectory();
+            try
+            {
+                HidEndpoint endpoint = CreateEndpoint();
+                FakeF87Transport waiting = new FakeF87Transport(CreateKnownConfiguration(), directory);
+                waiting.ReceiverStatus = 0;
+                F87ProWirelessControlService service = new F87ProWirelessControlService(waiting, directory);
+                Throws<NotSupportedException>(delegate
+                {
+                    ReadBaseline(service, endpoint);
+                }, "settings cannot bypass the notification wait on a transport without continuous input");
+                Equal(1, waiting.StatusReadCount, "waiting connection sends one status query");
+                Equal(0, waiting.IdentityReadCount, "waiting connection does not query identity");
+                Equal(0, waiting.SnapshotReadCount, "waiting connection does not request configuration");
+
+                for (int fault = 1; fault <= 3; fault++)
+                {
+                    FakeF87Transport invalid = new FakeF87Transport(CreateKnownConfiguration(), directory);
+                    invalid.IdentityFault = fault;
+                    service = new F87ProWirelessControlService(invalid, directory);
+                    try
+                    {
+                        ReadBaseline(service, endpoint);
+                        Verify(false, "invalid identity must stop settings read");
+                    }
+                    catch (InvalidDataException) { Verify(fault < 3, "invalid identity blocks settings read"); }
+                    catch (F87ProWirelessConnectionTimeoutException error)
+                    {
+                        Verify(fault == 3 && error.Stage == F87ProWirelessConnectionStage.Identity,
+                            "settings read preserves the identity timeout stage");
+                    }
+                    Equal(1, invalid.StatusReadCount, "failed settings read does not retry connection");
+                    Equal(1, invalid.IdentityReadCount, "failed settings read queries identity once");
+                    Equal(0, invalid.SnapshotReadCount, "identity failure prevents configuration reads");
+                    Equal(0, invalid.ConfigurationWriteCount, "failed read sends no configuration writes");
+                }
+            }
+            finally { DeleteTemporaryDirectory(directory); }
         }
 
         private static void CancelledConfigurationTransactionRestoresAndRethrows()
@@ -372,6 +409,37 @@ namespace PulseDrive.Core.Tests
             {
                 DeleteTemporaryDirectory(backupDirectory);
             }
+        }
+
+        private static void BoundedRefreshAndNinetySecondTimer()
+        {
+            string directory = CreateTemporaryDirectory();
+            try
+            {
+                FakeF87Transport transport = new FakeF87Transport(CreateKnownConfiguration(), directory);
+                HidEndpoint endpoint = CreateEndpoint();
+                F87ProWirelessControlService service = new F87ProWirelessControlService(transport, directory);
+                F87ProWirelessConfiguration baseline = service.ReadWhileWakingAsync(endpoint, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+                Equal(1, transport.SnapshotReadCount, "refresh requests configuration once after connection");
+                transport.TimeoutReads = 1;
+                Throws<TimeoutException>(delegate {
+                    service.ReadWhileWakingAsync(endpoint, CancellationToken.None).GetAwaiter().GetResult();
+                }, "a failed settings refresh is not blindly retried");
+                Equal(2, transport.SnapshotReadCount, "a refresh timeout sends only one snapshot query");
+                Equal(2, transport.StatusReadCount, "each refresh makes one connection observation");
+                transport.TimeoutReads = 1;
+                Throws<TimeoutException>(delegate {
+                    service.ApplySleepAsync(endpoint, baseline, 1.5m, TimeSpan.FromSeconds(3), CancellationToken.None)
+                        .GetAwaiter().GetResult();
+                }, "A failed pre-write baseline is not retried.");
+                Equal(0, transport.ConfigurationWriteCount, "Timeout does not send settings.");
+                F87WirelessApplyResult result = service.ApplySleepAsync(
+                    endpoint, baseline, 1.5m, TimeSpan.FromSeconds(3), CancellationToken.None).GetAwaiter().GetResult();
+                Equal((byte)3, result.Configuration.CopyFrames()[1][15], "The 90-second timer uses hardware value 3.");
+                Equal(1.5m, result.Configuration.SleepMinutes.Value, "A 90-second timer reads back exactly.");
+            }
+            finally { DeleteTemporaryDirectory(directory); }
         }
 
         private static void UnknownConfigurationValuesRemainUnknown()
@@ -515,7 +583,7 @@ namespace PulseDrive.Core.Tests
                 0x0002,
                 20,
                 20,
-                0);
+                0, new byte[] { 0x13 }, new byte[] { 0x13 }, new byte[0]);
         }
 
         private static string CreateTemporaryDirectory()
@@ -590,6 +658,12 @@ namespace PulseDrive.Core.Tests
             public int ConfigurationWriteCount { get; private set; }
             public int PaletteWriteCount { get; private set; }
             public int SnapshotReadCount { get; private set; }
+            public int StatusReadCount { get; private set; }
+            public int IdentityReadCount { get; private set; }
+            public byte ReceiverStatus = 1;
+            public readonly List<byte> Commands = new List<byte>();
+            public int IdentityFault { get; set; }
+            public int TimeoutReads { get; set; }
             public int SaveCount { get; private set; }
             public int? FailConfigurationWriteNumberOnce { get; set; }
             public int? FailPaletteSequenceOnce { get; set; }
@@ -620,6 +694,26 @@ namespace PulseDrive.Core.Tests
                     return Task.FromException<byte[]>(new InvalidDataException("Invalid F87 control frame."));
                 }
 
+                Commands.Add(request[1]);
+                if (request[1] == 0x07)
+                {
+                    StatusReadCount++;
+                    byte[] status = { 0x13, 7, 1, 0, 1, ReceiverStatus,
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+                    SetChecksum(status);
+                    return Task.FromResult(status);
+                }
+                if (request[1] == 0x05)
+                {
+                    IdentityReadCount++;
+                    if (IdentityFault == 3)
+                        return Task.FromException<byte[]>(new TimeoutException("Identity timeout."));
+                    byte[] identity = { 0x13, 5, 1, 0, 6, 3, 0, 0, 0, 1, 0x0B,
+                        0, 0, 0, 0, 0, 0, 0, 0, 0x2E };
+                    if (IdentityFault == 1) { identity[5] = 4; SetChecksum(identity); }
+                    if (IdentityFault == 2) Array.Resize(ref identity, 19);
+                    return Task.FromResult(identity);
+                }
                 if (request[1] == 0x04 && request[2] == 0x0A)
                 {
                     if (ConfigurationWriteCount == 0 && PaletteWriteCount == 0)
@@ -688,6 +782,7 @@ namespace PulseDrive.Core.Tests
                 }
 
                 SaveCount++;
+                Commands.Add(request[1]);
                 return Task.FromResult(0);
             }
 
@@ -712,6 +807,12 @@ namespace PulseDrive.Core.Tests
                 }
 
                 SnapshotReadCount++;
+                Commands.Add(request[1]);
+                if (TimeoutReads > 0)
+                {
+                    TimeoutReads--;
+                    throw new TimeoutException();
+                }
                 List<byte[]> frames = new List<byte[]>(_configuration.Length);
                 for (int index = 0; index < _configuration.Length; index++)
                 {

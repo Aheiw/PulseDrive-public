@@ -71,15 +71,15 @@ namespace PulseDrive.Core.Tests
                 "ATK coverage keeps conservative status counts.");
             assert(
                 f87.Total == 19 &&
-                f87.Implemented == 6 &&
-                f87.AwaitingHardware == 6 &&
-                f87.AwaitingProtocol == 6 &&
+                f87.Implemented == 3 &&
+                f87.AwaitingHardware == 12 &&
+                f87.AwaitingProtocol == 14 &&
                 f87.HighRisk == 2 &&
                 f87.AwaitingReview == 1,
                 "F87 coverage keeps conservative status counts.");
             assert(
                 atk.ImplementedPercent == 16.7m &&
-                f87.ImplementedPercent == 31.6m,
+                f87.ImplementedPercent == 15.8m,
                 "coverage percentage is rounded to one decimal place.");
             assert(
                 OfficialCatalogCoverageCatalog.All.Count == 2,

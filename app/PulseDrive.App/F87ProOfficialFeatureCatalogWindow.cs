@@ -56,7 +56,7 @@ namespace PulseDrive.App
             });
             heading.Children.Add(new TextBlock
             {
-                Text = "官方界面证据、社区协议候选与当前复刻边界",
+                Text = "编码、官方协议、设备回读和实际效果分别核对",
                 FontSize = 12,
                 Foreground = MutedBrush,
                 Margin = new Thickness(0, 3, 0, 0)
@@ -169,9 +169,13 @@ namespace PulseDrive.App
             GridView view = new GridView();
             view.Columns.Add(Column("序号", "Index", 52));
             view.Columns.Add(Column("分组", "Group", 72));
-            view.Columns.Add(Column("官方能力", "Name", 210));
-            view.Columns.Add(Column("连接方式", "Connection", 112));
+            view.Columns.Add(Column("官方能力", "Name", 190));
+            view.Columns.Add(Column("连接方式", "Connection", 100));
             view.Columns.Add(Column("当前状态", "Status", 130));
+            view.Columns.Add(Column("编码", "Encoding", 62));
+            view.Columns.Add(Column("协议", "Protocol", 62));
+            view.Columns.Add(Column("回读", "Readback", 62));
+            view.Columns.Add(Column("效果", "Effect", 62));
             _evidenceColumn = EvidenceColumn(520);
             view.Columns.Add(_evidenceColumn);
             _list.View = view;
@@ -349,7 +353,7 @@ namespace PulseDrive.App
                 return;
             }
 
-            const double fixedColumnsWidth = 52 + 72 + 210 + 112 + 130;
+            const double fixedColumnsWidth = 52 + 72 + 190 + 100 + 130 + 62 * 4;
             _evidenceColumn.Width = Math.Max(
                 220,
                 _list.ActualWidth - fixedColumnsWidth - 24);
@@ -365,6 +369,10 @@ namespace PulseDrive.App
                 Connection = feature.Connection;
                 Status = feature.Status;
                 Evidence = feature.Evidence;
+                Encoding = F87ProOfficialFeatureCatalog.FormatState(feature.Encoding);
+                Protocol = F87ProOfficialFeatureCatalog.FormatState(feature.OfficialProtocol);
+                Readback = F87ProOfficialFeatureCatalog.FormatState(feature.DeviceReadback);
+                Effect = F87ProOfficialFeatureCatalog.FormatState(feature.ActualEffect);
             }
 
             public string Index { get; private set; }
@@ -373,6 +381,10 @@ namespace PulseDrive.App
             public string Connection { get; private set; }
             public string Status { get; private set; }
             public string Evidence { get; private set; }
+            public string Encoding { get; private set; }
+            public string Protocol { get; private set; }
+            public string Readback { get; private set; }
+            public string Effect { get; private set; }
         }
 
         private static Brush Brush(string value)

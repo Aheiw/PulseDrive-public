@@ -789,7 +789,7 @@ namespace PulseDrive.App
             public bool? IsSpectrumMode { get; set; }
 
             [DataMember(Order = 8, EmitDefaultValue = false)]
-            public int? SleepMinutes { get; set; }
+            public decimal? SleepMinutes { get; set; }
 
             [DataMember(Order = 9, EmitDefaultValue = false)]
             public int? DebounceMilliseconds { get; set; }

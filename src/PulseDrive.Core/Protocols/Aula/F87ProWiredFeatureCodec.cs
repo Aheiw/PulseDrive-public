@@ -10,13 +10,18 @@ namespace PulseDrive.Core.Protocols.Aula
         GetLed = 0x84,
         SetMatrix = 0x03,
         GetMatrix = 0x83,
+        SetKeyColors = 0x06,
+        GetKeyColors = 0x86,
+        // Legacy names retained for the separate palette block.
         SetRgb = 0x0A,
         GetRgb = 0x8A
     }
 
     /// <summary>
-    /// Pure codec for the community-described F87 Pro wired Feature Report
-    /// 0x06 candidate. The request body is 519 bytes; Windows HID buffers
+    /// Pure codec for the F87 Pro wired Feature Report 0x06 candidate.
+    /// Header/layer encoding is also confirmed by OemDrv 91710C95...
+    /// at 0x48B440/0x48B6C0; see docs/aula-official-protocol-2026-12-19.md.
+    /// The request body is 519 bytes; Windows HID buffers
     /// include the report ID and are therefore 520 bytes. This codec never
     /// opens a device or proves target-device compatibility.
     /// </summary>
@@ -31,6 +36,7 @@ namespace PulseDrive.Core.Protocols.Aula
         public const int LedLength = 128;
         public const int RgbLength = 512;
         public const int MatrixLength = 512;
+        public const int KeyColorsLength = 384;
 
         private const int LedSignatureOffset = 0x7E;
         private const int RgbSignatureOffset = 0x1FA;
@@ -282,7 +288,7 @@ namespace PulseDrive.Core.Protocols.Aula
             return next[0x03] <= 4 &&
                    next[0x0A] >= 1 &&
                    next[0x0A] <= 18 &&
-                   IsSupportedSleepMinutes(next[0x18]) &&
+                   IsSupportedSleepHardwareValue(next[0x18]) &&
                    AreLedSlotsInRange(next);
         }
 
@@ -344,6 +350,13 @@ namespace PulseDrive.Core.Protocols.Aula
                     break;
                 case F87ProWiredFeatureCommand.SetMatrix:
                     safe = IsSafeMatrixUpdate(current, next);
+                    break;
+                case F87ProWiredFeatureCommand.SetKeyColors:
+                    safe = current != null && next != null &&
+                        current.Length == KeyColorsLength && next.Length == KeyColorsLength;
+                    if (safe)
+                        for (int i = 378; i < KeyColorsLength; i++)
+                            if (current[i] != next[i]) safe = false;
                     break;
                 default:
                     throw new ArgumentException(
@@ -461,7 +474,16 @@ namespace PulseDrive.Core.Protocols.Aula
             return true;
         }
 
-        public static bool IsSupportedSleepMinutes(int value)
+        public static bool IsSupportedSleepMinutes(decimal minutes)
+        {
+            if (minutes < 1m || minutes > 20m) return false;
+            decimal hardwareValue = minutes * 2m;
+            return hardwareValue >= 0 && hardwareValue <= Byte.MaxValue &&
+                hardwareValue == Decimal.Truncate(hardwareValue) &&
+                IsSupportedSleepHardwareValue((int)hardwareValue);
+        }
+
+        public static bool IsSupportedSleepHardwareValue(int value)
         {
             switch (value)
             {
@@ -506,6 +528,7 @@ namespace PulseDrive.Core.Protocols.Aula
             if (command != F87ProWiredFeatureCommand.GetFingerprint &&
                 command != F87ProWiredFeatureCommand.GetLed &&
                 command != F87ProWiredFeatureCommand.GetMatrix &&
+                command != F87ProWiredFeatureCommand.GetKeyColors &&
                 command != F87ProWiredFeatureCommand.GetRgb)
             {
                 throw new ArgumentException(
@@ -527,6 +550,9 @@ namespace PulseDrive.Core.Protocols.Aula
                     return MatrixLength;
                 case F87ProWiredFeatureCommand.GetRgb:
                     return RgbLength;
+                case F87ProWiredFeatureCommand.SetKeyColors:
+                case F87ProWiredFeatureCommand.GetKeyColors:
+                    return KeyColorsLength;
                 case F87ProWiredFeatureCommand.SetLed:
                     return LedLength;
                 case F87ProWiredFeatureCommand.SetMatrix:
@@ -542,6 +568,7 @@ namespace PulseDrive.Core.Protocols.Aula
         {
             if (command != F87ProWiredFeatureCommand.SetLed &&
                 command != F87ProWiredFeatureCommand.SetMatrix &&
+                command != F87ProWiredFeatureCommand.SetKeyColors &&
                 command != F87ProWiredFeatureCommand.SetRgb)
             {
                 throw new ArgumentException(

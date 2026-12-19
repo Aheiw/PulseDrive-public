@@ -37,7 +37,8 @@ namespace PulseDrive.Core.Profiles
             document.Settings.Brightness = settings.Brightness;
             document.Settings.Speed = settings.Speed;
             document.Settings.SpectrumMode = settings.SpectrumMode;
-            document.Settings.SleepMinutes = settings.SleepMinutes;
+            document.Settings.SleepMinutes = settings.SleepMinutes == 1.5m
+                ? 1.5m : Decimal.Truncate(settings.SleepMinutes);
             document.Settings.DebounceMilliseconds = settings.DebounceMilliseconds;
             if (settings.Color != null)
             {
@@ -137,7 +138,7 @@ namespace PulseDrive.Core.Profiles
                         ReadInteger(settings["brightness"]),
                         ReadInteger(settings["speed"]),
                         ReadBoolean(settings["spectrumMode"]),
-                        ReadInteger(settings["sleepMinutes"]),
+                        ReadSleepMinutes(settings["sleepMinutes"]),
                         ReadInteger(settings["debounceMilliseconds"]),
                         color));
             }
@@ -153,6 +154,13 @@ namespace PulseDrive.Core.Profiles
             {
                 throw new FormatException("配置档参数无效。", error);
             }
+        }
+
+        private static decimal ReadSleepMinutes(XmlElement element)
+        {
+            if (element.GetAttribute("type") == "number" && element.InnerText == "1.5")
+                return 1.5m;
+            return ReadInteger(element);
         }
 
         public static F87Profile ReadFile(string path)
@@ -634,7 +642,7 @@ namespace PulseDrive.Core.Profiles
             [DataMember(Name = "spectrumMode", Order = 3)]
             public bool SpectrumMode;
             [DataMember(Name = "sleepMinutes", Order = 4)]
-            public int SleepMinutes;
+            public decimal SleepMinutes;
             [DataMember(Name = "debounceMilliseconds", Order = 5)]
             public int DebounceMilliseconds;
             [DataMember(Name = "color", Order = 6, EmitDefaultValue = false)]

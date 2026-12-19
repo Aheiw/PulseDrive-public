@@ -21,6 +21,14 @@ namespace PulseDrive.Core.Tests
             assert(restored.Settings.Speed == 2, "F87 profile retains speed.");
             assert(restored.Settings.SpectrumMode, "F87 profile retains spectrum mode.");
             assert(restored.Settings.SleepMinutes == 15, "F87 profile retains sleep timer.");
+            F87Profile shortTimer = new F87Profile("90s", new F87ProfileSettings(1, 4, 2, true, 1.5m, 3, null));
+            string shortJson = F87ProfileCodec.Serialize(shortTimer);
+            assert(F87ProfileCodec.Deserialize(shortJson).Settings.SleepMinutes == 1.5m,
+                "F87 profile retains the official 90-second timer.");
+            RejectsJson(assert, shortJson.Replace("\"sleepMinutes\":1.5", "\"sleepMinutes\":2.5"),
+                "Unsupported fractional minutes remain invalid.");
+            RejectsJson(assert, shortJson.Replace("\"sleepMinutes\":1.5", "\"sleepMinutes\":\"1.5\""),
+                "The 90-second timer must be a number.");
             assert(restored.Settings.DebounceMilliseconds == 3, "F87 profile retains debounce.");
             assert(restored.Settings.Color == null, "F87 spectrum profile has no invented palette.");
             assert(json.IndexOf("frames", StringComparison.OrdinalIgnoreCase) < 0,

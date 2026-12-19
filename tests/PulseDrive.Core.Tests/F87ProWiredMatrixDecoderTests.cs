@@ -184,13 +184,13 @@ namespace PulseDrive.Core.Tests
 
             assert(defaultSlot.Kind == F87ProWiredMatrixValueKind.Empty &&
                 defaultSlot.EmptyMeaning ==
-                    F87ProWiredMatrixEmptyMeaning.NoFunction &&
-                defaultSlot.IsFullyDecoded,
-                "default-layer zero remains a no-function mapping.");
+                    F87ProWiredMatrixEmptyMeaning.Unverified &&
+                !defaultSlot.IsFullyDecoded,
+                "KEY zero does not imply a proven firmware behavior.");
             assert(fn1Slot.EmptyMeaning ==
-                    F87ProWiredMatrixEmptyMeaning.InheritDefault &&
-                fn1Slot.Description == "沿用默认层映射",
-                "FN1 zero is explicitly decoded as inherit-default.");
+                    F87ProWiredMatrixEmptyMeaning.Unverified &&
+                !fn1Slot.IsFullyDecoded,
+                "FN1 zero is retained without claiming inheritance.");
             assert(fn2Slot.EmptyMeaning ==
                     F87ProWiredMatrixEmptyMeaning.Unverified &&
                 !fn2Slot.IsFullyDecoded &&

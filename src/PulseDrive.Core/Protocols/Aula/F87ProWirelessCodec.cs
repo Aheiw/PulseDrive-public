@@ -29,6 +29,71 @@ namespace PulseDrive.Core.Protocols.Aula
         private const int SnapshotFrameCount = 10;
         private const int SnapshotPayloadLength = 15;
 
+        public static byte[] CreateIdentityQuery()
+        {
+            return CreateOfficialReadQuery(0x05);
+        }
+
+        public static byte[] CreateReceiverStatusQuery()
+        {
+            return CreateOfficialReadQuery(0x07);
+        }
+
+        private static byte[] CreateOfficialReadQuery(byte command)
+        {
+            byte[] report = new byte[ReportLength];
+            report[0] = 0x13;
+            report[1] = command;
+            report[2] = 1;
+            report[19] = (byte)(0x14 + command);
+            return report;
+        }
+
+        public static bool TryParseIdentityReply(byte[] report, out byte[] fingerprint)
+        {
+            return TryParseOfficialReadReply(report, 0x05, 6, out fingerprint);
+        }
+
+        public static bool TryParseReceiverStatusReply(byte[] report, out byte status)
+        {
+            byte[] payload;
+            status = 0;
+            if (!TryParseOfficialReadReply(report, 0x07, 1, out payload)) return false;
+            status = payload[0];
+            return true;
+        }
+
+        public static bool TryParseConnectionNotification(byte[] report, out byte state)
+        {
+            state = 0;
+            // OemDrv 40BD4D/40BD53 tests command 0A and byte6 == 1.
+            // Its other notification fields are not interpreted here.
+            if (report == null || report.Length != ReportLength ||
+                report[0] != 0x13 || report[1] != 0x0A || !HasValidChecksum(report))
+                return false;
+            state = report[6];
+            return true;
+        }
+
+        private static bool TryParseOfficialReadReply(
+            byte[] report, byte command, int length, out byte[] payload)
+        {
+            payload = null;
+            if (report == null || report.Length != ReportLength ||
+                report[0] != 0x13 || report[1] != command ||
+                (report[2] & 0x7F) != 1 || report[3] != 0 ||
+                (report[4] & 0x0F) < length ||
+                (report[4] & 0x0F) > 14 || !HasValidChecksum(report))
+            {
+                return false;
+            }
+            // OemDrv 487127..48715D copies min(declared length, requested
+            // length, 14). Extra reply bytes are not part of the six-byte Psd.
+            payload = new byte[length];
+            Buffer.BlockCopy(report, 5, payload, 0, length);
+            return true;
+        }
+
         public static byte[] CreateBatteryQuery()
         {
             byte[] report = new byte[ReportLength];
