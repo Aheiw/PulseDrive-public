@@ -90,6 +90,10 @@ namespace PulseDrive.Core.Tests
                    snapshot.MainSettingsBlock == "015403520154" &&
                    snapshot.PerformanceSettingsBlock == "084D0154025303520451",
                 "capability snapshot keeps decoded and raw settings values");
+            assert(snapshot.MotionSyncRawCode == 1 && snapshot.CloseLedTimeRawCode == 2 &&
+                snapshot.LinearCorrectionRawCode == 3 && snapshot.RippleControlRawCode == 4 &&
+                snapshot.MainSettingsRawStatusCode == null,
+                "Snapshot exposes official raw performance fields without inventing a response status.");
 
             string json = DragonflyR1SeMouseCapabilitySnapshotCodec.Serialize(
                 endpoint,

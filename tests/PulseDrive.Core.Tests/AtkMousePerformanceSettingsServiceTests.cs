@@ -20,6 +20,51 @@ namespace PulseDrive.Core.Tests
 
             ReadsOnlyEvidencedBlocksAndPreservesUnknownBytes(assert);
             ReadsCapturedWirelessSettingsSample(assert);
+            PublicWritesAreBlockedBeforeHid(assert);
+            PreservesRawPerformanceFieldsAndStatus(assert);
+        }
+
+        private static void PreservesRawPerformanceFieldsAndStatus(Action<bool, string> assert)
+        {
+            FakeTransport transport = new FakeTransport { RawStatus = 0x7F };
+            DragonflyR1SeMouseSettings settings =
+                new DragonflyR1SeMouseSettingsService(transport, Path.GetTempPath())
+                    .ReadAsync(CreateEndpoint(), TimeSpan.FromSeconds(3), CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            assert(settings.MotionSyncRawCode == 10 && settings.CloseLedTimeRawCode == 11 &&
+                settings.LinearCorrectionRawCode == 12 && settings.RippleControlRawCode == 13,
+                "Official performance offsets remain raw codes without assumed units or boolean values.");
+            assert(settings.MainRawStatusCode == 0x7F && settings.PerformanceRawStatusCode == 0x7F,
+                "Settings observations preserve unknown commandStatus without calling it success.");
+            assert(transport.WriteCount == 0, "Raw performance observations send no write.");
+            byte[] invalidLength =
+            {
+                8, 8, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 58
+            };
+            byte[] ignored;
+            assert(!DragonflyR1SeMouseSettingsCodec.TryParseReadResponse(invalidLength, 0, 11, out ignored),
+                "Invalid EEPROM lengths reject before copying response data.");
+        }
+
+        private static void PublicWritesAreBlockedBeforeHid(Action<bool, string> assert)
+        {
+            FakeTransport transport = new FakeTransport();
+            DragonflyR1SeMouseSettings baseline;
+            DragonflyR1SeMouseSettingsCodec.TryCreateSettings(
+                transport.MainBlock, transport.PerformanceBlock, out baseline);
+            bool rejected = false;
+            try
+            {
+                new DragonflyR1SeMouseSettingsService(transport, Path.GetTempPath())
+                    .ApplyAsync(CreateEndpoint(), baseline, 500, 1, 8,
+                        TimeSpan.FromSeconds(3), CancellationToken.None).GetAwaiter().GetResult();
+            }
+            catch (InvalidOperationException)
+            {
+                rejected = true;
+            }
+            assert(rejected && transport.ReadAddresses.Count == 0 && transport.WriteCount == 0,
+                "Public ATK settings writes reject unverified paths before any HID call.");
         }
 
         private static void ReadsOnlyEvidencedBlocksAndPreservesUnknownBytes(
@@ -142,6 +187,7 @@ namespace PulseDrive.Core.Tests
             public readonly byte[] PerformanceBlock;
             public readonly List<int> ReadAddresses = new List<int>();
             public int WriteCount;
+            public byte RawStatus;
 
             public FakeTransport()
                 : this(
@@ -187,13 +233,21 @@ namespace PulseDrive.Core.Tests
                 ReadAddresses.Add(address);
                 if (address == DragonflyR1SeMouseSettingsCodec.MainAddress)
                 {
-                    return Task.FromResult(CreateResponse(address, MainBlock));
+                    return Task.FromResult(Response(address, MainBlock));
                 }
                 if (address == DragonflyR1SeMouseSettingsCodec.PerformanceAddress)
                 {
-                    return Task.FromResult(CreateResponse(address, PerformanceBlock));
+                    return Task.FromResult(Response(address, PerformanceBlock));
                 }
                 throw new InvalidDataException("Unexpected ATK test EEPROM address.");
+            }
+
+            private byte[] Response(int address, byte[] block)
+            {
+                byte[] response = CreateResponse(address, block);
+                response[2] = RawStatus;
+                response[16] = unchecked((byte)(response[16] - RawStatus));
+                return response;
             }
 
             public Task SendAsync(

@@ -79,19 +79,20 @@ namespace PulseDrive.Core.Devices.Atk
             CancellationToken cancellationToken)
         {
             ValidateEndpoint(endpoint);
+            if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException("timeout");
             Stopwatch elapsed = Stopwatch.StartNew();
             using (await DeviceTransactionGate.AcquireAsync(
                 endpoint,
                 timeout,
                 cancellationToken).ConfigureAwait(false))
             {
-                byte[] main = await ReadBlockAsync(
+                SettingsBlockObservation main = await ReadBlockObservationAsync(
                     endpoint,
                     DragonflyR1SeMouseSettingsCodec.MainAddress,
                     DragonflyR1SeMouseSettingsCodec.MainLength,
                     Remaining(timeout, elapsed),
                     cancellationToken).ConfigureAwait(false);
-                byte[] performance = await ReadBlockAsync(
+                SettingsBlockObservation performance = await ReadBlockObservationAsync(
                     endpoint,
                     DragonflyR1SeMouseSettingsCodec.PerformanceAddress,
                     DragonflyR1SeMouseSettingsCodec.PerformanceLength,
@@ -100,14 +101,15 @@ namespace PulseDrive.Core.Devices.Atk
 
                 DragonflyR1SeMouseSettings settings;
                 if (!DragonflyR1SeMouseSettingsCodec.TryCreateSettings(
-                    main,
-                    performance,
+                    main.Data,
+                    performance.Data,
                     out settings))
                 {
                     throw new InvalidDataException(
                         "The mouse settings blocks contain invalid checksums or unsupported values.");
                 }
-                return settings;
+                return new DragonflyR1SeMouseSettings(
+                    main.Data, performance.Data, main.RawStatus, performance.RawStatus);
             }
         }
 
@@ -135,7 +137,27 @@ namespace PulseDrive.Core.Devices.Atk
             }
         }
 
-        public async Task<MouseSettingsApplyResult> ApplyAsync(
+        public Task<MouseSettingsApplyResult> ApplyAsync(
+            HidEndpoint endpoint,
+            DragonflyR1SeMouseSettings baseline,
+            int reportRateHertz,
+            int dpiStage,
+            int debounceMilliseconds,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            ValidateEndpoint(endpoint);
+            if (!DragonflyR1SeConnectionClassifier.HasVerifiedSettingsWritePath(endpoint))
+            {
+                throw new InvalidOperationException(
+                    DragonflyR1SeConnectionClassifier.SettingsWriteBlockReason);
+            }
+            return ApplyCandidateAsync(
+                endpoint, baseline, reportRateHertz, dpiStage, debounceMilliseconds,
+                timeout, cancellationToken);
+        }
+
+        internal async Task<MouseSettingsApplyResult> ApplyCandidateAsync(
             HidEndpoint endpoint,
             DragonflyR1SeMouseSettings baseline,
             int reportRateHertz,
@@ -232,6 +254,8 @@ namespace PulseDrive.Core.Devices.Atk
                         "The device settings changed after they were read. Read them again before applying.");
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
+                Remaining(timeout, elapsed);
                 string backupPath = SaveBackup(
                     endpoint,
                     originalMain,
@@ -279,6 +303,7 @@ namespace PulseDrive.Core.Devices.Atk
                         catch
                         {
                             rollbackComplete = false;
+                            break;
                         }
                     }
 
@@ -368,6 +393,7 @@ namespace PulseDrive.Core.Devices.Atk
             Action writeStarting)
         {
             TimeSpan remaining = Remaining(timeout, elapsed);
+            cancellationToken.ThrowIfCancellationRequested();
             if (writeStarting != null)
             {
                 writeStarting();
@@ -398,6 +424,14 @@ namespace PulseDrive.Core.Devices.Atk
         }
 
         private async Task<byte[]> ReadBlockAsync(
+            HidEndpoint endpoint, int address, int length, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            SettingsBlockObservation observation = await ReadBlockObservationAsync(
+                endpoint, address, length, timeout, cancellationToken).ConfigureAwait(false);
+            return observation.Data;
+        }
+
+        private async Task<SettingsBlockObservation> ReadBlockObservationAsync(
             HidEndpoint endpoint,
             int address,
             int length,
@@ -415,16 +449,30 @@ namespace PulseDrive.Core.Devices.Atk
                 timeout,
                 cancellationToken).ConfigureAwait(false);
             byte[] data;
+            byte rawStatus;
             if (!DragonflyR1SeMouseSettingsCodec.TryParseReadResponse(
                 response,
                 address,
                 length,
-                out data))
+                out data,
+                out rawStatus))
             {
                 throw new InvalidDataException(
                     String.Format("Mouse settings block at address {0} failed validation.", address));
             }
-            return data;
+            return new SettingsBlockObservation(data, rawStatus);
+        }
+
+        private sealed class SettingsBlockObservation
+        {
+            internal SettingsBlockObservation(byte[] data, byte rawStatus)
+            {
+                Data = data;
+                RawStatus = rawStatus;
+            }
+
+            internal readonly byte[] Data;
+            internal readonly byte RawStatus;
         }
 
         private string SaveBackup(

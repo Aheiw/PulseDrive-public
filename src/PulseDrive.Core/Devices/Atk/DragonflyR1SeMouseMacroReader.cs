@@ -47,6 +47,17 @@ namespace PulseDrive.Core.Devices.Atk
                 timeout,
                 cancellationToken).ConfigureAwait(false))
             {
+                byte[] identityResponse = await _transport.ExchangeAsync(
+                    endpoint, DragonflyR1SeIdentityCodec.CreateReadRequest(),
+                    Remaining(timeout, elapsed), cancellationToken).ConfigureAwait(false);
+                DragonflyR1SeDeviceIdentity identity;
+                if (!DragonflyR1SeIdentityCodec.TryParseReadResponse(identityResponse, out identity) ||
+                    !DragonflyR1SeIdentityCodec.IsSupportedSettingsIdentity(identity))
+                {
+                    throw new InvalidDataException(
+                        "ATK macro reads require an official R1 SE or R1 SE+ identity.");
+                }
+
                 List<DragonflyR1SeMouseMacro> macros =
                     new List<DragonflyR1SeMouseMacro>(
                         DragonflyR1SeMouseMacroCodec.ReadableSlotCount);
@@ -107,6 +118,7 @@ namespace PulseDrive.Core.Devices.Atk
             Stopwatch elapsed,
             CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             byte[] response = await _transport.ExchangeAsync(
                 endpoint,
                 DragonflyR1SeMouseMacroCodec.CreateReadRequest(block),

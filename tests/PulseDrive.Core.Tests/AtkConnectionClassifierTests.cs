@@ -71,6 +71,10 @@ namespace PulseDrive.Core.Tests
                 DragonflyR1SeConnectionClassifier.Classify(null) ==
                     DragonflyR1SeEndpointRole.Unknown,
                 "ATK classifier treats a missing endpoint as unknown.");
+            assert(!DragonflyR1SeConnectionClassifier.HasVerifiedSettingsWritePath(mouse) &&
+                !DragonflyR1SeConnectionClassifier.HasVerifiedSettingsWritePath(dongle) &&
+                !DragonflyR1SeConnectionClassifier.HasVerifiedSettingsWritePath(featureOnly),
+                "Candidate ATK descriptors never establish a verified settings write path.");
         }
     }
 }

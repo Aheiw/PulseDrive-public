@@ -64,12 +64,12 @@ namespace PulseDrive.Core.Devices.Atk
                     "旧版查询和现有编解码器确认命令与字段边界；历史目标设备查询超时，状态映射仍待真机"),
                 Command(
                     0x06,
-                    "EEPROM 读取（七个宏 getter 槽）",
+                    "接收器配对结果查询",
                     "ATK HUB 官方静态代码",
                     "读取",
                     "17 字节 FF02 输入/输出，Report ID 0x08",
-                    "只读候选已实现",
-                    "官方 getter 只枚举槽位 0 至 6；PulseDrive 只读读取并保留原始动作，不解释、不写回"),
+                    "待型号协议",
+                    "官方 GetWirelessDonglePairResult=0x06；不是 EEPROM getter，当前不发送"),
                 Command(
                     0x07,
                     "EEPROM 写入（宏 setter / 设置块候选）",
@@ -80,12 +80,12 @@ namespace PulseDrive.Core.Devices.Atk
                     "官方存在 setter 路径；宏格式与绑定仍待协议。设置块和逐档 DPI 有独立候选编辑器，需目标设备验证"),
                 Command(
                     0x08,
-                    "主配置与逐档 DPI 区块读取",
+                    "EEPROM 读取（配置、DPI、按键与七个宏槽）",
                     "ATK 官方 UX/TX 静态字段 + 旧版设置报文候选",
                     "读取",
                     "17 字节 FF02 输入/输出，Report ID 0x08",
                     "候选读取待真机",
-                    "主块和 DPI 槽地址、官方查表映射已接入；FF02 接口映射与目标设备回包仍待真机"),
+                    "官方 GetEEPROM=0x08；主块、性能块、按键及七个宏 getter 均使用此命令，FF02 映射和目标回包仍待真机"),
                 Command(
                     0x0E,
                     "当前配置档索引读取",

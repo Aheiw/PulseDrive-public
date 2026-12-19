@@ -193,7 +193,25 @@ namespace PulseDrive.Core.Devices.Atk
             }
         }
 
-        public async Task<DragonflyR1SeMouseDpiApplyResult> ApplyAsync(
+        public Task<DragonflyR1SeMouseDpiApplyResult> ApplyAsync(
+            HidEndpoint endpoint,
+            DragonflyR1SeMouseDpiConfiguration baseline,
+            int stageCount,
+            IList<int> dpiValues,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            ValidateEndpoint(endpoint);
+            if (!DragonflyR1SeConnectionClassifier.HasVerifiedSettingsWritePath(endpoint))
+            {
+                throw new InvalidOperationException(
+                    DragonflyR1SeConnectionClassifier.SettingsWriteBlockReason);
+            }
+            return ApplyCandidateAsync(
+                endpoint, baseline, stageCount, dpiValues, timeout, cancellationToken);
+        }
+
+        internal async Task<DragonflyR1SeMouseDpiApplyResult> ApplyCandidateAsync(
             HidEndpoint endpoint,
             DragonflyR1SeMouseDpiConfiguration baseline,
             int stageCount,
@@ -297,6 +315,8 @@ namespace PulseDrive.Core.Devices.Atk
                         "The device DPI configuration changed after it was read. Read it again before applying.");
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
+                Remaining(timeout, elapsed);
                 string backupPath = SaveBackup(
                     endpoint,
                     identity,
@@ -308,13 +328,13 @@ namespace PulseDrive.Core.Devices.Atk
                 {
                     foreach (PendingWrite write in writes)
                     {
-                        attemptedWrites.Add(write);
                         await WriteAndVerifyBlockAsync(
                             endpoint,
                             write,
                             timeout,
                             elapsed,
-                            cancellationToken).ConfigureAwait(false);
+                            cancellationToken,
+                            delegate { attemptedWrites.Add(write); }).ConfigureAwait(false);
                     }
                 }
                 catch (Exception error)
@@ -340,11 +360,13 @@ namespace PulseDrive.Core.Devices.Atk
                                 rollback,
                                 RollbackTimeout,
                                 rollbackElapsed,
-                                CancellationToken.None).ConfigureAwait(false);
+                                CancellationToken.None,
+                                null).ConfigureAwait(false);
                         }
                         catch
                         {
                             rollbackComplete = false;
+                            break;
                         }
                     }
 
@@ -458,9 +480,15 @@ namespace PulseDrive.Core.Devices.Atk
             PendingWrite write,
             TimeSpan timeout,
             Stopwatch elapsed,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            Action writeStarting)
         {
             TimeSpan remaining = Remaining(timeout, elapsed);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (writeStarting != null)
+            {
+                writeStarting();
+            }
             byte[] response = await _transport.ExchangeAsync(
                 endpoint,
                 DragonflyR1SeMouseSettingsCodec.CreateWriteRequest(write.Address, write.Data),

@@ -1465,7 +1465,10 @@ namespace PulseDrive.App
                             : !mouseIdentityMatches
                                 ? "请先读取设备参数并确认 R1 SE 型号候选"
                                 : "读取七个宏槽的原始动作；默认仅显示，导出需在查看器中再次确认，不写入";
-            bool mouseSettingsEditable = mouseBaselineMatches && mouseIdentityMatches;
+            bool mouseWritePathVerified = mouseSettingsCandidates.Count == 1 &&
+                DragonflyR1SeConnectionClassifier.HasVerifiedSettingsWritePath(mouseSettingsCandidates[0]);
+            bool mouseSettingsEditable = mouseBaselineMatches && mouseIdentityMatches &&
+                mouseWritePathVerified;
             _mouseReportRate.IsEnabled = mouseSettingsEditable && !_busy;
             _mouseDpiStage.IsEnabled = mouseSettingsEditable && !_busy;
             _mouseDebounce.IsEnabled = mouseSettingsEditable && !_busy;
@@ -1475,7 +1478,9 @@ namespace PulseDrive.App
                 _mouseReportRate.SelectedIndex >= 0 &&
                 _mouseDpiStage.SelectedIndex >= 0 &&
                 _mouseDebounce.SelectedIndex >= 0;
-            _applyMouseSettingsButton.ToolTip = _mouseSettingsStale
+            _applyMouseSettingsButton.ToolTip = !mouseWritePathVerified
+                ? "当前鼠标接口、设备回读与恢复路径尚未确认，设备写入已关闭"
+                : _mouseSettingsStale
                 ? "设备参数已过期，请重新读取后再应用"
                 : mouseSettingsEditable
                     ? "写入前会复核设备参数，并在本地保存恢复备份"

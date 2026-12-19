@@ -61,6 +61,12 @@ namespace PulseDrive.Core.Devices.Atk
                 DebounceMilliseconds = settings.DebounceMilliseconds;
                 MainSettingsBlock = ToHex(settings.CopyMainBlock());
                 PerformanceSettingsBlock = ToHex(settings.CopyPerformanceBlock());
+                MotionSyncRawCode = settings.MotionSyncRawCode;
+                CloseLedTimeRawCode = settings.CloseLedTimeRawCode;
+                LinearCorrectionRawCode = settings.LinearCorrectionRawCode;
+                RippleControlRawCode = settings.RippleControlRawCode;
+                MainSettingsRawStatusCode = settings.MainRawStatusCode;
+                PerformanceSettingsRawStatusCode = settings.PerformanceRawStatusCode;
             }
         }
 
@@ -138,6 +144,19 @@ namespace PulseDrive.Core.Devices.Atk
 
         [DataMember(Order = 25)]
         public byte? CurrentConfigRawStatusCode { get; private set; }
+
+        [DataMember(Order = 26)]
+        public byte? MotionSyncRawCode { get; private set; }
+        [DataMember(Order = 27)]
+        public byte? CloseLedTimeRawCode { get; private set; }
+        [DataMember(Order = 28)]
+        public byte? LinearCorrectionRawCode { get; private set; }
+        [DataMember(Order = 29)]
+        public byte? RippleControlRawCode { get; private set; }
+        [DataMember(Order = 30)]
+        public byte? MainSettingsRawStatusCode { get; private set; }
+        [DataMember(Order = 31)]
+        public byte? PerformanceSettingsRawStatusCode { get; private set; }
 
         private static string ToHex(byte[] bytes)
         {

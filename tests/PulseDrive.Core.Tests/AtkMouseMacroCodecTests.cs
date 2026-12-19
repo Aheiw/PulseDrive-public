@@ -74,8 +74,14 @@ namespace PulseDrive.Core.Tests
             DragonflyR1SeMouseMacroReadBlock block =
                 DragonflyR1SeMouseMacroCodec.CreateReadPlan(1, 2)[1];
             byte[] request = DragonflyR1SeMouseMacroCodec.CreateReadRequest(block);
-            assert(request.Length == 17 && request[0] == 0x08 && request[1] == 0x06,
-                "ATK macro EEPROM reads use report ID 08 and command 06.");
+            // Official bundle B52C43DA...CADC902E, lp.GetEEPROM=08 and
+            // getMouseMacroList at UTF-16 offsets 1209475..1215656; see the dated evidence report.
+            byte[] officialRequest =
+            {
+                0x08, 0x08, 0, 0x04, 0xA0, 0x0A, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x97
+            };
+            assert(BitConverter.ToString(request) == BitConverter.ToString(officialRequest),
+                "ATK macro read matches the fixed official 08/GetEEPROM envelope.");
             assert(request[3] == 0x04 && request[4] == 0xA0 && request[5] == 10,
                 "ATK macro read frames encode the official address and valid length.");
             assert(HasChecksum(request),
@@ -109,6 +115,14 @@ namespace PulseDrive.Core.Tests
                 out data),
                 "ATK macro read parser rejects a write-command response.");
 
+            byte[] pairingResponse = (byte[])response.Clone();
+            pairingResponse[1] = 0x06;
+            SetChecksum(pairingResponse);
+            assert(!DragonflyR1SeMouseMacroCodec.TryParseReadResponse(
+                pairingResponse,
+                block,
+                out data),
+                "ATK macro read parser rejects command 06 pairing-status responses.");
             byte[] wrongLength = (byte[])response.Clone();
             wrongLength[5]--;
             SetChecksum(wrongLength);

@@ -214,7 +214,7 @@ namespace PulseDrive.App
 
             _status = new TextBlock
             {
-                Text = "读取完成 · 写入前会复核设备数据并保存本地备份",
+                Text = "读取完成 · 当前接口与恢复路径尚未确认，设备写入已关闭",
                 Foreground = MutedBrush,
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
@@ -236,7 +236,8 @@ namespace PulseDrive.App
                 Foreground = AccentBrush,
                 BorderBrush = PanelBorderBrush,
                 BorderThickness = new Thickness(1),
-                ToolTip = "写入前保存备份，随后逐块读回验证"
+                IsEnabled = DragonflyR1SeConnectionClassifier.HasVerifiedSettingsWritePath(endpoint),
+                ToolTip = "当前鼠标接口、设备回读与恢复路径尚未确认"
             };
             _applyButton.Click += async delegate { await ApplyAsync(); };
             actions.Children.Add(_applyButton);
@@ -383,7 +384,8 @@ namespace PulseDrive.App
             finally
             {
                 _applying = false;
-                _applyButton.IsEnabled = !_baselineStale;
+                _applyButton.IsEnabled = !_baselineStale &&
+                    DragonflyR1SeConnectionClassifier.HasVerifiedSettingsWritePath(_endpoint);
                 _closeButton.IsEnabled = true;
                 _stageCount.IsEnabled = !_baselineStale;
                 for (int stage = 0; stage < _dpiInputs.Count; stage++)

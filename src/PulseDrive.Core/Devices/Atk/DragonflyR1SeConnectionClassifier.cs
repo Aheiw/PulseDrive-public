@@ -46,6 +46,22 @@ namespace PulseDrive.Core.Devices.Atk
             return IsCandidateEndpoint(endpoint, DongleProductId);
         }
 
+        public static bool HasVerifiedSettingsWritePath(HidEndpoint endpoint)
+        {
+            // FF02 descriptors and matching CID/MID do not establish the official
+            // FF04 WebHID collection mapping or a target-tested recovery path.
+            return false;
+        }
+
+        public static string SettingsWriteBlockReason
+        {
+            get
+            {
+                return "ATK settings writes remain blocked until the official report path, " +
+                    "target readback, and recoverable backup have been verified.";
+            }
+        }
+
         private static bool IsCandidateEndpoint(
             HidEndpoint endpoint,
             ushort productId)

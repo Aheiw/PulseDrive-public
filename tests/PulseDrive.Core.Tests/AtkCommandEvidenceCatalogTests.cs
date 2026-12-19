@@ -17,8 +17,9 @@ namespace PulseDrive.Core.Tests
                 commands[0].Status == "候选读取待真机",
                 "ATK command catalog keeps battery as a candidate read.");
             assert(commands[1].Command == 0x06 &&
-                commands[1].Status == "只读候选已实现",
-                "ATK command catalog records the seven-slot EEPROM getter.");
+                commands[1].Status == "待型号协议" &&
+                commands[1].Evidence.IndexOf("GetWirelessDonglePairResult", StringComparison.Ordinal) >= 0,
+                "ATK command catalog identifies 06 as pairing status, not EEPROM.");
             assert(commands[3].Command == 0x08 &&
                 commands[3].Status == "候选读取待真机",
                 "ATK command catalog records the candidate configuration and DPI EEPROM read.");

@@ -22,6 +22,12 @@ namespace PulseDrive.Core.Tests
         {
             try
             {
+                if (Environment.CommandLine.IndexOf("--test-atk", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    RunAtkTests();
+                    Console.WriteLine("PASS: {0} ATK offline assertions", _assertions);
+                    return 0;
+                }
                 if (Environment.CommandLine.IndexOf(
                     "--test-f87-wired-keyboard",
                     StringComparison.OrdinalIgnoreCase) >= 0)
@@ -111,6 +117,10 @@ namespace PulseDrive.Core.Tests
                 {
                     return ReadAtkMacrosOnce();
                 }
+                if (Environment.CommandLine.IndexOf("--read-atk-buttons", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return ReadAtkButtonsOnce();
+                }
                 if (Environment.CommandLine.IndexOf("--read-f87-settings", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     return ReadF87SettingsOnce();
@@ -126,6 +136,7 @@ namespace PulseDrive.Core.Tests
                 AtkDeviceInfoTests.Run(True);
                 AtkConnectionClassifierTests.Run(True);
                 AtkMouseMacroCodecTests.Run(True);
+                AtkMouseButtonTests.Run(True);
                 AtkMouseMacroReaderTests.Run(True);
                 AtkMouseMacroSnapshotTests.Run(True);
                 AtkMouseCapabilitySnapshotTests.Run(True);
@@ -196,6 +207,33 @@ namespace PulseDrive.Core.Tests
                 Console.Error.WriteLine(error);
                 return 1;
             }
+        }
+
+        private static void RunAtkTests()
+        {
+            AtkDeviceInfoTests.Run(True);
+            AtkConnectionClassifierTests.Run(True);
+            AtkMouseMacroCodecTests.Run(True);
+            AtkMouseButtonTests.Run(True);
+            AtkMouseMacroReaderTests.Run(True);
+            AtkMouseMacroSnapshotTests.Run(True);
+            AtkMouseCapabilitySnapshotTests.Run(True);
+            AtkMouseDpiCodecTests.Run(True);
+            AtkMouseDpiSettingsServiceTests.Run(True);
+            AtkMousePerformanceSettingsServiceTests.Run(True);
+            AtkOfficialFeatureCatalogTests.Run(True);
+            AtkCommandEvidenceCatalogTests.Run(True);
+            AtkMouseSettingsCodecRejectsUnverifiedFrames();
+            AtkMouseBatteryReplyIsValidatedAndReadOnce();
+            AtkMouseIdentityRequestAndReplyAreValidated();
+            AtkMouseIdentityReaderUsesObservedEndpoint();
+            AtkMouseSettingsApplyPreservesUneditedBytesAndBacksUpFirst();
+            AtkMouseSettingsRejectsUnknownAndAcceptsPlusIdentities();
+            AtkMouseSettingsRejectsStaleBaseline();
+            AtkMouseSettingsRollsBackAmbiguousWrites();
+            AtkMouseSettingsReportsIncompleteRollback();
+            AtkMouseSettingsUsesOneTransactionDeadline();
+            AtkMouseSettingsDoesNotRollbackAnUnsentWrite();
         }
 
         private static void EnumerateTargetHardware()
@@ -622,6 +660,47 @@ namespace PulseDrive.Core.Tests
             {
                 Console.Error.WriteLine(
                     "Macro read returned no complete validated snapshot: {0}. No retry or write was sent.",
+                    error.GetType().Name);
+                return 3;
+            }
+        }
+
+        private static int ReadAtkButtonsOnce()
+        {
+            WindowsHidTransport transport = new WindowsHidTransport();
+            IList<HidEndpoint> endpoints = transport.EnumerateAsync(CancellationToken.None)
+                .GetAwaiter().GetResult();
+            List<HidEndpoint> candidates = new List<HidEndpoint>();
+            foreach (HidEndpoint endpoint in endpoints)
+            {
+                if (DragonflyR1SeConnectionClassifier.IsMouseControlEndpoint(endpoint))
+                    candidates.Add(endpoint);
+            }
+            if (candidates.Count != 1)
+            {
+                Console.Error.WriteLine(
+                    "Button read skipped: expected exactly one F58F candidate, found {0}. No HID request sent.",
+                    candidates.Count);
+                return 2;
+            }
+            try
+            {
+                DragonflyR1SeMouseButtonSnapshot snapshot = new DragonflyR1SeMouseButtonReader(transport)
+                    .ReadAsync(candidates[0], TimeSpan.FromSeconds(5), CancellationToken.None)
+                    .GetAwaiter().GetResult();
+                Console.WriteLine(
+                    "Read-only ATK button records={0}; CID={1:X2}, MID={2:X2}; endpoint={3}. No write or export.",
+                    snapshot.Records.Count, snapshot.Identity.Cid, snapshot.Identity.Mid,
+                    candidates[0].DescriptorIdentity);
+                for (int index = 0; index < snapshot.RawStatusCodes.Count; index++)
+                    Console.WriteLine("Block 0x{0:X2} raw-status=0x{1:X2}",
+                        DragonflyR1SeMouseButtonCodec.ReadAddresses[index], snapshot.RawStatusCodes[index]);
+                return 0;
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(
+                    "Button read returned no validated response: {0}. No retry or write was sent.",
                     error.GetType().Name);
                 return 3;
             }
@@ -1986,7 +2065,7 @@ namespace PulseDrive.Core.Tests
                 Equal(2, transport.ExchangeCount,
                     "rejected mixed-feature endpoint sends no command");
 
-                MouseSettingsApplyResult unchanged = service.ApplyAsync(
+                MouseSettingsApplyResult unchanged = service.ApplyCandidateAsync(
                     endpoint,
                     baseline,
                     baseline.ReportRateHertz,
@@ -1999,7 +2078,7 @@ namespace PulseDrive.Core.Tests
                 Equal(0, transport.WriteCount, "no-op mouse settings send no writes");
                 Equal(2, transport.ExchangeCount, "no-op mouse settings do not issue extra reads");
 
-                MouseSettingsApplyResult result = service.ApplyAsync(
+                MouseSettingsApplyResult result = service.ApplyCandidateAsync(
                     endpoint,
                     baseline,
                     500,
@@ -2130,7 +2209,7 @@ namespace PulseDrive.Core.Tests
                     CancellationToken.None).GetAwaiter().GetResult();
                 transport.IdentityMid = 0x1F;
 
-                MouseSettingsApplyResult result = service.ApplyAsync(
+                MouseSettingsApplyResult result = service.ApplyCandidateAsync(
                     endpoint,
                     baseline,
                     500,
@@ -2184,7 +2263,7 @@ namespace PulseDrive.Core.Tests
                     Throws<TimeoutException>(
                         delegate
                         {
-                            service.ApplyAsync(
+                            service.ApplyCandidateAsync(
                                 endpoint,
                                 baseline,
                                 500,
@@ -2200,7 +2279,7 @@ namespace PulseDrive.Core.Tests
                     Throws<InvalidDataException>(
                         delegate
                         {
-                            service.ApplyAsync(
+                            service.ApplyCandidateAsync(
                                 endpoint,
                                 baseline,
                                 500,
@@ -2216,7 +2295,7 @@ namespace PulseDrive.Core.Tests
                     Throws<InvalidOperationException>(
                         delegate
                         {
-                            service.ApplyAsync(
+                            service.ApplyCandidateAsync(
                                 endpoint,
                                 baseline,
                                 500,
@@ -2309,7 +2388,7 @@ namespace PulseDrive.Core.Tests
                 Throws<InvalidOperationException>(
                     delegate
                     {
-                        service.ApplyAsync(
+                        service.ApplyCandidateAsync(
                             endpoint,
                             baseline,
                             500,
@@ -2352,7 +2431,7 @@ namespace PulseDrive.Core.Tests
                 MouseSettingsApplyException failure = null;
                 try
                 {
-                    service.ApplyAsync(
+                    service.ApplyCandidateAsync(
                         endpoint,
                         baseline,
                         500,
@@ -2402,7 +2481,7 @@ namespace PulseDrive.Core.Tests
                 MouseSettingsApplyException failure = null;
                 try
                 {
-                    service.ApplyAsync(
+                    service.ApplyCandidateAsync(
                         endpoint,
                         baseline,
                         500,
@@ -2451,7 +2530,7 @@ namespace PulseDrive.Core.Tests
                 MouseSettingsApplyException failure = null;
                 try
                 {
-                    service.ApplyAsync(
+                    service.ApplyCandidateAsync(
                         endpoint,
                         baseline,
                         500,
@@ -2510,7 +2589,7 @@ namespace PulseDrive.Core.Tests
                 TimeoutException timeout = null;
                 try
                 {
-                    service.ApplyAsync(
+                    service.ApplyCandidateAsync(
                         endpoint,
                         baseline,
                         500,

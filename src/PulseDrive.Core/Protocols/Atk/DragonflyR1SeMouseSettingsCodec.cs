@@ -8,7 +8,9 @@ namespace PulseDrive.Core.Protocols.Atk
         private readonly byte[] _mainBlock;
         private readonly byte[] _performanceBlock;
 
-        internal DragonflyR1SeMouseSettings(byte[] mainBlock, byte[] performanceBlock)
+        internal DragonflyR1SeMouseSettings(
+            byte[] mainBlock, byte[] performanceBlock,
+            byte? mainRawStatusCode = null, byte? performanceRawStatusCode = null)
         {
             _mainBlock = (byte[])mainBlock.Clone();
             _performanceBlock = (byte[])performanceBlock.Clone();
@@ -16,12 +18,20 @@ namespace PulseDrive.Core.Protocols.Atk
             DpiStageCount = mainBlock[2];
             CurrentDpiStage = mainBlock[4] + 1;
             DebounceMilliseconds = performanceBlock[0];
+            MainRawStatusCode = mainRawStatusCode;
+            PerformanceRawStatusCode = performanceRawStatusCode;
         }
 
         public int ReportRateHertz { get; private set; }
         public int DpiStageCount { get; private set; }
         public int CurrentDpiStage { get; private set; }
         public int DebounceMilliseconds { get; private set; }
+        public byte MotionSyncRawCode { get { return _performanceBlock[2]; } }
+        public byte CloseLedTimeRawCode { get { return _performanceBlock[4]; } }
+        public byte LinearCorrectionRawCode { get { return _performanceBlock[6]; } }
+        public byte RippleControlRawCode { get { return _performanceBlock[8]; } }
+        public byte? MainRawStatusCode { get; private set; }
+        public byte? PerformanceRawStatusCode { get; private set; }
         public byte[] CopyMainBlock()
         {
             return (byte[])_mainBlock.Clone();
@@ -79,7 +89,16 @@ namespace PulseDrive.Core.Protocols.Atk
             int expectedLength,
             out byte[] data)
         {
+            byte ignored;
+            return TryParseReadResponse(report, expectedAddress, expectedLength, out data, out ignored);
+        }
+
+        public static bool TryParseReadResponse(
+            byte[] report, int expectedAddress, int expectedLength,
+            out byte[] data, out byte rawStatus)
+        {
             data = null;
+            rawStatus = 0;
             byte[] payload;
             if (!TryValidateResponse(
                 report,
@@ -96,6 +115,7 @@ namespace PulseDrive.Core.Protocols.Atk
             }
 
             data = payload;
+            rawStatus = report[2];
             return true;
         }
 
@@ -131,7 +151,8 @@ namespace PulseDrive.Core.Protocols.Atk
             int expectedLength)
         {
             byte[] ignored;
-            return TryValidateResponse(
+            return report != null && report.Length == ReportLength && report[2] == 0 &&
+                TryValidateResponse(
                 report,
                 WriteCommand,
                 expectedAddress,
@@ -276,11 +297,12 @@ namespace PulseDrive.Core.Protocols.Atk
             out byte[] payload)
         {
             payload = null;
-            if (report == null ||
+            if (expectedAddress < 0 || expectedAddress > UInt16.MaxValue ||
+                expectedLength < 1 || expectedLength > 10 ||
+                report == null ||
                 report.Length != ReportLength ||
                 report[0] != Marker ||
                 report[1] != command ||
-                report[2] != 0 ||
                 report[3] != (byte)(expectedAddress >> 8) ||
                 report[4] != (byte)expectedAddress ||
                 report[5] != expectedLength)

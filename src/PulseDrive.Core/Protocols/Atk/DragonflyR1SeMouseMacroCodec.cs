@@ -70,7 +70,7 @@ namespace PulseDrive.Core.Protocols.Atk
     {
         public const int ReportLength = 17;
         public const byte ReportId = 0x08;
-        public const byte GetEepromCommand = 0x06;
+        public const byte GetEepromCommand = 0x08;
         public const int ReadableSlotCount = 7;
         public const int MaximumActionCount = 0x46;
         public const int ActionLength = 5;

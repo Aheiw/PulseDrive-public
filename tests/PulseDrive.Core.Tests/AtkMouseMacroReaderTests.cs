@@ -24,6 +24,7 @@ namespace PulseDrive.Core.Tests
             ReaderRejectsUnsupportedEndpointsWithoutIo(assert);
             ReaderRejectsDongleEndpointWithoutIo(assert);
             ReaderStopsAfterAnInvalidResponseWithoutRetry(assert);
+            ReaderRejectsUnknownIdentity(assert);
         }
 
         private static void ReaderReadsAllOfficialGetterSlotsOnce(Action<bool, string> assert)
@@ -44,11 +45,12 @@ namespace PulseDrive.Core.Tests
 
             assert(macros.Count == 7,
                 "ATK macro reader returns only the seven slots exposed by the official getter.");
-            assert(transport.Requests.Count == 7,
-                "ATK macro reader reads empty slots with one count request each.");
-            assert(transport.Requests[0][1] == DragonflyR1SeMouseMacroCodec.GetEepromCommand &&
-                   transport.Requests[6][1] == DragonflyR1SeMouseMacroCodec.GetEepromCommand,
-                "ATK macro reader sends only EEPROM read commands.");
+            assert(transport.Requests.Count == 8,
+                "ATK macro reader checks identity then reads empty slots once each.");
+            assert(transport.Requests[0][1] == 0x10 &&
+                   transport.Requests[1][1] == DragonflyR1SeMouseMacroCodec.GetEepromCommand &&
+                   transport.Requests[7][1] == DragonflyR1SeMouseMacroCodec.GetEepromCommand,
+                "ATK macro reader sends identity and EEPROM read commands.");
             for (int slot = 0; slot < macros.Count; slot++)
             {
                 assert(macros[slot].SlotIndex == slot && macros[slot].ActionCount == 0,
@@ -87,9 +89,9 @@ namespace PulseDrive.Core.Tests
                    macros[0].Actions[0].Value1 == 0x12 &&
                    macros[0].Actions[0].Delay == 5,
                 "ATK macro reader decodes one record and discards the padded second record.");
-            assert(transport.Requests.Count == 8 &&
-                   transport.Requests[1][3] == 0x03 &&
-                   transport.Requests[1][4] == 0x20,
+            assert(transport.Requests.Count == 9 &&
+                   transport.Requests[2][3] == 0x03 &&
+                   transport.Requests[2][4] == 0x20,
                 "ATK macro reader fetches action data from slot offset 0x20.");
         }
 
@@ -120,7 +122,7 @@ namespace PulseDrive.Core.Tests
                     .GetAwaiter()
                     .GetResult();
 
-            int requestIndex = 0;
+            int requestIndex = 1;
             for (int slot = 0; slot < actionCounts.Length; slot++)
             {
                 DragonflyR1SeMouseMacro macro = macros[slot];
@@ -269,8 +271,26 @@ namespace PulseDrive.Core.Tests
                 rejected = true;
             }
 
-            assert(rejected && transport.Requests.Count == 1,
+            assert(rejected && transport.Requests.Count == 2,
                 "ATK macro reader stops at the first invalid response and does not retry.");
+        }
+
+        private static void ReaderRejectsUnknownIdentity(Action<bool, string> assert)
+        {
+            FakeTransport transport = new FakeTransport { UnknownIdentity = true };
+            bool rejected = false;
+            try
+            {
+                new DragonflyR1SeMouseMacroReader(transport).ReadAsync(
+                    CreateEndpoint(), TimeSpan.FromSeconds(2), CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            }
+            catch (InvalidDataException)
+            {
+                rejected = true;
+            }
+            assert(rejected && transport.Requests.Count == 1,
+                "An unknown ATK identity stops before any macro EEPROM read.");
         }
 
         private static HidEndpoint CreateEndpoint()
@@ -316,6 +336,7 @@ namespace PulseDrive.Core.Tests
         {
             private readonly Queue<byte[]> _responses = new Queue<byte[]>();
             public readonly List<byte[]> Requests = new List<byte[]>();
+            internal bool UnknownIdentity;
 
             public void Enqueue(byte[] response)
             {
@@ -335,6 +356,16 @@ namespace PulseDrive.Core.Tests
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 Requests.Add((byte[])request.Clone());
+                if (request[1] == 0x10)
+                {
+                    byte[] identity = { 8, 0x10, 0, 0, 0, 0, 2, 0x1D, 0, 0, 0, 0, 0, 0, 0, 0, 0x1E };
+                    if (UnknownIdentity)
+                    {
+                        identity[6] = 0xFF;
+                        SetChecksum(identity);
+                    }
+                    return Task.FromResult(identity);
+                }
                 if (_responses.Count == 0)
                 {
                     throw new InvalidOperationException("No macro response was queued.");

@@ -26,6 +26,90 @@ namespace PulseDrive.Core.Tests
             ReadRejectsUnknownIdentity(assert);
             ApplyRejectsChangedIdentity(assert);
             ApplyRollsBackAmbiguousWrites(assert);
+            PublicWritesAreBlockedBeforeHid(assert);
+            ApplyDoesNotRollbackUnsentWrites(assert);
+            ApplyStopsAfterRollbackFailure(assert);
+        }
+
+        private static void ApplyDoesNotRollbackUnsentWrites(Action<bool, string> assert)
+        {
+            foreach (bool cancel in new[] { false, true })
+            {
+                string directory = CreateTemporaryDirectory();
+                try
+                {
+                    using (CancellationTokenSource cancellation = new CancellationTokenSource())
+                    {
+                        FakeTransport transport = new FakeTransport(directory, 0x1D);
+                        DragonflyR1SeMouseDpiSettingsService service =
+                            new DragonflyR1SeMouseDpiSettingsService(transport, directory);
+                        DragonflyR1SeMouseDpiConfiguration baseline = service.ReadAsync(
+                            CreateEndpoint(), TimeSpan.FromSeconds(3), CancellationToken.None)
+                            .GetAwaiter().GetResult();
+                        transport.AfterFinalRead = cancel
+                            ? (Action)delegate { cancellation.Cancel(); }
+                            : delegate { Thread.Sleep(150); };
+                        bool stopped = false;
+                        try
+                        {
+                            service.ApplyCandidateAsync(CreateEndpoint(), baseline, 3,
+                                new[] { 800, 800, 1200 },
+                                cancel ? TimeSpan.FromSeconds(3) : TimeSpan.FromMilliseconds(100),
+                                cancellation.Token)
+                                .GetAwaiter().GetResult();
+                        }
+                        catch (OperationCanceledException) { stopped = cancel; }
+                        catch (TimeoutException) { stopped = !cancel; }
+                        assert(stopped && transport.WriteCount == 0,
+                            "Canceled or expired DPI validation never rolls back an unsent write.");
+                        assert(Directory.GetFiles(directory).Length == 0,
+                            "A transaction stopped after validation creates no unnecessary recovery backup.");
+                    }
+                }
+                finally { DeleteTemporaryDirectory(directory); }
+            }
+        }
+
+        private static void ApplyStopsAfterRollbackFailure(Action<bool, string> assert)
+        {
+            string directory = CreateTemporaryDirectory();
+            try
+            {
+                FakeTransport transport = new FakeTransport(directory, 0x1D);
+                DragonflyR1SeMouseDpiSettingsService service =
+                    new DragonflyR1SeMouseDpiSettingsService(transport, directory);
+                DragonflyR1SeMouseDpiConfiguration baseline = service.ReadAsync(
+                    CreateEndpoint(), TimeSpan.FromSeconds(3), CancellationToken.None)
+                    .GetAwaiter().GetResult();
+                transport.CorruptWriteAddressOnce = 0;
+                transport.CorruptRollback = true;
+                DragonflyR1SeMouseDpiApplyException failure = null;
+                try
+                {
+                    service.ApplyCandidateAsync(CreateEndpoint(), baseline, 4,
+                        new[] { 1000, 800, 1200, 1600 }, TimeSpan.FromSeconds(3), CancellationToken.None)
+                        .GetAwaiter().GetResult();
+                }
+                catch (DragonflyR1SeMouseDpiApplyException error) { failure = error; }
+                assert(failure != null && !failure.RollbackComplete && transport.WriteCount == 4,
+                    "A failed DPI rollback stops before attempting earlier blocks.");
+                assert(failure != null && File.Exists(failure.BackupPath),
+                    "A failed rollback retains its original recovery data.");
+            }
+            finally { DeleteTemporaryDirectory(directory); }
+        }
+
+        private static void PublicWritesAreBlockedBeforeHid(Action<bool, string> assert)
+        {
+            FakeTransport transport = new FakeTransport(Path.GetTempPath(), 0x1D);
+            Throws<InvalidOperationException>(delegate
+            {
+                new DragonflyR1SeMouseDpiSettingsService(transport, Path.GetTempPath())
+                    .ApplyAsync(CreateEndpoint(), null, 1, new[] { 800 },
+                        TimeSpan.FromSeconds(3), CancellationToken.None).GetAwaiter().GetResult();
+            }, assert, "Public ATK DPI writes reject the unverified hardware path.");
+            assert(transport.ExchangeCount == 0,
+                "A blocked ATK DPI apply does not query identity, backup, or EEPROM.");
         }
 
         private static void ReadReturnsIdentityAndEightDpiStages(Action<bool, string> assert)
@@ -77,7 +161,7 @@ namespace PulseDrive.Core.Tests
                     TimeSpan.FromSeconds(5),
                     CancellationToken.None).GetAwaiter().GetResult();
 
-                DragonflyR1SeMouseDpiApplyResult result = service.ApplyAsync(
+                DragonflyR1SeMouseDpiApplyResult result = service.ApplyCandidateAsync(
                     endpoint,
                     baseline,
                     4,
@@ -203,7 +287,7 @@ namespace PulseDrive.Core.Tests
                 Throws<InvalidOperationException>(
                     delegate
                     {
-                        service.ApplyAsync(
+                        service.ApplyCandidateAsync(
                             endpoint,
                             baseline,
                             3,
@@ -274,7 +358,7 @@ namespace PulseDrive.Core.Tests
                 Throws<InvalidOperationException>(
                     delegate
                     {
-                        service.ApplyAsync(
+                        service.ApplyCandidateAsync(
                             endpoint,
                             baseline,
                             3,
@@ -315,7 +399,7 @@ namespace PulseDrive.Core.Tests
                 DragonflyR1SeMouseDpiApplyException failure = null;
                 try
                 {
-                    service.ApplyAsync(
+                    service.ApplyCandidateAsync(
                         endpoint,
                         baseline,
                         4,
@@ -461,6 +545,8 @@ namespace PulseDrive.Core.Tests
             public int ReadbackCount;
             public bool BackupExistedBeforeFirstWrite;
             public int? CorruptWriteAddressOnce;
+            internal bool CorruptRollback;
+            internal Action AfterFinalRead;
 
             public Task<IList<HidEndpoint>> EnumerateAsync(CancellationToken cancellationToken)
             {
@@ -524,6 +610,12 @@ namespace PulseDrive.Core.Tests
                     {
                         ReadbackCount++;
                     }
+                    if (address == 36 && AfterFinalRead != null)
+                    {
+                        Action action = AfterFinalRead;
+                        AfterFinalRead = null;
+                        action();
+                    }
                     return Task.FromResult(CreateResponse(0x08, address, block));
                 }
                 if (command != 0x07)
@@ -546,7 +638,8 @@ namespace PulseDrive.Core.Tests
                 WriteCount++;
                 SetBlock(address, data);
                 byte[] response = CreateResponse(0x07, address, data);
-                if (CorruptWriteAddressOnce == address && !_corruptWriteUsed)
+                if ((_corruptWriteUsed && CorruptRollback) ||
+                    (CorruptWriteAddressOnce == address && !_corruptWriteUsed))
                 {
                     _corruptWriteUsed = true;
                     response[16] ^= 0x01;
