@@ -25,6 +25,83 @@ namespace PulseDrive.Core.Tests
             ReaderRejectsDongleEndpointWithoutIo(assert);
             ReaderStopsAfterAnInvalidResponseWithoutRetry(assert);
             ReaderRejectsUnknownIdentity(assert);
+            SnapshotRetainsExactlyObservedFrames(assert);
+            ReaderHonorsFinalCancellationAndDeadline(assert);
+        }
+
+        private static void SnapshotRetainsExactlyObservedFrames(Action<bool, string> assert)
+        {
+            FakeTransport transport = new FakeTransport();
+            byte[] header = CreateResponse(
+                DragonflyR1SeMouseMacroCodec.CreateReadPlan(0, 0)[0], new byte[] { 1 });
+            header[2] = 0x7F;
+            header[7] = 0xAA;
+            SetChecksum(header);
+            transport.Enqueue(header);
+            // Count 1 + event 81 06 00 01 02 + checksum CA = 55 mod 256.
+            byte[] actions = { 0x81, 6, 0, 1, 2, 0xCA, 0xAA, 0xBB, 0xCC, 0xDD };
+            transport.Enqueue(CreateResponse(DragonflyR1SeMouseMacroCodec.CreateReadPlan(0, 1)[1], actions));
+            for (int slot = 1; slot < 7; slot++)
+                transport.Enqueue(CreateResponse(
+                    DragonflyR1SeMouseMacroCodec.CreateReadPlan(slot, 0)[0], new byte[] { 0 }));
+            DragonflyR1SeMouseMacroObservation result = new DragonflyR1SeMouseMacroReader(transport)
+                .ReadObservationAsync(CreateEndpoint(), TimeSpan.FromSeconds(3), CancellationToken.None)
+                .GetAwaiter().GetResult();
+            assert(result.Identity.Mid == 0x1D && result.Macros.Count == 7 && result.Blocks.Count == 8 &&
+                transport.Requests.Count == 9, "Macro snapshots retain identity without expanding the official read plan.");
+            assert(result.Blocks[0].RawStatusCode == 0x7F && result.Blocks[0].Address == 0x31F &&
+                result.Blocks[0].Length == 1 && result.Blocks[0].CopyRawReport()[7] == 0xAA &&
+                result.Blocks[1].CopyRawReport()[15] == 0xDD,
+                "Raw statuses, unused report bytes, odd-count checksum and padding remain exact observations.");
+            byte[] copy = result.Blocks[0].CopyRawReport();
+            copy[7] = 0;
+            assert(result.Blocks[0].CopyRawReport()[7] == 0xAA &&
+                result.Macros[0].DataChecksumValid == true && result.Macros[1].DataChecksumValid == null,
+                "Observed checksums distinguish verified data from unavailable bytes and keep immutable frames.");
+            DragonflyR1SeMouseMacroSnapshot snapshot = DragonflyR1SeMouseMacroSnapshotCodec.Create(
+                result, CreateEndpoint(), DateTimeOffset.UtcNow);
+            assert(snapshot.Mid == result.Identity.Mid && snapshot.ObservedBlocks.Count == 8 &&
+                snapshot.ObservedBlocks[0].RawReport == BitConverter.ToString(header).Replace("-", "") &&
+                snapshot.ObservedBlocks[0].RawStatusCode == 0x7F &&
+                snapshot.Slots[0].DataChecksumValid == true && snapshot.Slots[1].DataChecksumValid == null,
+                "Evidence export takes identity, checksums and full frames from the same transaction.");
+            string json = DragonflyR1SeMouseMacroSnapshotCodec.Serialize(result, CreateEndpoint(), DateTimeOffset.UtcNow);
+            assert(json.Contains("\"ObservedBlocks\"") && json.Contains("\"RawStatusCode\":127") &&
+                json.Contains("\"DataChecksumValid\":null"),
+                "Serialized read evidence includes raw status and distinguishes missing data checksums.");
+        }
+
+        private static void ReaderHonorsFinalCancellationAndDeadline(Action<bool, string> assert)
+        {
+            foreach (bool cancel in new[] { false, true })
+            {
+                using (CancellationTokenSource cancellation = new CancellationTokenSource())
+                {
+                    FakeTransport transport = new FakeTransport();
+                    for (int slot = 0; slot < 7; slot++)
+                        transport.Enqueue(CreateResponse(
+                            DragonflyR1SeMouseMacroCodec.CreateReadPlan(slot, 0)[0], new byte[] { 0 }));
+                    transport.AfterResponse = delegate
+                    {
+                        if (transport.Requests.Count == 8)
+                        {
+                            if (cancel) cancellation.Cancel();
+                            else Thread.Sleep(150);
+                        }
+                    };
+                    bool stopped = false;
+                    try
+                    {
+                        new DragonflyR1SeMouseMacroReader(transport).ReadObservationAsync(
+                            CreateEndpoint(), cancel ? TimeSpan.FromSeconds(3) : TimeSpan.FromMilliseconds(100),
+                            cancellation.Token).GetAwaiter().GetResult();
+                    }
+                    catch (OperationCanceledException) { stopped = cancel; }
+                    catch (TimeoutException) { stopped = !cancel; }
+                    assert(stopped && transport.Requests.Count == 8,
+                        "A final canceled or expired macro response produces no successful snapshot or retry.");
+                }
+            }
         }
 
         private static void ReaderReadsAllOfficialGetterSlotsOnce(Action<bool, string> assert)
@@ -337,6 +414,7 @@ namespace PulseDrive.Core.Tests
             private readonly Queue<byte[]> _responses = new Queue<byte[]>();
             public readonly List<byte[]> Requests = new List<byte[]>();
             internal bool UnknownIdentity;
+            internal Action AfterResponse;
 
             public void Enqueue(byte[] response)
             {
@@ -371,7 +449,9 @@ namespace PulseDrive.Core.Tests
                     throw new InvalidOperationException("No macro response was queued.");
                 }
 
-                return Task.FromResult((byte[])_responses.Dequeue().Clone());
+                byte[] response = (byte[])_responses.Dequeue().Clone();
+                if (AfterResponse != null) AfterResponse();
+                return Task.FromResult(response);
             }
 
             public Task SendAsync(

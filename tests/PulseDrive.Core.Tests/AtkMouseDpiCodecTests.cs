@@ -18,6 +18,7 @@ namespace PulseDrive.Core.Tests
             UnsupportedValuesAreRejected(assert);
             DecoderRejectsInvalidAndNoncanonicalSlots(assert);
             BlockValidationChecksBothStages(assert);
+            IndependentAxesMatchOfficialExamples(assert);
         }
 
         private static void OfficialExamplesMatchEncodedSlots(Action<bool, string> assert)
@@ -34,14 +35,46 @@ namespace PulseDrive.Core.Tests
                 "ATK DPI encodes 10000 DPI using the official jX code.");
             AssertEncoded(
                 10100,
-                new byte[] { 118, 118, 0x24, 0x45 },
+                new byte[] { 118, 118, 0x22, 0x47 },
                 assert,
                 "ATK DPI uses the official doubled encoding above 10000 DPI.");
             AssertEncoded(
                 18000,
-                new byte[] { 211, 211, 0x24, 0x8B },
+                new byte[] { 211, 211, 0x22, 0x8D },
                 assert,
                 "ATK DPI encodes the 18000 DPI upper bound.");
+        }
+
+        private static void IndependentAxesMatchOfficialExamples(Action<bool, string> assert)
+        {
+            // Auxiliary-DIRXzF2Z.js, SHA256 EB22C5E8...D9317AE2, exported e/x.
+            byte[][] fixtures =
+            {
+                new byte[] { 0x12, 0x25, 0, 0x1E },
+                new byte[] { 0x76, 0x25, 0x02, 0xB8 },
+                new byte[] { 0x12, 0xD3, 0x20, 0x50 },
+                new byte[] { 0x76, 0xD3, 0x22, 0xEA }
+            };
+            int[] xs = { 800, 10100, 800, 10100 };
+            int[] ys = { 1600, 1600, 18000, 18000 };
+            for (int index = 0; index < fixtures.Length; index++)
+            {
+                byte[] raw;
+                int xDpi, yDpi;
+                assert(DragonflyR1SeMouseDpiCodec.TryEncodeAxes(xs[index], ys[index], out raw) &&
+                    BytesEqual(raw, fixtures[index]),
+                    "DPI axes use the official independent X bit 1 and Y bit 5.");
+                assert(DragonflyR1SeMouseDpiCodec.TryDecodeAxes(fixtures[index], out xDpi, out yDpi) &&
+                    xDpi == xs[index] && yDpi == ys[index],
+                    "Fixed official DPI axis examples decode independently.");
+            }
+            int x, y;
+            assert(!DragonflyR1SeMouseDpiCodec.TryDecodeAxes(
+                new byte[] { 0x76, 0x76, 0x24, 0x45 }, out x, out y),
+                "The historical wrong 0x24 double flag is rejected instead of canonicalized.");
+            assert(DragonflyR1SeMouseDpiCodec.HasValidStageChecksum(
+                new byte[] { 7, 7, 0, 0x47 }),
+                "An unknown sensor code can remain a checksum-valid raw observation.");
         }
 
         private static void SupportedValuesRoundTrip(Action<bool, string> assert)

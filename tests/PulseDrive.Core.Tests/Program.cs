@@ -2083,17 +2083,17 @@ namespace PulseDrive.Core.Tests
                     baseline,
                     500,
                     3,
-                    7,
+                    8,
                     TimeSpan.FromSeconds(5),
                     CancellationToken.None).GetAwaiter().GetResult();
 
                 True(result.Changed, "mouse settings apply reports a change");
                 Equal(500, result.Settings.ReportRateHertz, "new mouse report rate is returned");
                 Equal(3, result.Settings.CurrentDpiStage, "new mouse DPI stage is returned");
-                Equal(7, result.Settings.DebounceMilliseconds, "new mouse debounce is returned");
+                Equal(8, result.Settings.DebounceMilliseconds, "new mouse debounce is returned");
                 Equal((byte)2, transport.MainBlock[0], "requested report rate code is written");
                 Equal((byte)2, transport.MainBlock[4], "DPI stage uses the device's zero-based wire value");
-                Equal((byte)7, transport.PerformanceBlock[0], "requested debounce is written");
+                Equal((byte)8, transport.PerformanceBlock[0], "requested debounce is written");
                 Equal((byte)3, transport.MainBlock[2], "unmodified DPI stage count is preserved");
                 Equal((byte)82, transport.MainBlock[3], "unmodified main-block data is preserved");
                 Equal((byte)10, transport.PerformanceBlock[2], "unmodified performance data is preserved");
@@ -2268,7 +2268,7 @@ namespace PulseDrive.Core.Tests
                                 baseline,
                                 500,
                                 3,
-                                7,
+                                8,
                                 TimeSpan.FromSeconds(5),
                                 CancellationToken.None).GetAwaiter().GetResult();
                         },
@@ -2284,7 +2284,7 @@ namespace PulseDrive.Core.Tests
                                 baseline,
                                 500,
                                 3,
-                                7,
+                                8,
                                 TimeSpan.FromSeconds(5),
                                 CancellationToken.None).GetAwaiter().GetResult();
                         },
@@ -2300,7 +2300,7 @@ namespace PulseDrive.Core.Tests
                                 baseline,
                                 500,
                                 3,
-                                7,
+                                8,
                                 TimeSpan.FromSeconds(5),
                                 CancellationToken.None).GetAwaiter().GetResult();
                         },
@@ -2393,7 +2393,7 @@ namespace PulseDrive.Core.Tests
                             baseline,
                             500,
                             2,
-                            7,
+                            8,
                             TimeSpan.FromSeconds(5),
                             CancellationToken.None).GetAwaiter().GetResult();
                     },
@@ -2436,7 +2436,7 @@ namespace PulseDrive.Core.Tests
                         baseline,
                         500,
                         3,
-                        7,
+                        8,
                         TimeSpan.FromSeconds(5),
                         CancellationToken.None).GetAwaiter().GetResult();
                 }
@@ -2486,7 +2486,7 @@ namespace PulseDrive.Core.Tests
                         baseline,
                         500,
                         3,
-                        7,
+                        8,
                         TimeSpan.FromSeconds(5),
                         CancellationToken.None).GetAwaiter().GetResult();
                 }

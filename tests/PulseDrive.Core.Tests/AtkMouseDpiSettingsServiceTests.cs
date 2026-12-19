@@ -19,6 +19,8 @@ namespace PulseDrive.Core.Tests
             }
 
             ReadReturnsIdentityAndEightDpiStages(assert);
+            ReadPreservesIndependentAxesAndUnknownCodes(assert);
+            ReadRejectsFinalCancellationAndDeadline(assert);
             ReadRejectsFeatureEndpoint(assert);
             ReadRejectsUnverifiedWirelessEndpoint(assert);
             ApplyBacksUpWritesAndVerifiesReadback(assert);
@@ -29,6 +31,59 @@ namespace PulseDrive.Core.Tests
             PublicWritesAreBlockedBeforeHid(assert);
             ApplyDoesNotRollbackUnsentWrites(assert);
             ApplyStopsAfterRollbackFailure(assert);
+        }
+
+        private static void ReadRejectsFinalCancellationAndDeadline(Action<bool, string> assert)
+        {
+            foreach (bool cancel in new[] { false, true })
+            {
+                using (CancellationTokenSource cancellation = new CancellationTokenSource())
+                {
+                    FakeTransport transport = new FakeTransport(Path.GetTempPath(), 0x1F);
+                    transport.AfterFinalRead = cancel
+                        ? (Action)delegate { cancellation.Cancel(); }
+                        : delegate { Thread.Sleep(150); };
+                    bool stopped = false;
+                    try
+                    {
+                        new DragonflyR1SeMouseDpiSettingsService(transport, Path.GetTempPath())
+                            .ReadAsync(CreateEndpoint(),
+                                cancel ? TimeSpan.FromSeconds(3) : TimeSpan.FromMilliseconds(100),
+                                cancellation.Token).GetAwaiter().GetResult();
+                    }
+                    catch (OperationCanceledException) { stopped = cancel; }
+                    catch (TimeoutException) { stopped = !cancel; }
+                    assert(stopped && transport.WriteCount == 0,
+                        "Canceled or expired final DPI reads cannot publish a successful baseline.");
+                }
+            }
+        }
+
+        private static void ReadPreservesIndependentAxesAndUnknownCodes(Action<bool, string> assert)
+        {
+            FakeTransport transport = new FakeTransport(Path.GetTempPath(), 0x1F);
+            byte[] raw = { 0x12, 0xD3, 0x20, 0x50, 7, 7, 0, 0x47 };
+            transport.DpiBlocks[0] = (byte[])raw.Clone();
+            DragonflyR1SeMouseDpiSettingsService service =
+                new DragonflyR1SeMouseDpiSettingsService(transport, Path.GetTempPath());
+            DragonflyR1SeMouseDpiConfiguration result = service.ReadAsync(
+                CreateEndpoint(), TimeSpan.FromSeconds(3), CancellationToken.None).GetAwaiter().GetResult();
+            assert(result.DpiValues[0] == null && result.XDpiValues[0] == 800 &&
+                result.YDpiValues[0] == 18000,
+                "DPI observations retain independent axes without presenting a false shared value.");
+            assert(result.XDpiValues[1] == null && result.YDpiValues[1] == null &&
+                BytesEqual(result.CopyDpiBlocks()[0], raw) && transport.WriteCount == 0,
+                "Checksum-valid unknown enabled DPI codes stay raw and trigger no write.");
+            byte[][] copy = result.CopyDpiBlocks();
+            copy[0][0] = 0;
+            assert(result.CopyDpiBlocks()[0][0] == 0x12,
+                "Independent-axis raw baselines are immutable.");
+            transport.DpiBlocks[0][3] ^= 1;
+            Throws<InvalidDataException>(delegate
+            {
+                service.ReadAsync(CreateEndpoint(), TimeSpan.FromSeconds(3), CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            }, assert, "DPI observations still reject corrupted enabled-stage checksums.");
         }
 
         private static void ApplyDoesNotRollbackUnsentWrites(Action<bool, string> assert)

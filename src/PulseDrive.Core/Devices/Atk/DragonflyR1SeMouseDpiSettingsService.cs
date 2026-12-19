@@ -16,6 +16,8 @@ namespace PulseDrive.Core.Devices.Atk
         private readonly byte[] _mainBlock;
         private readonly byte[][] _dpiBlocks;
         private readonly IList<int?> _dpiValues;
+        private readonly IList<int?> _xDpiValues;
+        private readonly IList<int?> _yDpiValues;
 
         internal DragonflyR1SeMouseDpiConfiguration(
             DragonflyR1SeDeviceIdentity identity,
@@ -40,6 +42,8 @@ namespace PulseDrive.Core.Devices.Atk
             _dpiBlocks = CloneBlocks(dpiBlocks);
 
             List<int?> values = new List<int?>(8);
+            List<int?> xValues = new List<int?>(8);
+            List<int?> yValues = new List<int?>(8);
             for (int stage = 0; stage < 8; stage++)
             {
                 byte[] raw = CopyStageBytes(stage, _dpiBlocks);
@@ -47,14 +51,22 @@ namespace PulseDrive.Core.Devices.Atk
                 values.Add(DragonflyR1SeMouseDpiCodec.TryDecodeStage(raw, out dpi)
                     ? (int?)dpi
                     : null);
+                int xDpi, yDpi;
+                bool known = DragonflyR1SeMouseDpiCodec.TryDecodeAxes(raw, out xDpi, out yDpi);
+                xValues.Add(known ? (int?)xDpi : null);
+                yValues.Add(known ? (int?)yDpi : null);
             }
             _dpiValues = new ReadOnlyCollection<int?>(values);
+            _xDpiValues = new ReadOnlyCollection<int?>(xValues);
+            _yDpiValues = new ReadOnlyCollection<int?>(yValues);
         }
 
         public DragonflyR1SeDeviceIdentity Identity { get; private set; }
         public int StageCount { get { return _mainBlock[2]; } }
         public int CurrentStage { get { return _mainBlock[4] + 1; } }
         public IList<int?> DpiValues { get { return _dpiValues; } }
+        public IList<int?> XDpiValues { get { return _xDpiValues; } }
+        public IList<int?> YDpiValues { get { return _yDpiValues; } }
 
         public byte[] CopyMainBlock()
         {
@@ -188,7 +200,13 @@ namespace PulseDrive.Core.Devices.Atk
                     timeout,
                     elapsed,
                     cancellationToken).ConfigureAwait(false);
-                ValidateEnabledStages(mainBlock[2], dpiBlocks);
+                for (int stage = 0; stage < mainBlock[2]; stage++)
+                {
+                    if (!DragonflyR1SeMouseDpiCodec.HasValidStageChecksum(CopyStageBytes(stage, dpiBlocks)))
+                        throw new InvalidDataException("An enabled ATK DPI stage has an invalid checksum.");
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                Remaining(timeout, elapsed);
                 return new DragonflyR1SeMouseDpiConfiguration(identity, mainBlock, dpiBlocks);
             }
         }

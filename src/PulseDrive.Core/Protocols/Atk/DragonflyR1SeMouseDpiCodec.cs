@@ -18,7 +18,7 @@ namespace PulseDrive.Core.Protocols.Atk
         private const int FirstDoubledLookupDpi = 5050;
         private const int LastDoubledLookupDpi = 9000;
 
-        // Official jX maps targets 50..10000 by 50 DPI. These sensor codes are omitted.
+        // Auxiliary-DIRXzF2Z.js maps targets 50..10000 by 50 DPI, omitting these codes.
         private static readonly byte[] MissingDpiCodes =
         {
             7, 13, 20, 26, 33, 40, 46, 53, 60, 66,
@@ -37,31 +37,26 @@ namespace PulseDrive.Core.Protocols.Atk
 
         public static bool TryEncodeStage(int dpi, out byte[] rawStage)
         {
-            rawStage = null;
+            return TryEncodeAxes(dpi, dpi, out rawStage);
+        }
 
-            int target;
-            bool doubled;
-            int codeIndex;
-            if (!TryGetEncoding(dpi, out target, out doubled, out codeIndex))
+        public static bool TryEncodeAxes(int xDpi, int yDpi, out byte[] rawStage)
+        {
+            rawStage = null;
+            int xTarget, yTarget, xIndex, yIndex;
+            bool xDoubled, yDoubled;
+            if (!TryGetEncoding(xDpi, out xTarget, out xDoubled, out xIndex) ||
+                !TryGetEncoding(yDpi, out yTarget, out yDoubled, out yIndex))
             {
                 return false;
             }
 
-            byte code = DpiCodes[codeIndex];
-            byte dpiEx = doubled ? (byte)0x24 : (byte)0;
             byte[] encoded = new byte[StageLength];
-            encoded[0] = code;
-            encoded[1] = code;
-            encoded[2] = dpiEx;
+            encoded[0] = DpiCodes[xIndex];
+            encoded[1] = DpiCodes[yIndex];
+            encoded[2] = (byte)((xDoubled ? 0x02 : 0) | (yDoubled ? 0x20 : 0));
             encoded[3] = unchecked((byte)(
                 ChecksumTarget - encoded[0] - encoded[1] - encoded[2]));
-
-            int roundTripDpi;
-            if (!TryDecodeOfficialValue(encoded, out roundTripDpi) || roundTripDpi != dpi)
-            {
-                return false;
-            }
-
             rawStage = encoded;
             return true;
         }
@@ -69,20 +64,40 @@ namespace PulseDrive.Core.Protocols.Atk
         public static bool TryDecodeStage(byte[] rawStage, out int dpi)
         {
             dpi = 0;
-            int decodedDpi;
-            if (!TryDecodeOfficialValue(rawStage, out decodedDpi))
+            int xDpi, yDpi;
+            if (!TryDecodeAxes(rawStage, out xDpi, out yDpi) || xDpi != yDpi)
+            {
+                return false;
+            }
+
+            dpi = xDpi;
+            return true;
+        }
+
+        public static bool TryDecodeAxes(byte[] rawStage, out int xDpi, out int yDpi)
+        {
+            xDpi = 0;
+            yDpi = 0;
+            int xValue, yValue;
+            if (!HasValidStageChecksum(rawStage) || (rawStage[2] & ~0x22) != 0 ||
+                !TryDecodeAxis(rawStage[0], (rawStage[2] & 0x02) != 0, out xValue) ||
+                !TryDecodeAxis(rawStage[1], (rawStage[2] & 0x20) != 0, out yValue))
             {
                 return false;
             }
 
             byte[] canonical;
-            if (!TryEncodeStage(decodedDpi, out canonical) || !BytesEqual(rawStage, canonical))
-            {
+            if (!TryEncodeAxes(xValue, yValue, out canonical) || !BytesEqual(rawStage, canonical))
                 return false;
-            }
-
-            dpi = decodedDpi;
+            xDpi = xValue;
+            yDpi = yValue;
             return true;
+        }
+
+        public static bool HasValidStageChecksum(byte[] rawStage)
+        {
+            return rawStage != null && rawStage.Length == StageLength &&
+                ((rawStage[0] + rawStage[1] + rawStage[2] + rawStage[3]) & 0xFF) == ChecksumTarget;
         }
 
         public static bool TryValidateBlock(byte[] block)
@@ -92,31 +107,21 @@ namespace PulseDrive.Core.Protocols.Atk
                 return false;
             }
 
-            int ignored;
-            return TryDecodeStage(CopyStage(block, 0), out ignored) &&
-                   TryDecodeStage(CopyStage(block, StageLength), out ignored);
+            int xDpi, yDpi;
+            return TryDecodeAxes(CopyStage(block, 0), out xDpi, out yDpi) &&
+                   TryDecodeAxes(CopyStage(block, StageLength), out xDpi, out yDpi);
         }
 
-        private static bool TryDecodeOfficialValue(byte[] rawStage, out int dpi)
+        private static bool TryDecodeAxis(byte code, bool doubled, out int dpi)
         {
             dpi = 0;
-            if (rawStage == null ||
-                rawStage.Length != StageLength ||
-                rawStage[0] != rawStage[1] ||
-                ((rawStage[0] + rawStage[1] + rawStage[2] + rawStage[3]) & 0xFF) !=
-                    ChecksumTarget)
-            {
-                return false;
-            }
-
-            int codeIndex = FindCodeIndex(rawStage[0]);
+            int codeIndex = FindCodeIndex(code);
             if (codeIndex < 0)
             {
                 return false;
             }
 
             int target = DpiStep * (codeIndex + 1);
-            bool doubled = (rawStage[2] & 0x20) != 0;
             if (doubled)
             {
                 if (!HasDoubleEncoding(target))

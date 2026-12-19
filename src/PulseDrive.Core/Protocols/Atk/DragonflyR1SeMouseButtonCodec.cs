@@ -21,7 +21,7 @@ namespace PulseDrive.Core.Protocols.Atk
         public byte[] CopyRawBytes() { return (byte[])_raw.Clone(); }
     }
 
-    /// <summary>Official Compx record layout; this codec never sends HID or assigns physical labels.</summary>
+    /// <summary>Official Compx records and UI slot names; this codec never sends HID.</summary>
     public static class DragonflyR1SeMouseButtonCodec
     {
         private static readonly IList<int> Addresses =
@@ -125,6 +125,23 @@ namespace PulseDrive.Core.Protocols.Atk
             return result;
         }
 
+        public static int GetRecordAddress(int slot)
+        {
+            if (slot < 0 || slot >= 6) throw new ArgumentOutOfRangeException("slot");
+            return 0x60 + slot * 4;
+        }
+
+        public static string GetOfficialPosition(int slot)
+        {
+            GetRecordAddress(slot);
+            return new[] { "left", "right", "center", "side1", "side2", "bottom" }[slot];
+        }
+
+        public static DragonflyR1SeMouseButtonRecord CreateShortcutReference()
+        {
+            return CreateRecord(5, 0, 0);
+        }
+
         private static DragonflyR1SeMouseButtonRecord CreateRecord(byte keyClass, byte value1, byte value2)
         {
             return new DragonflyR1SeMouseButtonRecord(new[]
@@ -136,6 +153,126 @@ namespace PulseDrive.Core.Protocols.Atk
         private static void ValidateAddress(int address)
         {
             if (!Addresses.Contains(address)) throw new ArgumentOutOfRangeException("address");
+        }
+    }
+
+    public sealed class DragonflyR1SeMouseShortcutAction
+    {
+        private readonly byte[] _raw;
+
+        internal DragonflyR1SeMouseShortcutAction(byte[] raw, int offset)
+        {
+            _raw = new byte[3];
+            Buffer.BlockCopy(raw, offset, _raw, 0, 3);
+        }
+
+        public byte KeyTypeCode { get { return (byte)(_raw[0] & 7); } }
+        public byte StateFlags { get { return (byte)(_raw[0] & 0xC0); } }
+        public bool IsDown { get { return (_raw[0] & 0x80) != 0; } }
+        public byte Value1 { get { return _raw[1]; } }
+        public byte Value2 { get { return _raw[2]; } }
+        public byte[] CopyRawBytes() { return (byte[])_raw.Clone(); }
+    }
+
+    public sealed class DragonflyR1SeMouseShortcutData
+    {
+        private readonly byte[] _raw;
+
+        internal DragonflyR1SeMouseShortcutData(byte[] raw, IList<DragonflyR1SeMouseShortcutAction> actions)
+        {
+            _raw = (byte[])raw.Clone();
+            Actions = new ReadOnlyCollection<DragonflyR1SeMouseShortcutAction>(
+                new List<DragonflyR1SeMouseShortcutAction>(actions));
+        }
+
+        public IList<DragonflyR1SeMouseShortcutAction> Actions { get; private set; }
+        public byte[] CopyRawBytes() { return (byte[])_raw.Clone(); }
+    }
+
+    /// <summary>Two getter blocks for a physical slot's shortcut; no HID or device writes.</summary>
+    public static class DragonflyR1SeMouseShortcutCodec
+    {
+        public const int MaximumActionCount = 6;
+
+        public static int GetReadAddress(int slot, int block)
+        {
+            DragonflyR1SeMouseButtonCodec.GetRecordAddress(slot);
+            if (block < 0 || block > 1) throw new ArgumentOutOfRangeException("block");
+            return 0x100 + slot * 0x20 + block * 10;
+        }
+
+        public static byte[] CreateReadRequest(int slot, int block)
+        {
+            int address = GetReadAddress(slot, block);
+            byte[] frame = new byte[17];
+            frame[0] = 8;
+            frame[1] = 8;
+            frame[3] = (byte)(address >> 8);
+            frame[4] = (byte)address;
+            frame[5] = 10;
+            frame[16] = unchecked((byte)(0x55 - 8 - 8 - frame[3] - frame[4] - 10));
+            return frame;
+        }
+
+        public static bool TryParseReadResponse(byte[] frame, int slot, int block, out byte[] data, out byte status)
+        {
+            data = null;
+            status = 0;
+            if (slot < 0 || slot >= 6 || block < 0 || block > 1) return false;
+            int address = GetReadAddress(slot, block);
+            if (frame == null || frame.Length != 17 || frame[0] != 8 || frame[1] != 8 ||
+                frame[3] != address >> 8 || frame[4] != (byte)address || frame[5] != 10)
+                return false;
+            int sum = 0;
+            foreach (byte value in frame) sum += value;
+            if ((sum & 0xFF) != 0x55) return false;
+            data = new byte[10];
+            Buffer.BlockCopy(frame, 6, data, 0, 10);
+            status = frame[2];
+            return true;
+        }
+
+        public static bool TryParseData(byte[] raw, out DragonflyR1SeMouseShortcutData shortcut)
+        {
+            shortcut = null;
+            if (raw == null || raw.Length != 20 || raw[0] > MaximumActionCount) return false;
+            int end = 1 + raw[0] * 3;
+            int sum = 0;
+            for (int index = 0; index <= end; index++) sum += raw[index];
+            if ((sum & 0xFF) != 0x55) return false;
+            List<DragonflyR1SeMouseShortcutAction> actions = new List<DragonflyR1SeMouseShortcutAction>();
+            for (int index = 0; index < raw[0]; index++)
+                actions.Add(new DragonflyR1SeMouseShortcutAction(raw, 1 + index * 3));
+            shortcut = new DragonflyR1SeMouseShortcutData(raw, actions);
+            return true;
+        }
+
+        public static DragonflyR1SeMouseShortcutAction CreateAction(
+            byte keyTypeCode, bool isDown, byte value1, byte value2)
+        {
+            if (keyTypeCode > 4) throw new ArgumentOutOfRangeException("keyTypeCode");
+            return new DragonflyR1SeMouseShortcutAction(
+                new[] { (byte)(keyTypeCode | (isDown ? 0x80 : 0x40)), value1, value2 }, 0);
+        }
+
+        public static byte[] MergeActions(byte[] baseline, IList<DragonflyR1SeMouseShortcutAction> actions)
+        {
+            DragonflyR1SeMouseShortcutData ignored;
+            if (!TryParseData(baseline, out ignored)) throw new ArgumentException("Invalid shortcut baseline.", "baseline");
+            if (actions == null) throw new ArgumentNullException("actions");
+            if (actions.Count > MaximumActionCount) throw new ArgumentOutOfRangeException("actions");
+            byte[] result = (byte[])baseline.Clone();
+            result[0] = (byte)actions.Count;
+            int sum = result[0];
+            for (int index = 0; index < actions.Count; index++)
+            {
+                if (actions[index] == null) throw new ArgumentException("Null shortcut action.", "actions");
+                byte[] raw = actions[index].CopyRawBytes();
+                Buffer.BlockCopy(raw, 0, result, 1 + index * 3, raw.Length);
+                foreach (byte value in raw) sum += value;
+            }
+            result[1 + actions.Count * 3] = unchecked((byte)(0x55 - sum));
+            return result;
         }
     }
 }

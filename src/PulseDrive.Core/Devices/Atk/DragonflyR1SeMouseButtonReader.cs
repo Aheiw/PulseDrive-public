@@ -14,16 +14,33 @@ namespace PulseDrive.Core.Devices.Atk
     {
         internal DragonflyR1SeMouseButtonSnapshot(
             DragonflyR1SeDeviceIdentity identity,
-            IList<DragonflyR1SeMouseButtonRecord> records, IList<byte> statusCodes)
+            IList<DragonflyR1SeMouseButtonRecord> records, IList<byte> statusCodes,
+            IDictionary<int, DragonflyR1SeMouseShortcutObservation> shortcuts)
         {
             Identity = identity;
             Records = new ReadOnlyCollection<DragonflyR1SeMouseButtonRecord>(
                 new List<DragonflyR1SeMouseButtonRecord>(records));
             RawStatusCodes = new ReadOnlyCollection<byte>(new List<byte>(statusCodes));
+            Shortcuts = new ReadOnlyDictionary<int, DragonflyR1SeMouseShortcutObservation>(
+                new Dictionary<int, DragonflyR1SeMouseShortcutObservation>(shortcuts));
         }
 
         public DragonflyR1SeDeviceIdentity Identity { get; private set; }
         public IList<DragonflyR1SeMouseButtonRecord> Records { get; private set; }
+        public IList<byte> RawStatusCodes { get; private set; }
+        public IDictionary<int, DragonflyR1SeMouseShortcutObservation> Shortcuts { get; private set; }
+    }
+
+    public sealed class DragonflyR1SeMouseShortcutObservation
+    {
+        internal DragonflyR1SeMouseShortcutObservation(
+            DragonflyR1SeMouseShortcutData data, IList<byte> statuses)
+        {
+            Data = data;
+            RawStatusCodes = new ReadOnlyCollection<byte>(new List<byte>(statuses));
+        }
+
+        public DragonflyR1SeMouseShortcutData Data { get; private set; }
         public IList<byte> RawStatusCodes { get; private set; }
     }
 
@@ -37,8 +54,20 @@ namespace PulseDrive.Core.Devices.Atk
             _transport = transport;
         }
 
-        public async Task<DragonflyR1SeMouseButtonSnapshot> ReadAsync(
+        public Task<DragonflyR1SeMouseButtonSnapshot> ReadAsync(
             HidEndpoint endpoint, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            return ReadCoreAsync(endpoint, false, timeout, cancellationToken);
+        }
+
+        public Task<DragonflyR1SeMouseButtonSnapshot> ReadWithShortcutsAsync(
+            HidEndpoint endpoint, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            return ReadCoreAsync(endpoint, true, timeout, cancellationToken);
+        }
+
+        private async Task<DragonflyR1SeMouseButtonSnapshot> ReadCoreAsync(
+            HidEndpoint endpoint, bool includeShortcuts, TimeSpan timeout, CancellationToken cancellationToken)
         {
             if (!DragonflyR1SeConnectionClassifier.IsMouseControlEndpoint(endpoint))
                 throw new ArgumentException("Button reads require the F58F FF02 I/O candidate.", "endpoint");
@@ -70,7 +99,35 @@ namespace PulseDrive.Core.Devices.Atk
                     records.AddRange(block);
                     statuses.Add(rawStatus);
                 }
-                return new DragonflyR1SeMouseButtonSnapshot(identity, records, statuses);
+                Dictionary<int, DragonflyR1SeMouseShortcutObservation> shortcuts =
+                    new Dictionary<int, DragonflyR1SeMouseShortcutObservation>();
+                for (int slot = 0; includeShortcuts && slot < records.Count; slot++)
+                {
+                    if (records[slot].KeyClass != 5) continue;
+                    byte[] raw = new byte[20];
+                    List<byte> shortcutStatuses = new List<byte>(2);
+                    for (int block = 0; block < 2; block++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        response = await _transport.ExchangeAsync(endpoint,
+                            DragonflyR1SeMouseShortcutCodec.CreateReadRequest(slot, block),
+                            Remaining(timeout, elapsed), cancellationToken).ConfigureAwait(false);
+                        byte[] data;
+                        byte status;
+                        if (!DragonflyR1SeMouseShortcutCodec.TryParseReadResponse(
+                            response, slot, block, out data, out status))
+                            throw new InvalidDataException("Invalid ATK shortcut response.");
+                        Buffer.BlockCopy(data, 0, raw, block * 10, 10);
+                        shortcutStatuses.Add(status);
+                    }
+                    DragonflyR1SeMouseShortcutData shortcut;
+                    if (!DragonflyR1SeMouseShortcutCodec.TryParseData(raw, out shortcut))
+                        throw new InvalidDataException("Invalid ATK shortcut count or data checksum.");
+                    shortcuts.Add(slot, new DragonflyR1SeMouseShortcutObservation(shortcut, shortcutStatuses));
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                Remaining(timeout, elapsed);
+                return new DragonflyR1SeMouseButtonSnapshot(identity, records, statuses, shortcuts);
             }
         }
 

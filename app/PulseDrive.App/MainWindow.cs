@@ -870,7 +870,7 @@ namespace PulseDrive.App
             _mouseDpiStage = new ComboBox { MinWidth = 160, Height = 32 };
             _mouseDpiStage.SelectedIndex = -1;
             _mouseDebounce = new ComboBox { MinWidth = 160, Height = 32 };
-            for (int milliseconds = 0; milliseconds <= 30; milliseconds++)
+            foreach (int milliseconds in DragonflyR1SeMouseSettingsCodec.SupportedDebounceMilliseconds)
             {
                 _mouseDebounce.Items.Add(milliseconds + " ms");
             }
@@ -881,7 +881,7 @@ namespace PulseDrive.App
 
             TextBlock mousePerformanceNotice = new TextBlock
             {
-                Text = "Motion Sync、直线修正、波纹控制：官方功能已确认，设备字段映射待核实，暂不开放写入",
+                Text = "Motion Sync、直线修正、波纹控制：设备效果与恢复尚未验证，写入已关闭",
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = WarningBrush,
                 VerticalAlignment = VerticalAlignment.Center
@@ -1428,7 +1428,7 @@ namespace PulseDrive.App
                     StringComparison.OrdinalIgnoreCase);
             bool mouseMacroEndpointMatches =
                 mouseIdentityMatches &&
-                _mouseIdentity.Model == DragonflyR1SeModel.R1Se &&
+                DragonflyR1SeIdentityCodec.IsSupportedSettingsIdentity(_mouseIdentity) &&
                 mouseSettingsCandidates.Count == 1 &&
                 mouseSettingsCandidates[0].ProductId == 0xF58F;
             bool mouseDpiEndpointAvailable =
@@ -1451,7 +1451,7 @@ namespace PulseDrive.App
                                 ? "无线接收器的逐档 DPI 映射尚未验证，当前仅开放 F58F 有线候选"
                             : mouseSettingsCandidates[0].FeatureReportLength != 0
                                 ? "此接口同时声明 Feature Report，当前协议证据不覆盖该接口"
-                                : "读取并编辑 ATK R1 SE / R1 SE+ 的逐档 DPI";
+                                : "查看 ATK R1 SE / R1 SE+ 的逐档 DPI";
             _readMouseMacrosButton.IsEnabled =
                 !keyboard && !_busy && _scanError == null && mouseMacroEndpointMatches;
             _readMouseMacrosButton.ToolTip = _busy
@@ -2894,8 +2894,7 @@ namespace PulseDrive.App
                 _scanError != null ||
                 candidates.Count != 1 ||
                 candidates[0].ProductId != 0xF58F ||
-                _mouseIdentity == null ||
-                _mouseIdentity.Model != DragonflyR1SeModel.R1Se ||
+                !DragonflyR1SeIdentityCodec.IsSupportedSettingsIdentity(_mouseIdentity) ||
                 !String.Equals(
                     _mouseIdentityObservationPath,
                     candidates[0].DevicePath,
@@ -2918,10 +2917,10 @@ namespace PulseDrive.App
             HidEndpoint endpoint = candidates[0];
             SetFooterMessage("正在读取 ATK 宏槽候选数据");
             SetBusy(true);
-            IList<DragonflyR1SeMouseMacro> macros;
+            DragonflyR1SeMouseMacroObservation observation;
             try
             {
-                macros = await _mouseMacroReader.ReadAsync(
+                observation = await _mouseMacroReader.ReadObservationAsync(
                     endpoint,
                     TimeSpan.FromSeconds(60),
                     CancellationToken.None);
@@ -2945,9 +2944,8 @@ namespace PulseDrive.App
             }
 
             AtkMouseMacroWindow window = new AtkMouseMacroWindow(
-                macros,
+                observation,
                 endpoint,
-                _mouseIdentity,
                 DateTimeOffset.UtcNow)
             {
                 Owner = this
@@ -3076,7 +3074,8 @@ namespace PulseDrive.App
             int[] rates = new int[] { 125, 250, 500, 1000 };
             int rate = rates[_mouseReportRate.SelectedIndex];
             int stage = _mouseDpiStage.SelectedIndex + 1;
-            int debounce = _mouseDebounce.SelectedIndex;
+            int debounce = DragonflyR1SeMouseSettingsCodec.SupportedDebounceMilliseconds[
+                _mouseDebounce.SelectedIndex];
             SetFooterMessage("正在应用鼠标参数");
             SetBusy(true);
             try
@@ -3134,7 +3133,11 @@ namespace PulseDrive.App
                 _mouseDpiStage.Items.Add("第 " + stage + " 档");
             }
             _mouseDpiStage.SelectedIndex = settings.CurrentDpiStage - 1;
-            _mouseDebounce.SelectedIndex = settings.DebounceMilliseconds;
+            _mouseDebounce.SelectedIndex =
+                DragonflyR1SeMouseSettingsCodec.SupportedDebounceMilliseconds.IndexOf(settings.DebounceMilliseconds);
+            _mouseDebounce.ToolTip = _mouseDebounce.SelectedIndex < 0
+                ? "设备原始防抖值：" + settings.DebounceMilliseconds + " ms"
+                : null;
         }
 
         private void MarkMouseSettingsStale(string reason)

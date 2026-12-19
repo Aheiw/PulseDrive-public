@@ -2,6 +2,34 @@ using System;
 
 namespace PulseDrive.Core.Protocols.Atk
 {
+    public sealed class DragonflyR1SeOnlineObservation
+    {
+        private readonly byte[] _raw;
+
+        internal DragonflyR1SeOnlineObservation(byte[] report)
+        {
+            _raw = (byte[])report.Clone();
+        }
+
+        public byte MouseStatus { get { return _raw[6]; } }
+        public byte RawStatusCode { get { return _raw[2]; } }
+        public bool? IsOnline { get { return MouseStatus <= 1 ? (bool?)(MouseStatus == 1) : null; } }
+        public byte[] CopyRawReport() { return (byte[])_raw.Clone(); }
+    }
+
+    public sealed class DragonflyR1SeConnectionObservation
+    {
+        internal DragonflyR1SeConnectionObservation(
+            DragonflyR1SeOnlineObservation online, DragonflyR1SeDeviceIdentity identity)
+        {
+            Online = online;
+            Identity = identity;
+        }
+
+        public DragonflyR1SeOnlineObservation Online { get; private set; }
+        public DragonflyR1SeDeviceIdentity Identity { get; private set; }
+    }
+
     public enum DragonflyR1SeModel
     {
         Unknown,
@@ -48,6 +76,24 @@ namespace PulseDrive.Core.Protocols.Atk
         private const byte ReportId = 0x08;
         private const byte IdentityCommand = 0x10;
         private const int ChecksumTarget = 0x55;
+
+        public static byte[] CreateOnlineReadRequest()
+        {
+            byte[] report = new byte[ReportLength];
+            report[0] = ReportId;
+            report[1] = 3;
+            SetChecksum(report);
+            return report;
+        }
+
+        public static bool TryParseOnlineReadResponse(byte[] report, out DragonflyR1SeOnlineObservation online)
+        {
+            online = null;
+            if (report == null || report.Length != ReportLength || report[0] != ReportId ||
+                report[1] != 3 || !HasValidChecksum(report)) return false;
+            online = new DragonflyR1SeOnlineObservation(report);
+            return true;
+        }
 
         public static bool IsSupportedSettingsIdentity(
             DragonflyR1SeDeviceIdentity identity)

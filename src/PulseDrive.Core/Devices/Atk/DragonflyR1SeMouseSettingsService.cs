@@ -137,6 +137,74 @@ namespace PulseDrive.Core.Devices.Atk
             }
         }
 
+        public async Task<DragonflyR1SeConnectionObservation> ReadConnectionAsync(
+            HidEndpoint endpoint, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            ValidateEndpoint(endpoint);
+            if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException("timeout");
+            cancellationToken.ThrowIfCancellationRequested();
+            Stopwatch elapsed = Stopwatch.StartNew();
+            using (await DeviceTransactionGate.AcquireAsync(
+                endpoint, timeout, cancellationToken).ConfigureAwait(false))
+            {
+                byte[] response = await _transport.ExchangeAsync(
+                    endpoint, DragonflyR1SeIdentityCodec.CreateOnlineReadRequest(),
+                    Remaining(timeout, elapsed), cancellationToken).ConfigureAwait(false);
+                DragonflyR1SeOnlineObservation online;
+                if (!DragonflyR1SeIdentityCodec.TryParseOnlineReadResponse(response, out online))
+                    throw new InvalidDataException("The ATK online observation failed validation.");
+                cancellationToken.ThrowIfCancellationRequested();
+                Remaining(timeout, elapsed);
+                DragonflyR1SeDeviceIdentity identity = null;
+                if (online.IsOnline == true)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    identity = await ReadIdentityWithoutLockAsync(
+                        endpoint, Remaining(timeout, elapsed), cancellationToken).ConfigureAwait(false);
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                Remaining(timeout, elapsed);
+                return new DragonflyR1SeConnectionObservation(online, identity);
+            }
+        }
+
+        public async Task<DragonflyR1SePerformanceObservation> ReadExtendedPerformanceAsync(
+            HidEndpoint endpoint, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            ValidateEndpoint(endpoint);
+            if (!DragonflyR1SeConnectionClassifier.IsMouseControlEndpoint(endpoint))
+                throw new InvalidOperationException("Extended ATK reads require the F58F candidate.");
+            if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException("timeout");
+            cancellationToken.ThrowIfCancellationRequested();
+            Stopwatch elapsed = Stopwatch.StartNew();
+            using (await DeviceTransactionGate.AcquireAsync(
+                endpoint, timeout, cancellationToken).ConfigureAwait(false))
+            {
+                DragonflyR1SeDeviceIdentity identity = await ReadIdentityWithoutLockAsync(
+                    endpoint, Remaining(timeout, elapsed), cancellationToken).ConfigureAwait(false);
+                if (!DragonflyR1SeIdentityCodec.IsSupportedSettingsIdentity(identity))
+                    throw new InvalidDataException("Extended ATK reads require an official R1 SE identity.");
+                cancellationToken.ThrowIfCancellationRequested();
+                SettingsBlockObservation before = await ReadBlockObservationAsync(
+                    endpoint, DragonflyR1SeMouseSettingsCodec.PerformanceAddress,
+                    DragonflyR1SeMouseSettingsCodec.PerformanceLength,
+                    Remaining(timeout, elapsed), cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                byte[] response = await _transport.ExchangeAsync(
+                    endpoint, DragonflyR1SeMouseSettingsCodec.CreateAfterPerformanceReadRequest(),
+                    Remaining(timeout, elapsed), cancellationToken).ConfigureAwait(false);
+                byte[] after;
+                byte status;
+                if (!DragonflyR1SeMouseSettingsCodec.TryParseAfterPerformanceReadResponse(
+                    response, out after, out status))
+                    throw new InvalidDataException("The ATK after-performance block failed validation.");
+                cancellationToken.ThrowIfCancellationRequested();
+                Remaining(timeout, elapsed);
+                return new DragonflyR1SePerformanceObservation(
+                    identity, before.Data, after, before.RawStatus, status);
+            }
+        }
+
         public Task<MouseSettingsApplyResult> ApplyAsync(
             HidEndpoint endpoint,
             DragonflyR1SeMouseSettings baseline,

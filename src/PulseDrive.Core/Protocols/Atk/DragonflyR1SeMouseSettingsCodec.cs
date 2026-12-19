@@ -1,8 +1,68 @@
 using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IO;
 
 namespace PulseDrive.Core.Protocols.Atk
 {
+    public sealed class DragonflyR1SePerformanceObservation
+    {
+        private readonly byte[] _before;
+        private readonly byte[] _after;
+
+        internal DragonflyR1SePerformanceObservation(
+            DragonflyR1SeDeviceIdentity identity, byte[] before, byte[] after,
+            byte beforeStatus, byte afterStatus)
+        {
+            Identity = identity;
+            _before = (byte[])before.Clone();
+            _after = (byte[])after.Clone();
+            BeforeRawStatusCode = beforeStatus;
+            AfterRawStatusCode = afterStatus;
+        }
+
+        public DragonflyR1SeDeviceIdentity Identity { get; private set; }
+        public byte BeforeRawStatusCode { get; private set; }
+        public byte AfterRawStatusCode { get; private set; }
+        public byte DebounceRawCode { get { return _before[0]; } }
+        public byte MotionSyncRawCode { get { return _before[2]; } }
+        public byte CloseLedTimeRawCode { get { return _before[4]; } }
+        public byte LinearCorrectionRawCode { get { return _before[6]; } }
+        public byte RippleControlRawCode { get { return _before[8]; } }
+        public bool? MotionSync { get { return DecodeBoolean(_before[2]); } }
+        public bool? LinearCorrection { get { return DecodeBoolean(_before[6]); } }
+        public bool? RippleControl { get { return DecodeBoolean(_before[8]); } }
+        public byte MoveCloseLedRawCode { get { return _after[0]; } }
+        public byte SensorSleepEnabledRawCode { get { return _after[2]; } }
+        public byte SensorSleepTimeRawCode { get { return _after[4]; } }
+        public byte SensorModeRawCode { get { return _after[6]; } }
+        public byte RfTxTimeRawCode { get { return _after[8]; } }
+        public int? SleepSeconds
+        {
+            get
+            {
+                switch (_before[4])
+                {
+                    case 1: return 10;
+                    case 3: return 30;
+                    case 5: return 50;
+                    case 6: return 60;
+                    case 12: return 120;
+                    case 90: return 900;
+                    case 180: return 1800;
+                    default: return null;
+                }
+            }
+        }
+        public byte[] CopyBeforeBlock() { return (byte[])_before.Clone(); }
+        public byte[] CopyAfterBlock() { return (byte[])_after.Clone(); }
+
+        private static bool? DecodeBoolean(byte raw)
+        {
+            return raw <= 1 ? (bool?)(raw == 1) : null;
+        }
+    }
+
     public sealed class DragonflyR1SeMouseSettings
     {
         private readonly byte[] _mainBlock;
@@ -66,6 +126,28 @@ namespace PulseDrive.Core.Protocols.Atk
         private const byte ReadCommand = 0x08;
         private const byte WriteCommand = 0x07;
         private const int ChecksumTarget = 0x55;
+        private static readonly IList<int> DebounceValues =
+            new ReadOnlyCollection<int>(new[] { 0, 1, 2, 4, 8, 15, 20 });
+
+        public static IList<int> SupportedDebounceMilliseconds { get { return DebounceValues; } }
+
+        public static byte[] CreateAfterPerformanceReadRequest()
+        {
+            return CreateRequest(ReadCommand, 0xB3, 10, null);
+        }
+
+        public static bool TryParseAfterPerformanceReadResponse(
+            byte[] report, out byte[] data, out byte rawStatus)
+        {
+            data = null;
+            rawStatus = 0;
+            byte[] payload;
+            if (!TryValidateResponse(report, ReadCommand, 0xB3, 10, out payload) ||
+                !HasPairChecksums(payload)) return false;
+            data = payload;
+            rawStatus = report[2];
+            return true;
+        }
 
         public static byte[] CreateReadRequest(int address, int length)
         {
@@ -171,8 +253,7 @@ namespace PulseDrive.Core.Protocols.Atk
                 DragonflyR1SeMouseSettings.DecodeReportRate(mainBlock[0]) == 0 ||
                 mainBlock[2] < 1 ||
                 mainBlock[2] > 8 ||
-                mainBlock[4] >= mainBlock[2] ||
-                performanceBlock[0] > 30)
+                mainBlock[4] >= mainBlock[2])
             {
                 return false;
             }
@@ -238,7 +319,8 @@ namespace PulseDrive.Core.Protocols.Atk
             {
                 throw new ArgumentNullException("current");
             }
-            if (debounceMilliseconds < 0 || debounceMilliseconds > 30)
+            if (debounceMilliseconds != current.DebounceMilliseconds &&
+                !DebounceValues.Contains(debounceMilliseconds))
             {
                 throw new ArgumentOutOfRangeException("debounceMilliseconds");
             }

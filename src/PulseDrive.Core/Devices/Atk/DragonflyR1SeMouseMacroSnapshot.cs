@@ -21,7 +21,8 @@ namespace PulseDrive.Core.Devices.Atk
             byte? mid,
             byte? identityRawStatusCode,
             string model,
-            IList<DragonflyR1SeMouseMacroSnapshotSlot> slots)
+            IList<DragonflyR1SeMouseMacroSnapshotSlot> slots,
+            IList<DragonflyR1SeMouseMacroSnapshotBlock> observedBlocks = null)
         {
             Format = "PulseDrive.AtkMacroSnapshot";
             SchemaVersion = 1;
@@ -33,6 +34,9 @@ namespace PulseDrive.Core.Devices.Atk
             Model = model;
             Slots = new ReadOnlyCollection<DragonflyR1SeMouseMacroSnapshotSlot>(
                 new List<DragonflyR1SeMouseMacroSnapshotSlot>(slots));
+            ObservedBlocks = observedBlocks == null ? null :
+                new ReadOnlyCollection<DragonflyR1SeMouseMacroSnapshotBlock>(
+                    new List<DragonflyR1SeMouseMacroSnapshotBlock>(observedBlocks));
         }
 
         [DataMember(Order = 1)]
@@ -61,6 +65,30 @@ namespace PulseDrive.Core.Devices.Atk
 
         [DataMember(Order = 9)]
         public IList<DragonflyR1SeMouseMacroSnapshotSlot> Slots { get; private set; }
+
+        [DataMember(Order = 10, EmitDefaultValue = false)]
+        public IList<DragonflyR1SeMouseMacroSnapshotBlock> ObservedBlocks { get; private set; }
+    }
+
+    [DataContract]
+    public sealed class DragonflyR1SeMouseMacroSnapshotBlock
+    {
+        internal DragonflyR1SeMouseMacroSnapshotBlock(DragonflyR1SeMouseMacroBlockObservation block)
+        {
+            Address = block.Address;
+            Length = block.Length;
+            RawStatusCode = block.RawStatusCode;
+            RawReport = BitConverter.ToString(block.CopyRawReport()).Replace("-", "");
+        }
+
+        [DataMember(Order = 1)]
+        public int Address { get; private set; }
+        [DataMember(Order = 2)]
+        public int Length { get; private set; }
+        [DataMember(Order = 3)]
+        public byte RawStatusCode { get; private set; }
+        [DataMember(Order = 4)]
+        public string RawReport { get; private set; }
     }
 
     [DataContract]
@@ -69,10 +97,12 @@ namespace PulseDrive.Core.Devices.Atk
         internal DragonflyR1SeMouseMacroSnapshotSlot(
             int slotIndex,
             int actionCount,
-            IList<string> rawActions)
+            IList<string> rawActions,
+            bool? dataChecksumValid)
         {
             SlotIndex = slotIndex;
             ActionCount = actionCount;
+            DataChecksumValid = dataChecksumValid;
             RawActions = new ReadOnlyCollection<string>(
                 new List<string>(rawActions));
         }
@@ -85,6 +115,9 @@ namespace PulseDrive.Core.Devices.Atk
 
         [DataMember(Order = 3)]
         public IList<string> RawActions { get; private set; }
+
+        [DataMember(Order = 4)]
+        public bool? DataChecksumValid { get; private set; }
     }
 
     public static class DragonflyR1SeMouseMacroSnapshotCodec
@@ -94,6 +127,28 @@ namespace PulseDrive.Core.Devices.Atk
             HidEndpoint endpoint,
             DragonflyR1SeDeviceIdentity identity,
             DateTimeOffset observedAtUtc)
+        {
+            return CreateCore(macros, endpoint, identity, observedAtUtc, null);
+        }
+
+        public static DragonflyR1SeMouseMacroSnapshot Create(
+            DragonflyR1SeMouseMacroObservation observation,
+            HidEndpoint endpoint,
+            DateTimeOffset observedAtUtc)
+        {
+            if (observation == null) throw new ArgumentNullException("observation");
+            List<DragonflyR1SeMouseMacroSnapshotBlock> blocks = new List<DragonflyR1SeMouseMacroSnapshotBlock>();
+            foreach (DragonflyR1SeMouseMacroBlockObservation block in observation.Blocks)
+                blocks.Add(new DragonflyR1SeMouseMacroSnapshotBlock(block));
+            return CreateCore(observation.Macros, endpoint, observation.Identity, observedAtUtc, blocks);
+        }
+
+        private static DragonflyR1SeMouseMacroSnapshot CreateCore(
+            IList<DragonflyR1SeMouseMacro> macros,
+            HidEndpoint endpoint,
+            DragonflyR1SeDeviceIdentity identity,
+            DateTimeOffset observedAtUtc,
+            IList<DragonflyR1SeMouseMacroSnapshotBlock> blocks)
         {
             ValidateInput(macros, endpoint, observedAtUtc);
 
@@ -113,7 +168,8 @@ namespace PulseDrive.Core.Devices.Atk
                 slots.Add(new DragonflyR1SeMouseMacroSnapshotSlot(
                     macro.SlotIndex,
                     macro.ActionCount,
-                    rawActions));
+                    rawActions,
+                    macro.DataChecksumValid));
             }
 
             return new DragonflyR1SeMouseMacroSnapshot(
@@ -125,7 +181,8 @@ namespace PulseDrive.Core.Devices.Atk
                 identity == null ? (byte?)null : identity.Mid,
                 identity == null ? (byte?)null : identity.RawStatusCode,
                 identity == null ? null : identity.Model.ToString(),
-                slots);
+                slots,
+                blocks);
         }
 
         public static string Serialize(
@@ -134,11 +191,19 @@ namespace PulseDrive.Core.Devices.Atk
             DragonflyR1SeDeviceIdentity identity,
             DateTimeOffset observedAtUtc)
         {
-            DragonflyR1SeMouseMacroSnapshot snapshot = Create(
-                macros,
-                endpoint,
-                identity,
-                observedAtUtc);
+            return SerializeSnapshot(Create(macros, endpoint, identity, observedAtUtc));
+        }
+
+        public static string Serialize(
+            DragonflyR1SeMouseMacroObservation observation,
+            HidEndpoint endpoint,
+            DateTimeOffset observedAtUtc)
+        {
+            return SerializeSnapshot(Create(observation, endpoint, observedAtUtc));
+        }
+
+        private static string SerializeSnapshot(DragonflyR1SeMouseMacroSnapshot snapshot)
+        {
             DataContractJsonSerializer serializer =
                 new DataContractJsonSerializer(
                     typeof(DragonflyR1SeMouseMacroSnapshot));

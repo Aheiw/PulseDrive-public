@@ -18,6 +18,53 @@ namespace PulseDrive.Core.Tests
             ReadFramesMatchOfficialEepromEnvelope(assert);
             ParserPreservesActionsAndTrimsOddPadding(assert);
             ParserRejectsMalformedAndOutOfRangeData(assert);
+            OfflineSlotEditsPreserveBaselineAndBoundCapacity(assert);
+        }
+
+        private static void OfflineSlotEditsPreserveBaselineAndBoundCapacity(Action<bool, string> assert)
+        {
+            byte[] baseline = new byte[384];
+            for (int index = 0; index < baseline.Length; index++) baseline[index] = 0xA7;
+            baseline[31] = 0;
+            baseline[32] = 0x55;
+            DragonflyR1SeMouseMacro macro;
+            assert(DragonflyR1SeMouseMacroCodec.TryParseSlotData(0, baseline, out macro) &&
+                macro.Actions.Count == 0,
+                "A complete empty slot validates its independent count/data checksum.");
+            DragonflyR1SeMouseMacroAction action = DragonflyR1SeMouseMacroCodec.CreateAction(
+                1, true, 6, 0, 258);
+            assert(BytesEqual(action.CopyRawBytes(), new byte[] { 0x81, 6, 0, 1, 2 }) &&
+                action.DelayMilliseconds == 258,
+                "Official macro UI milliseconds map directly to the big-endian event delay.");
+            List<DragonflyR1SeMouseMacroAction> actions = new List<DragonflyR1SeMouseMacroAction>();
+            for (int index = 0; index < 69; index++) actions.Add(action);
+            byte[] merged = DragonflyR1SeMouseMacroCodec.MergeSlotData(0, baseline, actions);
+            assert(DragonflyR1SeMouseMacroCodec.TryParseSlotData(0, merged, out macro) &&
+                macro.Actions.Count == 69 && macro.Actions[68].Value1 == 6 &&
+                merged[30] == 0xA7 && merged[378] == 0xA7 && merged[383] == 0xA7 &&
+                baseline[31] == 0,
+                "A 69-action offline edit preserves the slot header and all trailing unknown bytes.");
+            actions.Add(action);
+            bool rejected = false;
+            try { DragonflyR1SeMouseMacroCodec.MergeSlotData(0, baseline, actions); }
+            catch (ArgumentOutOfRangeException) { rejected = true; }
+            assert(rejected, "Offline edits reject the official setter's 70-action block overflow.");
+            byte[] seventy = new byte[384];
+            seventy[31] = 70;
+            seventy[382] = 0x0F;
+            assert(DragonflyR1SeMouseMacroCodec.TryParseSlotData(0, seventy, out macro) &&
+                macro.Actions.Count == 70,
+                "Complete 70-action observations remain readable even when new edits are bounded to 69.");
+            merged[377] ^= 1;
+            assert(!DragonflyR1SeMouseMacroCodec.TryParseSlotData(0, merged, out macro),
+                "Full slot parsing rejects a corrupt count/data checksum.");
+            assert(!DragonflyR1SeMouseMacroCodec.TryParseSlotData(0, new byte[383], out macro),
+                "An incomplete macro slot cannot serve as a recoverable baseline.");
+        }
+
+        private static bool BytesEqual(byte[] left, byte[] right)
+        {
+            return BitConverter.ToString(left) == BitConverter.ToString(right);
         }
 
         private static void ReadableSlotAddressesAreBounded(Action<bool, string> assert)

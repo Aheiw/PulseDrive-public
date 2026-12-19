@@ -22,6 +22,147 @@ namespace PulseDrive.Core.Tests
             ReadsCapturedWirelessSettingsSample(assert);
             PublicWritesAreBlockedBeforeHid(assert);
             PreservesRawPerformanceFieldsAndStatus(assert);
+            ExtendedReadRetainsTargetFields(assert);
+            ExtendedReadStopsAtTransactionBoundaries(assert);
+            DebounceEditsUseOfficialValues(assert);
+        }
+
+        private static void DebounceEditsUseOfficialValues(Action<bool, string> assert)
+        {
+            FakeTransport transport = new FakeTransport(
+                new byte[] { 1, 84, 3, 82, 0, 85 },
+                new byte[] { 0xFE, 0x57, 1, 84, 6, 79, 0, 85, 0, 85 });
+            DragonflyR1SeMouseSettings settings = new DragonflyR1SeMouseSettingsService(
+                transport, Path.GetTempPath()).ReadAsync(
+                    CreateEndpoint(), TimeSpan.FromSeconds(3), CancellationToken.None).GetAwaiter().GetResult();
+            assert(settings.DebounceMilliseconds == 254 &&
+                BytesEqual(DragonflyR1SeMouseSettingsCodec.CreateDesiredPerformanceBlock(settings, 254),
+                    transport.PerformanceBlock),
+                "Checksum-valid unknown debounce codes remain readable and can be left unchanged.");
+            foreach (int value in new[] { 0, 1, 2, 4, 8, 15, 20 })
+            {
+                byte[] changed = DragonflyR1SeMouseSettingsCodec.CreateDesiredPerformanceBlock(settings, value);
+                assert(changed[0] == value && changed[1] == unchecked((byte)(85 - value)) &&
+                    changed[2] == 1 && changed[9] == 85,
+                    "Offline debounce changes touch only the official value/checksum pair.");
+            }
+            Throws<ArgumentOutOfRangeException>(delegate
+            {
+                DragonflyR1SeMouseSettingsCodec.CreateDesiredPerformanceBlock(settings, 7);
+            }, assert, "An arbitrary value inside the former 0..30 range is not an official debounce choice.");
+        }
+
+        private static void ExtendedReadStopsAtTransactionBoundaries(Action<bool, string> assert)
+        {
+            FakeTransport transport = new FakeTransport();
+            Throws<InvalidOperationException>(delegate
+            {
+                new DragonflyR1SeMouseSettingsService(transport, Path.GetTempPath())
+                    .ReadExtendedPerformanceAsync(
+                        new HidEndpoint("atk-receiver-performance", 0x3554, 0xF58E, 0xFF02, 2, 17, 17, 0),
+                        TimeSpan.FromSeconds(3), CancellationToken.None).GetAwaiter().GetResult();
+            }, assert, "Extended performance rejects the unconfirmed receiver before HID.");
+            assert(transport.IdentityReads == 0 && transport.ReadAddresses.Count == 0,
+                "Receiver performance rejection performs no preflight or configuration query.");
+
+            transport = new FakeTransport { UnknownIdentity = true };
+            AssertExtendedFailure<InvalidDataException>(transport, 0, assert,
+                "An unknown identity prevents all extended EEPROM reads.");
+            transport = new FakeTransport { CorruptAddress = 0xA9 };
+            AssertExtendedFailure<InvalidDataException>(transport, 1, assert,
+                "A corrupt before-performance frame stops before B3 without retrying.");
+            transport = new FakeTransport { CorruptAddress = 0xB3 };
+            AssertExtendedFailure<InvalidDataException>(transport, 2, assert,
+                "A corrupt after-performance frame is rejected without retrying.");
+
+            foreach (int stopAfter in new[] { -1, 0xA9, 0xB3 })
+            {
+                using (CancellationTokenSource cancellation = new CancellationTokenSource())
+                {
+                    transport = new FakeTransport();
+                    transport.AfterResponse = delegate(int address)
+                    {
+                        if (address == stopAfter) cancellation.Cancel();
+                    };
+                    FakeTransport current = transport;
+                    Throws<OperationCanceledException>(delegate
+                    {
+                        new DragonflyR1SeMouseSettingsService(current, Path.GetTempPath())
+                            .ReadExtendedPerformanceAsync(
+                                CreateEndpoint(), TimeSpan.FromSeconds(3), cancellation.Token).GetAwaiter().GetResult();
+                    }, assert, "Cancellation after any response prevents a successful extended snapshot.");
+                    assert(transport.ReadAddresses.Count == (stopAfter == -1 ? 0 : stopAfter == 0xA9 ? 1 : 2),
+                        "Canceled extended reads issue no later block or hidden write.");
+                }
+            }
+            transport = new FakeTransport();
+            transport.AfterResponse = delegate(int address) { if (address == 0xB3) Thread.Sleep(150); };
+            FakeTransport late = transport;
+            Throws<TimeoutException>(delegate
+            {
+                new DragonflyR1SeMouseSettingsService(late, Path.GetTempPath()).ReadExtendedPerformanceAsync(
+                    CreateEndpoint(), TimeSpan.FromMilliseconds(100), CancellationToken.None).GetAwaiter().GetResult();
+            }, assert, "A final response returned after the total deadline cannot become a successful snapshot.");
+            assert(transport.WriteCount == 0 && transport.ReadAddresses.Count == 2,
+                "Deadline expiry performs no retries, rollback, or write.");
+        }
+
+        private static void AssertExtendedFailure<T>(
+            FakeTransport transport, int expectedReads, Action<bool, string> assert, string message) where T : Exception
+        {
+            Throws<T>(delegate
+            {
+                new DragonflyR1SeMouseSettingsService(transport, Path.GetTempPath()).ReadExtendedPerformanceAsync(
+                    CreateEndpoint(), TimeSpan.FromSeconds(3), CancellationToken.None).GetAwaiter().GetResult();
+            }, assert, message);
+            assert(transport.IdentityReads == 1 && transport.ReadAddresses.Count == expectedReads &&
+                transport.WriteCount == 0, "Extended read failures stop at the failing boundary.");
+        }
+
+        private static void Throws<T>(Action action, Action<bool, string> assert, string message) where T : Exception
+        {
+            bool rejected = false;
+            try { action(); }
+            catch (T) { rejected = true; }
+            assert(rejected, message);
+        }
+
+        private static void ExtendedReadRetainsTargetFields(Action<bool, string> assert)
+        {
+            FakeTransport transport = new FakeTransport(
+                new byte[] { 1, 84, 3, 82, 0, 85 },
+                new byte[] { 8, 77, 1, 84, 90, 251, 0, 85, 2, 83 });
+            transport.RawStatus = 0x7F;
+            DragonflyR1SePerformanceObservation result =
+                new DragonflyR1SeMouseSettingsService(transport, Path.GetTempPath())
+                    .ReadExtendedPerformanceAsync(
+                        new HidEndpoint("atk-extended-performance", 0x3554, 0xF58F, 0xFF02, 2, 17, 17, 0),
+                        TimeSpan.FromSeconds(3), CancellationToken.None).GetAwaiter().GetResult();
+            assert(transport.IdentityReads == 1 && transport.ReadAddresses.Count == 2 &&
+                transport.ReadAddresses[0] == 0xA9 && transport.ReadAddresses[1] == 0xB3 &&
+                transport.WriteCount == 0, "Extended performance reads identity and exactly two official blocks.");
+            assert(result.MotionSync == true && result.LinearCorrection == false && result.RippleControl == null &&
+                result.SleepSeconds == 900 && result.DebounceRawCode == 8,
+                "Official UI values decode only recognized booleans and sleep codes.");
+            assert(result.BeforeRawStatusCode == 0x7F && result.AfterRawStatusCode == 0x7F &&
+                result.SensorSleepEnabledRawCode == 1 && result.SensorSleepTimeRawCode == 90 &&
+                result.SensorModeRawCode == 0 && result.RfTxTimeRawCode == 0xEE,
+                "After-performance fields and unknown RF values remain exact raw observations.");
+            byte[] raw = result.CopyAfterBlock();
+            raw[8] = 0;
+            assert(result.RfTxTimeRawCode == 0xEE, "Extended raw performance baselines are immutable.");
+            assert(BytesEqual(DragonflyR1SeMouseSettingsCodec.CreateAfterPerformanceReadRequest(),
+                new byte[] { 8, 8, 0, 0, 0xB3, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x88 }),
+                "After-performance getter matches the fixed official B3 read envelope.");
+            byte[] invalid = CreateResponse(0xB3, new byte[] { 0, 85, 1, 84, 6, 79, 0, 85, 0, 84 });
+            byte[] ignored;
+            byte status;
+            assert(!DragonflyR1SeMouseSettingsCodec.TryParseAfterPerformanceReadResponse(
+                invalid, out ignored, out status), "A valid frame checksum cannot hide a corrupt performance pair.");
+            Throws<ArgumentException>(delegate
+            {
+                DragonflyR1SeMouseSettingsCodec.CreateWriteRequest(0xB3, result.CopyAfterBlock());
+            }, assert, "Adding the B3 getter does not expand the generic EEPROM write whitelist.");
         }
 
         private static void PreservesRawPerformanceFieldsAndStatus(Action<bool, string> assert)
@@ -188,6 +329,10 @@ namespace PulseDrive.Core.Tests
             public readonly List<int> ReadAddresses = new List<int>();
             public int WriteCount;
             public byte RawStatus;
+            public int IdentityReads;
+            public bool UnknownIdentity;
+            public int CorruptAddress = -1;
+            public Action<int> AfterResponse;
 
             public FakeTransport()
                 : this(
@@ -218,6 +363,14 @@ namespace PulseDrive.Core.Tests
                 {
                     return Task.FromCanceled<byte[]>(cancellationToken);
                 }
+                if (request != null && request.Length == 17 && request[1] == 0x10)
+                {
+                    IdentityReads++;
+                    byte[] identity = { 8, 0x10, 0, 0, 0, 0, 2, 0x1F, 0, 0, 0, 0, 0, 0, 0, 0, 0x1C };
+                    if (UnknownIdentity) { identity[6] = 3; identity[16]--; }
+                    if (AfterResponse != null) AfterResponse(-1);
+                    return Task.FromResult(identity);
+                }
                 if (request == null ||
                     request.Length != 17 ||
                     request[1] != 0x08)
@@ -239,6 +392,8 @@ namespace PulseDrive.Core.Tests
                 {
                     return Task.FromResult(Response(address, PerformanceBlock));
                 }
+                if (address == 0xB3)
+                    return Task.FromResult(Response(address, new byte[] { 0, 85, 1, 84, 90, 251, 0, 85, 0xEE, 0x67 }));
                 throw new InvalidDataException("Unexpected ATK test EEPROM address.");
             }
 
@@ -247,6 +402,8 @@ namespace PulseDrive.Core.Tests
                 byte[] response = CreateResponse(address, block);
                 response[2] = RawStatus;
                 response[16] = unchecked((byte)(response[16] - RawStatus));
+                if (address == CorruptAddress) response[16] ^= 1;
+                if (AfterResponse != null) AfterResponse(address);
                 return response;
             }
 

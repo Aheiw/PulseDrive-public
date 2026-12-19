@@ -98,7 +98,7 @@ namespace PulseDrive.App
 
             TextBlock evidence = new TextBlock
             {
-                Text = "编码与地址依据来自官方程序静态代码。当前接口映射和设备回包尚未真机验证；写入会修改板载 EEPROM。",
+                Text = "当前仅显示读取结果；设备写入与恢复尚未验证。",
                 FontSize = 12,
                 Foreground = WarningBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -153,6 +153,7 @@ namespace PulseDrive.App
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
             };
             StackPanel rows = new StackPanel();
+            byte[][] rawBlocks = baseline.CopyDpiBlocks();
             for (int stage = 0; stage < 8; stage++)
             {
                 Grid row = new Grid
@@ -190,7 +191,11 @@ namespace PulseDrive.App
                 int? value = baseline.DpiValues[stage];
                 input.Text = value.HasValue
                     ? value.Value.ToString(CultureInfo.InvariantCulture)
-                    : String.Empty;
+                    : baseline.XDpiValues[stage].HasValue && baseline.YDpiValues[stage].HasValue
+                        ? "X " + baseline.XDpiValues[stage].Value + " / Y " + baseline.YDpiValues[stage].Value
+                        : "未知原始码";
+                input.IsEnabled = DragonflyR1SeConnectionClassifier.HasVerifiedSettingsWritePath(endpoint);
+                input.ToolTip = BitConverter.ToString(rawBlocks[stage / 2], (stage % 2) * 4, 4);
                 Grid.SetColumn(input, 1);
                 row.Children.Add(input);
                 _dpiInputs.Add(input);
@@ -267,6 +272,7 @@ namespace PulseDrive.App
             };
 
             UpdateVisibleStages();
+            _stageCount.IsEnabled = DragonflyR1SeConnectionClassifier.HasVerifiedSettingsWritePath(endpoint);
         }
 
         internal bool Changed
@@ -387,10 +393,12 @@ namespace PulseDrive.App
                 _applyButton.IsEnabled = !_baselineStale &&
                     DragonflyR1SeConnectionClassifier.HasVerifiedSettingsWritePath(_endpoint);
                 _closeButton.IsEnabled = true;
-                _stageCount.IsEnabled = !_baselineStale;
+                bool canEdit = !_baselineStale &&
+                    DragonflyR1SeConnectionClassifier.HasVerifiedSettingsWritePath(_endpoint);
+                _stageCount.IsEnabled = canEdit;
                 for (int stage = 0; stage < _dpiInputs.Count; stage++)
                 {
-                    _dpiInputs[stage].IsEnabled = !_baselineStale;
+                    _dpiInputs[stage].IsEnabled = canEdit;
                 }
                 if (_baselineStale)
                 {

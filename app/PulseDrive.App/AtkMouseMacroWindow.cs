@@ -25,22 +25,22 @@ namespace PulseDrive.App
 
         private readonly IList<DragonflyR1SeMouseMacro> _macros;
         private readonly HidEndpoint _endpoint;
-        private readonly DragonflyR1SeDeviceIdentity _identity;
+        private readonly DragonflyR1SeMouseMacroObservation _observation;
         private readonly DateTimeOffset _observedAtUtc;
         private readonly ListView _slots;
         private readonly ListView _actions;
         private readonly TextBlock _selectionSummary;
 
         public AtkMouseMacroWindow(
-            IList<DragonflyR1SeMouseMacro> macros,
+            DragonflyR1SeMouseMacroObservation observation,
             HidEndpoint endpoint,
-            DragonflyR1SeDeviceIdentity identity,
             DateTimeOffset observedAtUtc)
         {
-            if (macros == null)
+            if (observation == null)
             {
-                throw new ArgumentNullException("macros");
+                throw new ArgumentNullException("observation");
             }
+            IList<DragonflyR1SeMouseMacro> macros = observation.Macros;
             if (macros.Count != DragonflyR1SeMouseMacroCodec.ReadableSlotCount)
             {
                 throw new ArgumentException(
@@ -60,7 +60,7 @@ namespace PulseDrive.App
 
             _macros = macros;
             _endpoint = endpoint;
-            _identity = identity;
+            _observation = observation;
             _observedAtUtc = observedAtUtc;
             Title = "ATK 宏槽只读候选";
             Width = 1040;
@@ -124,7 +124,7 @@ namespace PulseDrive.App
 
             TextBlock evidence = new TextBlock
             {
-                Text = "官方静态代码对应 7 个可读槽；当前 FF02 端点映射与设备回包尚未真机验证。分字段仅为原始候选值，动作含义和延迟单位未知。",
+                Text = "7 个宏槽 · 延迟单位为毫秒。设备效果尚未验证；此读取结果不包含完整恢复基线。",
                 FontSize = 12,
                 Foreground = WarningBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -243,9 +243,8 @@ namespace PulseDrive.App
             try
             {
                 string json = DragonflyR1SeMouseMacroSnapshotCodec.Serialize(
-                    _macros,
+                    _observation,
                     _endpoint,
-                    _identity,
                     _observedAtUtc);
                 File.WriteAllText(
                     dialog.FileName,
@@ -293,7 +292,7 @@ namespace PulseDrive.App
             columns.Columns.Add(CreateActionColumn("bit7", "DownFlag", 52));
             columns.Columns.Add(CreateActionColumn("值 1（原始）", "Value1", 92));
             columns.Columns.Add(CreateActionColumn("值 2（原始）", "Value2", 92));
-            columns.Columns.Add(CreateActionColumn("延迟字段（单位未知）", "Delay", 156));
+            columns.Columns.Add(CreateActionColumn("延迟（ms）", "Delay", 156));
             columns.Columns.Add(CreateActionColumn("原始 5 字节", "RawBytes", 172));
             list.View = columns;
             return list;
@@ -338,6 +337,9 @@ namespace PulseDrive.App
             {
                 _selectionSummary.Text += " · 此槽未报告动作";
             }
+            _selectionSummary.Text += macro.DataChecksumValid.HasValue
+                ? macro.DataChecksumValid.Value ? " · 数据校验通过" : " · 数据校验不匹配"
+                : " · 数据校验字节未读取";
         }
 
         private sealed class MacroActionRow

@@ -40,6 +40,7 @@ namespace PulseDrive.Core.Protocols.Atk
         public byte Value1 { get; private set; }
         public byte Value2 { get; private set; }
         public ushort Delay { get; private set; }
+        public ushort DelayMilliseconds { get { return Delay; } }
 
         public byte[] CopyRawBytes()
         {
@@ -54,15 +55,18 @@ namespace PulseDrive.Core.Protocols.Atk
         internal DragonflyR1SeMouseMacro(
             int slotIndex,
             byte actionCount,
-            List<DragonflyR1SeMouseMacroAction> actions)
+            List<DragonflyR1SeMouseMacroAction> actions,
+            bool? dataChecksumValid = null)
         {
             SlotIndex = slotIndex;
             ActionCount = actionCount;
+            DataChecksumValid = dataChecksumValid;
             _actions = new ReadOnlyCollection<DragonflyR1SeMouseMacroAction>(actions);
         }
 
         public int SlotIndex { get; private set; }
         public byte ActionCount { get; private set; }
+        public bool? DataChecksumValid { get; private set; }
         public IList<DragonflyR1SeMouseMacroAction> Actions { get { return _actions; } }
     }
 
@@ -73,6 +77,7 @@ namespace PulseDrive.Core.Protocols.Atk
         public const byte GetEepromCommand = 0x08;
         public const int ReadableSlotCount = 7;
         public const int MaximumActionCount = 0x46;
+        public const int MaximumEditableActionCount = 69;
         public const int ActionLength = 5;
         public const int ActionBlockLength = 10;
         public const int SlotLength = 0x180;
@@ -80,6 +85,58 @@ namespace PulseDrive.Core.Protocols.Atk
         public const int ActionsOffset = 0x20;
 
         private const int FirstSlotAddress = 0x0300;
+
+        public static DragonflyR1SeMouseMacroAction CreateAction(
+            byte keyTypeCode, bool isDown, byte value1, byte value2, ushort delayMilliseconds)
+        {
+            if (keyTypeCode > 6) throw new ArgumentOutOfRangeException("keyTypeCode");
+            if (delayMilliseconds == 0) throw new ArgumentOutOfRangeException("delayMilliseconds");
+            return new DragonflyR1SeMouseMacroAction(new[]
+            {
+                (byte)(keyTypeCode | (isDown ? 0x80 : 0x40)), value1, value2,
+                (byte)(delayMilliseconds >> 8), (byte)delayMilliseconds
+            }, 0);
+        }
+
+        public static bool TryParseSlotData(int slot, byte[] raw, out DragonflyR1SeMouseMacro macro)
+        {
+            macro = null;
+            if (slot < 0 || slot >= ReadableSlotCount || raw == null || raw.Length != SlotLength ||
+                raw[CountOffset] > MaximumActionCount) return false;
+            int count = raw[CountOffset];
+            int end = ActionsOffset + count * ActionLength;
+            int sum = 0;
+            for (int index = CountOffset; index <= end; index++) sum += raw[index];
+            if ((sum & 0xFF) != 0x55) return false;
+            List<DragonflyR1SeMouseMacroAction> actions = new List<DragonflyR1SeMouseMacroAction>(count);
+            for (int index = 0; index < count; index++)
+                actions.Add(new DragonflyR1SeMouseMacroAction(raw, ActionsOffset + index * ActionLength));
+            macro = new DragonflyR1SeMouseMacro(slot, (byte)count, actions, true);
+            return true;
+        }
+
+        // This edits a complete caller-supplied baseline in memory and creates no device write frame.
+        public static byte[] MergeSlotData(int slot, byte[] baseline, IList<DragonflyR1SeMouseMacroAction> actions)
+        {
+            DragonflyR1SeMouseMacro ignored;
+            if (!TryParseSlotData(slot, baseline, out ignored))
+                throw new ArgumentException("A complete checksum-valid macro slot is required.", "baseline");
+            if (actions == null) throw new ArgumentNullException("actions");
+            if (actions.Count > MaximumEditableActionCount)
+                throw new ArgumentOutOfRangeException("actions", "Seventy actions require an overflowing final ten-byte write block.");
+            byte[] result = (byte[])baseline.Clone();
+            result[CountOffset] = (byte)actions.Count;
+            int sum = actions.Count;
+            for (int index = 0; index < actions.Count; index++)
+            {
+                if (actions[index] == null) throw new ArgumentException("Null macro action.", "actions");
+                byte[] raw = actions[index].CopyRawBytes();
+                Buffer.BlockCopy(raw, 0, result, ActionsOffset + index * ActionLength, ActionLength);
+                foreach (byte value in raw) sum += value;
+            }
+            result[ActionsOffset + actions.Count * ActionLength] = unchecked((byte)(0x55 - sum));
+            return result;
+        }
 
         public static int GetReadableSlotAddress(int slotIndex)
         {
@@ -209,7 +266,17 @@ namespace PulseDrive.Core.Protocols.Atk
                 }
             }
 
-            macro = new DragonflyR1SeMouseMacro(slotIndex, actionCount, actions);
+            // The official getter fetches the data checksum only when the action count is odd.
+            bool? checksumValid = null;
+            if ((actionCount & 1) != 0)
+            {
+                int sum = actionCount;
+                foreach (DragonflyR1SeMouseMacroAction action in actions)
+                    foreach (byte value in action.CopyRawBytes()) sum += value;
+                sum += actionBlocks[actionBlocks.Count - 1][ActionLength];
+                checksumValid = (sum & 0xFF) == 0x55;
+            }
+            macro = new DragonflyR1SeMouseMacro(slotIndex, actionCount, actions, checksumValid);
             return true;
         }
 

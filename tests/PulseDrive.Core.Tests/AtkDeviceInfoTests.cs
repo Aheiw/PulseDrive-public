@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using PulseDrive.Core.Devices.Atk;
@@ -24,6 +25,89 @@ namespace PulseDrive.Core.Tests
             ConfigParserPreservesRawIndex(assert);
             ReaderUsesOnlyObservedInputOutputEndpoint(assert);
             ReaderStopsAfterFirstResponseCancellation(assert);
+            ConnectionPreflightIsReadOnlyAndBounded(assert);
+        }
+
+        private static void ConnectionPreflightIsReadOnlyAndBounded(Action<bool, string> assert)
+        {
+            byte[] expected = { 8, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x4A };
+            assert(BitConverter.ToString(DragonflyR1SeIdentityCodec.CreateOnlineReadRequest()) ==
+                BitConverter.ToString(expected), "Online preflight matches the fixed official 03 frame.");
+            foreach (byte status in new byte[] { 0, 1, 0x7F })
+            {
+                FakeHidTransport transport = new FakeHidTransport();
+                byte[] response = CreateResponse(3, status, 0x12, 0x34, 0x56);
+                response[2] = 0x6A;
+                SetChecksum(response);
+                transport.EnqueueResponse(response);
+                transport.EnqueueResponse(CreateResponse(0x10, 2, 0x1F));
+                DragonflyR1SeConnectionObservation result =
+                    new DragonflyR1SeMouseSettingsService(transport, Path.GetTempPath())
+                        .ReadConnectionAsync(CreateEndpoint(), TimeSpan.FromSeconds(3), CancellationToken.None)
+                        .GetAwaiter().GetResult();
+                assert(result.Online.MouseStatus == status && result.Online.RawStatusCode == 0x6A &&
+                    result.Online.CopyRawReport()[9] == 0x56,
+                    "Online observations preserve status and the complete RF payload.");
+                assert(transport.Requests.Count == (status == 1 ? 2 : 1) &&
+                    (status == 1 ? result.Identity.Mid == 0x1F : result.Identity == null),
+                    "Only online byte 1 permits identity; offline and unknown codes stop.");
+                byte[] copy = result.Online.CopyRawReport();
+                copy[6] = 0xFF;
+                assert(result.Online.MouseStatus == status, "Connection observations retain immutable raw frames.");
+            }
+            FakeHidTransport malformed = new FakeHidTransport();
+            malformed.EnqueueResponse(CreateResponse(4, 1));
+            bool rejected = false;
+            try
+            {
+                new DragonflyR1SeMouseSettingsService(malformed, Path.GetTempPath())
+                    .ReadConnectionAsync(CreateEndpoint(), TimeSpan.FromSeconds(3), CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            }
+            catch (InvalidDataException) { rejected = true; }
+            assert(rejected && malformed.Requests.Count == 1,
+                "Malformed preflight stops without initialization, identity, or EEPROM operations.");
+            using (CancellationTokenSource cancellation = new CancellationTokenSource())
+            {
+                FakeHidTransport transport = new FakeHidTransport { CancelAfterFirstExchange = cancellation };
+                transport.EnqueueResponse(CreateResponse(3, 1));
+                bool cancelled = false;
+                try
+                {
+                    new DragonflyR1SeMouseSettingsService(transport, Path.GetTempPath())
+                        .ReadConnectionAsync(CreateEndpoint(), TimeSpan.FromSeconds(3), cancellation.Token)
+                        .GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException) { cancelled = true; }
+                assert(cancelled && transport.Requests.Count == 1,
+                    "Canceling after online status sends no identity or hidden setup command.");
+            }
+            foreach (bool cancel in new[] { false, true })
+            {
+                using (CancellationTokenSource cancellation = new CancellationTokenSource())
+                {
+                    FakeHidTransport transport = new FakeHidTransport();
+                    transport.EnqueueResponse(CreateResponse(3, 1));
+                    transport.EnqueueResponse(CreateResponse(0x10, 2, 0x1F));
+                    transport.AfterResponse = delegate
+                    {
+                        if (transport.Requests.Count != 2) return;
+                        if (cancel) cancellation.Cancel();
+                        else Thread.Sleep(150);
+                    };
+                    bool stopped = false;
+                    try
+                    {
+                        new DragonflyR1SeMouseSettingsService(transport, Path.GetTempPath()).ReadConnectionAsync(
+                            CreateEndpoint(), cancel ? TimeSpan.FromSeconds(3) : TimeSpan.FromMilliseconds(100),
+                            cancellation.Token).GetAwaiter().GetResult();
+                    }
+                    catch (OperationCanceledException) { stopped = cancel; }
+                    catch (TimeoutException) { stopped = !cancel; }
+                    assert(stopped && transport.Requests.Count == 2,
+                        "Connection preflight rejects a final identity response after cancellation or deadline.");
+                }
+            }
         }
 
         private static void FirmwareRequestMatchesOfficialReadCommand(Action<bool, string> assert)
@@ -401,6 +485,7 @@ namespace PulseDrive.Core.Tests
 
         private sealed class FakeHidTransport : IHidTransport
         {
+            internal Action AfterResponse;
             private readonly Queue<byte[]> _responses = new Queue<byte[]>();
 
             public readonly List<byte[]> Requests = new List<byte[]>();
@@ -437,6 +522,7 @@ namespace PulseDrive.Core.Tests
                 {
                     CancelAfterFirstExchange.Cancel();
                 }
+                if (AfterResponse != null) AfterResponse();
                 return Task.FromResult(response);
             }
 

@@ -49,10 +49,9 @@ if (rotations === table.length || value(0x183a) !== 'getUint8') {
 }
 
 const aliases = new Set(['a54_0xec8b17', 'a54_0x2f70']);
-for (const match of source.matchAll(/(_0x[0-9a-f]+)=a54_0xec8b17\b/g)) aliases.add(match[1]);
 for (let pass = 0; pass < 10; pass++) {
   let added = 0;
-  for (const match of source.matchAll(/(_0x[0-9a-f]+)=(_0x[0-9a-f]+)\b/g)) {
+  for (const match of source.matchAll(/(_0x[0-9a-f]+)=(a54_0xec8b17|a54_0x2f70|_0x[0-9a-f]+)\b/g)) {
     if (aliases.has(match[2]) && !aliases.has(match[1])) {
       aliases.add(match[1]);
       added++;
@@ -65,6 +64,11 @@ function readable(text) {
     (original, alias, index) => aliases.has(alias) ? JSON.stringify(value(Number(index))) : original);
 }
 const spans = [
+  ['routes', 3149000, 3151000],
+  ['webhid-device', source.indexOf('class WebHidGeneral'), source.indexOf('var Ng=')],
+  ['connection-manager', source.indexOf('Ns=async function'), source.indexOf('function DM(')],
+  ['connection-reports', source.indexOf('class DownLoadData'), source.indexOf('class MouseCIDMID')],
+  ['compx-transport', source.indexOf('let Kp=class HidDevice'), source.indexOf('class Compx extends Kp')],
   ['report-envelope', source.indexOf('let zg='), source.indexOf('var Jg,')],
   ['enums-addresses', source.indexOf('var Jg,'), source.indexOf('class DownLoadData')],
   ['report-and-settings', 1155000, 1183100],
@@ -79,12 +83,30 @@ for (const name of [
   anchors[name] = source.indexOf(`class ${name}`);
 }
 const references = [];
+const connectionNames = new Set([
+  'requestDevice', 'getDevices', 'open', 'collections', 'inputReports', 'outputReports',
+  'getWirelessMouseOnline', 'getMouseCIDMID', 'downLoadData', 'downLoadDriverStatus',
+  'getMouseReportRateDpi', 'getMouseBeforePerformanceSetting', 'getMouseAfterPerformanceSetting',
+  'getMouseButton', 'getShortcutAction', 'getMouseMacroList', 'setMouseButtonOne',
+  'setShortcutAction', 'setMouseMacroList'
+]);
+const connectionReferences = [];
 for (const match of source.matchAll(/\b(a54_0xec8b17|a54_0x2f70|_0x[0-9a-f]+)\((0x[0-9a-f]+)\)/g)) {
   if (aliases.has(match[1]) &&
       ['r1-se', 'r1-se+', '2,29', '2,30', '2,31', '2,32'].includes(value(Number(match[2])))) {
     references.push({ offset: match.index, value: value(Number(match[2])) });
   }
+  if (match.index >= 956000 && aliases.has(match[1]) &&
+      connectionNames.has(value(Number(match[2])))) {
+    connectionReferences.push({ offset: match.index, value: value(Number(match[2])) });
+  }
 }
+for (const match of source.matchAll(/(['"])([A-Za-z][A-Za-z0-9]+)\1/g)) {
+  if (match.index >= 956000 && connectionNames.has(match[2])) {
+    connectionReferences.push({ offset: match.index, value: match[2] });
+  }
+}
+connectionReferences.sort((left, right) => left.offset - right.offset);
 fs.mkdirSync(output, { recursive: true });
 for (const [name, start, end] of spans) {
   if (start < 0 || end <= start) throw new Error(`Missing official anchor ${name}.`);
@@ -96,9 +118,17 @@ for (const { offset, value: model } of references) {
     `Model ${model}; source UTF-16 offset ${offset}\n` +
     readable(source.slice(Math.max(0, offset - 400), offset + 900)));
 }
+for (const { offset, value: name } of connectionReferences) {
+  fs.writeFileSync(path.join(output, `connection-${name}-${offset}.txt`),
+    `SHA256 ${hash}\nReference ${name}; source UTF-16 offset ${offset}\n` +
+    readable(source.slice(Math.max(0, offset - 1400), offset + 2200)));
+}
 fs.writeFileSync(path.join(output, 'manifest.json'), JSON.stringify({
   source: path.basename(input), sha256: hash, stringCount: table.length, rotations,
   offsetUnit: 'JavaScript UTF-16 code units, zero based', spans, anchors, modelReferences: references,
+  connectionReferences,
   method: 'Literal table parsing and bounded numeric rotation; no downloaded JavaScript executed.'
 }, null, 2));
+fs.writeFileSync(path.join(output, 'asset-names.json'), JSON.stringify(
+  table.filter(item => /(?:^|\/)[^/]+\.js$/.test(item)), null, 2));
 console.log(JSON.stringify({ sha256: hash, stringCount: table.length, rotations, spans: spans.length }));

@@ -10,6 +10,39 @@ using PulseDrive.Core.Transport;
 
 namespace PulseDrive.Core.Devices.Atk
 {
+    public sealed class DragonflyR1SeMouseMacroBlockObservation
+    {
+        private readonly byte[] _report;
+
+        internal DragonflyR1SeMouseMacroBlockObservation(byte[] report)
+        {
+            _report = (byte[])report.Clone();
+        }
+
+        public int Address { get { return (_report[3] << 8) | _report[4]; } }
+        public int Length { get { return _report[5]; } }
+        public byte RawStatusCode { get { return _report[2]; } }
+        public byte[] CopyRawReport() { return (byte[])_report.Clone(); }
+    }
+
+    public sealed class DragonflyR1SeMouseMacroObservation
+    {
+        internal DragonflyR1SeMouseMacroObservation(
+            DragonflyR1SeDeviceIdentity identity, IList<DragonflyR1SeMouseMacro> macros,
+            IList<DragonflyR1SeMouseMacroBlockObservation> blocks)
+        {
+            Identity = identity;
+            Macros = new ReadOnlyCollection<DragonflyR1SeMouseMacro>(
+                new List<DragonflyR1SeMouseMacro>(macros));
+            Blocks = new ReadOnlyCollection<DragonflyR1SeMouseMacroBlockObservation>(
+                new List<DragonflyR1SeMouseMacroBlockObservation>(blocks));
+        }
+
+        public DragonflyR1SeDeviceIdentity Identity { get; private set; }
+        public IList<DragonflyR1SeMouseMacro> Macros { get; private set; }
+        public IList<DragonflyR1SeMouseMacroBlockObservation> Blocks { get; private set; }
+    }
+
     public sealed class DragonflyR1SeMouseMacroReader
     {
         private const ushort VendorId = 0x3554;
@@ -33,6 +66,14 @@ namespace PulseDrive.Core.Devices.Atk
             HidEndpoint endpoint,
             TimeSpan timeout,
             CancellationToken cancellationToken)
+        {
+            DragonflyR1SeMouseMacroObservation snapshot =
+                await ReadObservationAsync(endpoint, timeout, cancellationToken).ConfigureAwait(false);
+            return snapshot.Macros;
+        }
+
+        public async Task<DragonflyR1SeMouseMacroObservation> ReadObservationAsync(
+            HidEndpoint endpoint, TimeSpan timeout, CancellationToken cancellationToken)
         {
             ValidateEndpoint(endpoint);
             if (timeout <= TimeSpan.Zero)
@@ -61,6 +102,8 @@ namespace PulseDrive.Core.Devices.Atk
                 List<DragonflyR1SeMouseMacro> macros =
                     new List<DragonflyR1SeMouseMacro>(
                         DragonflyR1SeMouseMacroCodec.ReadableSlotCount);
+                List<DragonflyR1SeMouseMacroBlockObservation> observations =
+                    new List<DragonflyR1SeMouseMacroBlockObservation>();
                 for (int slot = 0;
                     slot < DragonflyR1SeMouseMacroCodec.ReadableSlotCount;
                     slot++)
@@ -72,6 +115,7 @@ namespace PulseDrive.Core.Devices.Atk
                         headerPlan[0],
                         timeout,
                         elapsed,
+                        observations,
                         cancellationToken).ConfigureAwait(false);
                     byte actionCount = header[0];
                     if (actionCount > DragonflyR1SeMouseMacroCodec.MaximumActionCount)
@@ -90,6 +134,7 @@ namespace PulseDrive.Core.Devices.Atk
                             plan[index],
                             timeout,
                             elapsed,
+                            observations,
                             cancellationToken).ConfigureAwait(false));
                     }
 
@@ -107,7 +152,9 @@ namespace PulseDrive.Core.Devices.Atk
                     macros.Add(macro);
                 }
 
-                return new ReadOnlyCollection<DragonflyR1SeMouseMacro>(macros);
+                cancellationToken.ThrowIfCancellationRequested();
+                Remaining(timeout, elapsed);
+                return new DragonflyR1SeMouseMacroObservation(identity, macros, observations);
             }
         }
 
@@ -116,6 +163,7 @@ namespace PulseDrive.Core.Devices.Atk
             DragonflyR1SeMouseMacroReadBlock block,
             TimeSpan timeout,
             Stopwatch elapsed,
+            IList<DragonflyR1SeMouseMacroBlockObservation> observations,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -137,6 +185,7 @@ namespace PulseDrive.Core.Devices.Atk
                         block.Address));
             }
 
+            observations.Add(new DragonflyR1SeMouseMacroBlockObservation(response));
             return data;
         }
 
