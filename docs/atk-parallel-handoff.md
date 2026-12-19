@@ -2,14 +2,32 @@
 
 日期：2026-12-19。分支：`codex/atk-mouse-parallel`。
 基点：`433ff3efb87d849e6bd3bfe47e864a2c0296ee51`。
-代码与证据提交：`1e2cf8e`（Correct ATK EEPROM reads and gate unverified device writes）。
-此后仅追加本交接文档；最终交接以该分支 HEAD 为准。
+先前提交：`1e2cf8e`（EEPROM纠错与写入门控）、`17a4ae5`（交接）。
+本次实现/证据提交：`a433e2c4dd60d608bf925c7833d9c585a51f57e6`。
+追加校验/兼容测试提交：`3d4c45f3323e86b5ee96d607841c7ea046cf97d3`。
+包含动态UI证据、独立轴DPI纠错、快捷键/宏离线处理和只读事务边界；
+本交接文档另提交，最终交接以该分支HEAD为准。
 
 本批次是可审查的离线修正，**不代表整只鼠标完成验收**，不得提前据此执行“双方完成后合并”。
 键盘主目录的未提交修改没有被更改、提交、回退或覆盖。本分支没有自行合并。
 
 ## 已确认与修正
 
+- 新报告追到当前网页的动态Compx UI，固定五个官方资源哈希；选择设备、打开监听、
+  `03 -> 04 -> 01 -> 配置 -> 后续身份10`的实际顺序可复查。没有把键盘状态机移植到鼠标，
+  未重现加密机制，预检只实现显式03/10，不声称复刻完整初始化。
+- 当前网页已独立证实PAW3395SE的200..18000 DPI、277值以及独立X/Y编码。
+  修复共享高段扩展位24→22；X=02、Y=20。未知有效码和未启用槽原样保留，
+  DPI窗口显示独立轴/原始码，编辑与公开写入仍关闭。
+- 官方UI明确left/right/center/side1/side2/bottom六物理槽名、快捷键数据与宏上传/绑定调用。
+  新增可选快捷键只读API，默认按键读取不额外发包；单记录/快捷键离线合并保留未知尾部。
+- 宏UI确认1..65535毫秒延迟及FE/FD/FF/指定次数重复码。完整槽纯函数编辑上限69，
+  避开官方70条setter分块溢出。新增完整已读帧观测与导出，使用同事务身份；
+  校验字节未读到时明确null，不能将这类证据导出当成384字节恢复备份。
+- 防抖候选修改与主界面限官方0/1/2/4/8/15/20ms，其他读值仍保留、可保持不变。
+  新增F58F身份门控A9/B3显式只读观察，解读已证实开关/休眠码，未知值保留原始码。
+  新只读事务在最后回包后也检查总deadline和取消，不返回过期的成功快照。
+- 动态UI已静态证实setter零状态成功约定；它不代替目标ACK、回读或恢复，不解除写入门。
 - 当前网页官方样本重新下载，哈希与旧笔记相同；补了不执行下载脚本的固定样本分析器，
   输出报文、地址表、字段、按键/宏调用链及型号表的原始 UTF-16 偏移。
 - 修复实质协议错误：宏 EEPROM 读取应为 `08`，原 `06` 是配对结果查询。
@@ -25,25 +43,31 @@
 - 候选事务取消或超时不会回滚尚未发送的写入；备份前重查 deadline/cancel；
   回滚失败后停止继续写其他块，保留备份。真实设备不执行这些候选写入。
 
-完整官方证据与分连接模式对照：
-[atk-official-review-2026-12-19.md](atk-official-review-2026-12-19.md)。
+完整官方证据：
+[初次纠错与连接模式对照](atk-official-review-2026-12-19.md)、
+[当前动态UI与连接链复核](atk-compx-ui-review-2026-12-19.md)。
 
 ## 验证结果
 
 | 命令/检查 | 实际结果 |
 |---|---|
-| `cmd /c build.cmd` | Windows Core、HID、测试、WPF 编译通过；7,872 条断言 |
-| `PulseDrive.Core.Tests.exe --test-atk` | 1,103 条 ATK 离线断言 |
+| `cmd /c build.cmd` | Windows Core、HID、测试、WPF 编译通过；7,985 条断言 |
+| `PulseDrive.Core.Tests.exe --test-atk` | 1,216 条 ATK 离线断言 |
 | `pwsh -NoProfile -File tools/verify-build-manifest.ps1` | 124 个 C# 文件与 124 个显式构建路径完整 |
-| `node tools/analyze-atk-official.cjs ...` | 固定 SHA256、7,719 字符串、452 次有界轮转、5 个区段及型号引用 |
+| `node tools/analyze-atk-official.cjs ...` | 固定 SHA256、7,719 字符串、452 次有界轮转、10区段及连接/型号引用 |
+| `node tools/analyze-atk-compx-ui.cjs ...` | 固定SHA256、659字符串、323次轮转、8区段及UI调用偏移 |
+| `node tools/verify-atk-auxiliary.cjs ...` | 固定SHA256，200查表项逐项与本地一致，共277支持值 |
+| `node tools/verify-atk-ui-assets.cjs ...` | 两个固定资源、4个路由/宏单位字面量锚点 |
+| 资源哈希负例 | 5个逐字节改动的资源均在创建分析输出前拒绝 |
 | `git -c core.whitespace=cr-at-eol diff --check` | 通过；保留各既有文件的原始换行风格 |
-| HID 枚举 | 当前仅 F58E 接收器；FF02 I/O 长度17、ID08；FF04 Feature长度8、ID06 |
-| `PulseDrive.Core.Tests.exe --read-atk-identity` | 一次输入超时，无重试，没有得到身份 |
-| `PulseDrive.Core.Tests.exe --read-atk-buttons` | F58F 候选数0，HID查询前跳过 |
+| 历史HID枚举（本批未重跑） | 仅F58E；FF02 I/O长度17、ID08；FF04 Feature长度8、ID06 |
+| 历史 `--read-atk-identity`（本批未重跑） | 一次输入超时，无重试，没有得到身份 |
+| 历史 `--read-atk-buttons`（本批未重跑） | F58F候选数0，HID查询前跳过 |
 
 最终可运行产物：`artifacts/tests/Release/PulseDrive.exe`。
 官方样本与分析输出：`artifacts/atk-evidence/`，已被 Git 忽略，没有提交官方代码或设备数据。
 本轮没有设置写入、固件、配对、恢复出厂，也没有产生设备恢复备份。
+本次追加实现也没有执行任何硬件查询，不要求用户重复唤醒。
 
 ## 合并时的共享文件
 
@@ -51,8 +75,8 @@
 
 | 文件 | 本分支改动 |
 |---|---|
-| `app/PulseDrive.App/MainWindow.cs` | 仅鼠标参数编辑/应用按钮的路径门控及禁用原因 |
-| `tests/PulseDrive.Core.Tests/Program.cs` | ATK 专项入口、按钮诊断入口、新测试注册；原鼠标事务测试改调 internal 候选入口 |
+| `app/PulseDrive.App/MainWindow.cs` | 前批写入门控；本次鼠标防抖选项/索引映射、宏读取改用同事务观测、只接受官方SE/SE+身份的只读宏入口，DPI只读提示 |
+| `tests/PulseDrive.Core.Tests/Program.cs` | 前批专项/诊断入口及internal事务测试；本次仅鼠标fake写入7ms→8ms和两条返回值期望 |
 | `build.cmd` | 显式加入 Core AssemblyInfo、按键 codec/reader 和按键测试；不删除原有源文件 |
 | `src/PulseDrive.Core/AssemblyInfo.cs` | 新增测试程序集 friend；若主分支已有则合并属性，不能重复定义 |
 | `src/PulseDrive.Core/Devices/Atk/DragonflyR1SeCommandEvidenceCatalog.cs` | 只修 ATK 06/08 记录；F87 overload 与共享覆盖算法未改 |
@@ -61,18 +85,40 @@
 
 其余更改均在 ATK 专属协议、服务、窗口、测试或 `docs/atk-*` 与分析工具。
 没有修改 `HidEndpoint.cs`、`WindowsHidEnumerator.cs` 或任何 F87 专属文件。
+没有修改键盘预留的 `IHidTransport.cs`、`WindowsHidTransport.cs` 或Windows传输测试。
+本次没有新增C#文件，不改构建清单；原124源文件完整。
 读取报告 ID 时仅加载键盘工作区已有编译产物；合并后的公共枚举器仍由键盘主对话负责。
+
+本次相对 `17a4ae5` 的共享代码精确位置（以 `a433e2c` 为准）：
+
+- `MainWindow.cs:879` 防抖选项；`:3098` 选项转数值；`:3157` 读值反查与未知值提示。
+- `MainWindow.cs:1418` 与`:2910` 宏只读入口官方身份门控；
+  `:2942` 读取观测、`:2967` 窗口传递同事务结果；`:1443` DPI只读提示。
+- `Program.cs:2037` fake成功事务使用8ms；`:2049`、`:2052`返回值/字节期望随之更正。
+  身份失败`:2227`、`:2243`、`:2259`、陈旧基线`:2352`、
+  回滚`:2395`及回滚失败`:2445`也改用8ms，以便继续验证原故障路径。
+- 完整差异命令：
+  `git diff 17a4ae5 a433e2c -- app/PulseDrive.App/MainWindow.cs tests/PulseDrive.Core.Tests/Program.cs`。
+  不要用这些文件的鼠标分支旧基线整文件覆盖键盘目录。
+
+宏证据JSON保留原格式名、schema1及既有字段。`ObservedBlocks`为新增可选字段，
+旧列表重载未提供帧时省略；`Slots[].DataChecksumValid`可空，是新增的附加观察。
+旧调用方式仍编译运行，所有原字段保留；没有新增反序列化、导入或设备恢复路径。
+`true`表示实际已读字节的数据校验通过，`false`表示不匹配，`null`表示getter没有取到校验字节；
+`null`不得当成成功、空槽有效或可恢复证明。向后兼容为新增可选字段及保留旧API，
+不声称任意外部严格JSON schema校验器会接受未知字段。
 
 ## 未完成与下一步
 
 - 当前接收器身份仍超时；不能确认型号、配置、按键、宏或恢复。不要反复要求用户唤醒。
-- 旧桌面 HUB 2.3.39 样本位置未知；DPI 277 值/18,000上限仍为历史证据候选，需要重新定位
-  原样本再给出当前可复查位置，不能套用其他型号或 Holtek A6。
-- 按键六槽的物理对应、快捷键动作、宏延迟单位/执行语义、宏 setter 容量边界、
-  其他性能/休眠/灯效设置的目标取值仍未完整确认。
+- 旧桌面HUB2.3.39样本位置仍未知；当前DPI结论已有独立网页证据，不再以旧样本为前置。
+- 官方槽名/快捷键/宏单位/重复码/容量边界已有静态或离线证据，仍须逐键物理效果、
+  宏执行及断电保存验收。目标固件对其他性能/灯效/休眠高级模式的适用性仍待核对。
 - 公开写入重新开放前必须补齐当前型号路径、ACK 语义、严格可恢复备份格式/恢复入口、
   中断事务跨服务禁写与受控读回恢复；本批次没有宣称这些已完成。
 - 设备改键、宏上传、板载档切换、持久保存、实际效果均未通过验收。
+- 当前宏getter只产生部分槽观察，不是恢复基线；持久可校验备份/恢复入口、
+  中断事务跨实例禁写及有界恢复未实现，不能由现有回滚fake测试推定完成。
 
 现在不要求人工操作。以后确需设备确认时集中一轮：先在用户方便时提供一次有线连接，
 程序自动完成身份及可证实的只读基线；完整备份/恢复实现及验证通过后，才临时修改一个
