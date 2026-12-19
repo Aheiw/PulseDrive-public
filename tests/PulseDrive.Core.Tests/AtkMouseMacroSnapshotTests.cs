@@ -74,6 +74,11 @@ namespace PulseDrive.Core.Tests
             assert(json.IndexOf("IdentityRawStatusCode",
                 StringComparison.Ordinal) >= 0,
                 "snapshot serialization emits the uninterpreted identity status");
+            assert(snapshot.ObservedBlocks == null &&
+                json.IndexOf("\"ObservedBlocks\"", StringComparison.Ordinal) < 0 &&
+                snapshot.Slots[0].DataChecksumValid == false &&
+                snapshot.Slots[1].DataChecksumValid == null,
+                "Legacy schema1 callers omit optional frames and retain explicit false versus unavailable checksums.");
 
             bool rejected = false;
             try

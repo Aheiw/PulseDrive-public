@@ -217,6 +217,8 @@ namespace PulseDrive.Core.Tests
                 "ATK macro action keeps raw type and down-state bits.");
             assert(action.Value1 == 0x12 && action.Value2 == 0x34 && action.Delay == 0x0102,
                 "ATK macro action decodes values and big-endian delay.");
+            assert(macro.DataChecksumValid == false,
+                "An observed odd-count data checksum mismatch stays explicit instead of becoming success or missing.");
             byte[] raw = action.CopyRawBytes();
             raw[0] = 0;
             assert(action.CopyRawBytes()[0] == 0x81,
@@ -234,6 +236,8 @@ namespace PulseDrive.Core.Tests
                 macro.Actions[1].StateFlags == 0x40 &&
                 macro.Actions[1].Delay == 0xABCD,
                 "ATK macro parser decodes both records in a full action block.");
+            assert(macro.DataChecksumValid == null,
+                "Even action counts do not claim a data checksum that the official getter never fetched.");
         }
 
         private static void ParserRejectsMalformedAndOutOfRangeData(Action<bool, string> assert)
