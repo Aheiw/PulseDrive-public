@@ -327,7 +327,8 @@ namespace PulseDrive.Core.Diagnostics
             int implemented = 0, hardware = 0, protocol = 0, highRisk = 0, review = 0;
             foreach (F87ProOfficialFeature feature in features)
             {
-                if (feature.Encoding == F87ProVerificationState.Confirmed &&
+                if (feature.Status.IndexOf("离线实现", StringComparison.Ordinal) >= 0 ||
+                    feature.Encoding == F87ProVerificationState.Confirmed &&
                     feature.OfficialProtocol == F87ProVerificationState.NotApplicable)
                     implemented++;
                 if ((feature.OfficialProtocol == F87ProVerificationState.Confirmed ||
@@ -402,6 +403,7 @@ namespace PulseDrive.Core.Diagnostics
                     awaitingReview++;
                 }
                 if (status.IndexOf("已实现", StringComparison.Ordinal) >= 0 ||
+                    status.IndexOf("离线实现", StringComparison.Ordinal) >= 0 ||
                     status.IndexOf("主机功能", StringComparison.Ordinal) >= 0)
                 {
                     implemented++;

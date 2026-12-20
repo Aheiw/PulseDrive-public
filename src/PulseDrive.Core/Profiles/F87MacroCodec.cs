@@ -104,9 +104,18 @@ namespace PulseDrive.Core.Profiles
             if (name == null || name.Length > 30 || name.IndexOf('\0') >= 0)
                 throw new ArgumentException("The official name is limited to 30 UTF-16 units.", "name");
             if (officialEvents == null) throw new ArgumentNullException("officialEvents");
-            byte[] encodedName = StrictUtf16.GetBytes(name);
             List<byte[]> converted = new List<byte[]>();
             foreach (byte[] source in officialEvents) converted.Add(ConvertOfficialEvent(source));
+            return PackDeviceRecord(name, converted);
+        }
+
+        internal static byte[] PackDeviceRecord(string name, IList<byte[]> converted)
+        {
+            if (name == null || name.Length > 30 || name.IndexOf('\0') >= 0)
+                throw new ArgumentException("设备宏名称最多 30 个字符。");
+            byte[] encodedName = StrictUtf16.GetBytes(name);
+            foreach (byte[] item in converted)
+                if (item == null || item.Length != 4) throw new InvalidDataException("设备宏事件长度错误。");
             if (1 + encodedName.Length + converted.Count * 4 > 4096)
                 throw new NotSupportedException("Official macro record exceeds its 4096-byte conversion buffer.");
             byte[] record = new byte[1 + encodedName.Length + converted.Count * 4];
@@ -387,6 +396,7 @@ namespace PulseDrive.Core.Profiles
                 case F87MacroAction.HorizontalMove: return 'X';
                 case F87MacroAction.VerticalMove: return 'Y';
                 case F87MacroAction.Wait: return 'W';
+                case F87MacroAction.Wheel: return 'R';
                 default: throw new ArgumentOutOfRangeException("action");
             }
         }
@@ -405,6 +415,9 @@ namespace PulseDrive.Core.Profiles
                     break;
                 case "W":
                     if (!versionOne) return F87MacroAction.Wait;
+                    break;
+                case "R":
+                    if (!versionOne) return F87MacroAction.Wheel;
                     break;
             }
             throw new FormatException("宏事件动作无效。");

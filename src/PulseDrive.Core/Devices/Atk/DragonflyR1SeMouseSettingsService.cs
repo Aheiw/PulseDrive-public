@@ -215,14 +215,11 @@ namespace PulseDrive.Core.Devices.Atk
             CancellationToken cancellationToken)
         {
             ValidateEndpoint(endpoint);
-            if (!DragonflyR1SeConnectionClassifier.HasVerifiedSettingsWritePath(endpoint))
-            {
-                throw new InvalidOperationException(
-                    DragonflyR1SeConnectionClassifier.SettingsWriteBlockReason);
-            }
-            return ApplyCandidateAsync(
-                endpoint, baseline, reportRateHertz, dpiStage, debounceMilliseconds,
-                timeout, cancellationToken);
+            // Partial-block backups are retained only for historical offline transaction tests.
+            // Releasing the complete service must never reactivate this legacy write path.
+            throw new InvalidOperationException(
+                "ATK settings writes require the complete configuration transaction service. " +
+                DragonflyR1SeConnectionClassifier.SettingsWriteBlockReason);
         }
 
         internal async Task<MouseSettingsApplyResult> ApplyCandidateAsync(

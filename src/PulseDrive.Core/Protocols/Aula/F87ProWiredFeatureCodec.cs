@@ -10,6 +10,7 @@ namespace PulseDrive.Core.Protocols.Aula
         GetLed = 0x84,
         SetMatrix = 0x03,
         GetMatrix = 0x83,
+        GetMacros = 0x85,
         SetKeyColors = 0x06,
         GetKeyColors = 0x86,
         // Legacy names retained for the separate palette block.
@@ -37,6 +38,8 @@ namespace PulseDrive.Core.Protocols.Aula
         public const int RgbLength = 512;
         public const int MatrixLength = 512;
         public const int KeyColorsLength = 384;
+        // F87PRO KB.ini uses the OemDrv MacroBufferSize default (410B55).
+        public const int MacroLength = 4096;
 
         private const int LedSignatureOffset = 0x7E;
         private const int RgbSignatureOffset = 0x1FA;
@@ -285,11 +288,13 @@ namespace PulseDrive.Core.Protocols.Aula
                 }
             }
 
-            return next[0x03] <= 4 &&
-                   next[0x0A] >= 1 &&
-                   next[0x0A] <= 18 &&
-                   IsSupportedSleepHardwareValue(next[0x18]) &&
-                   AreLedSlotsInRange(next);
+            bool modeChanged = current[9] != next[9] || current[10] != next[10];
+            return (current[3] == next[3] || next[3] <= 4) &&
+                   (!modeChanged || (next[9] == 1 && next[10] == 21) ||
+                       (next[9] == 0 && next[10] <= 18)) &&
+                   (current[0x18] == next[0x18] || next[0x18] == 0 ||
+                       IsSupportedSleepHardwareValue(next[0x18])) &&
+                   AreLedSlotsInRange(current, next);
         }
 
         public static bool IsSafeRgbUpdate(byte[] current, byte[] next)
@@ -373,6 +378,20 @@ namespace PulseDrive.Core.Protocols.Aula
             return CreateWriteFramesCore(command, sub, next);
         }
 
+        internal static IList<byte[]> CreateMacroFrames(byte[] data)
+        {
+            if (data == null || data.Length != MacroLength)
+                throw new InvalidOperationException("宏区必须完整。");
+            return CreateWriteFramesCore((F87ProWiredFeatureCommand)5, 0, data);
+        }
+
+        internal static byte[] MusicFrame(byte[] data)
+        {
+            if (data == null || data.Length < 1 || data.Length > MaximumPayloadPerPacket)
+                throw new ArgumentException("音乐帧长度错误。");
+            return ToWindowsFeatureReport(CreateFrame(8, 0, 1, 0, data.Length, data));
+        }
+
         private static IList<byte[]> CreateWriteFramesCore(
             F87ProWiredFeatureCommand command,
             byte sub,
@@ -450,7 +469,7 @@ namespace PulseDrive.Core.Protocols.Aula
 
         private static bool IsWritableLedOffset(int offset)
         {
-            if (offset == 0x03 || offset == 0x0A || offset == 0x18)
+            if (offset == 0x03 || offset == 0x09 || offset == 0x0A || offset == 0x18)
             {
                 return true;
             }
@@ -459,14 +478,15 @@ namespace PulseDrive.Core.Protocols.Aula
                    offset < 0x3A + (18 * 2);
         }
 
-        private static bool AreLedSlotsInRange(byte[] data)
+        private static bool AreLedSlotsInRange(byte[] original, byte[] data)
         {
             for (int index = 0; index < 18; index++)
             {
                 int offset = 0x3A + (index * 2);
-                if (data[offset] > 4 ||
-                    (data[offset + 1] >> 4) > 4 ||
-                    (data[offset + 1] & 0x0F) > 7)
+                int changed = original[offset + 1] ^ data[offset + 1];
+                if ((original[offset] != data[offset] && data[offset] > 4) ||
+                    ((changed & 0xF0) != 0 && (data[offset + 1] >> 4) > 4) ||
+                    ((changed & 15) != 0 && (data[offset + 1] & 15) > 7))
                 {
                     return false;
                 }
@@ -526,6 +546,7 @@ namespace PulseDrive.Core.Protocols.Aula
         private static void ValidateReadCommand(F87ProWiredFeatureCommand command)
         {
             if (command != F87ProWiredFeatureCommand.GetFingerprint &&
+                command != F87ProWiredFeatureCommand.GetMacros &&
                 command != F87ProWiredFeatureCommand.GetLed &&
                 command != F87ProWiredFeatureCommand.GetMatrix &&
                 command != F87ProWiredFeatureCommand.GetKeyColors &&
@@ -544,6 +565,8 @@ namespace PulseDrive.Core.Protocols.Aula
             {
                 case F87ProWiredFeatureCommand.GetFingerprint:
                     return FingerprintLength;
+                case F87ProWiredFeatureCommand.GetMacros:
+                    return MacroLength;
                 case F87ProWiredFeatureCommand.GetLed:
                     return LedLength;
                 case F87ProWiredFeatureCommand.GetMatrix:

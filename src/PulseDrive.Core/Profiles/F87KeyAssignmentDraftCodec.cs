@@ -48,6 +48,11 @@ namespace PulseDrive.Core.Profiles
                 evidence = minor == 0 ? "48CADE -> 48C88E: action copied." :
                     "48CAE6 -> 463190: action bytes reversed.";
             }
+            else if (major == 8 && minor == 0xA2)
+            {
+                matrixValue = new byte[4];
+                evidence = "426972/426986: disable; 48CDAC[A2] -> 48CB30: explicit zero action.";
+            }
             else if (major == 3 || major == 4)
             {
                 if (minor < 0x21 || minor > 0x39 ||
@@ -239,6 +244,8 @@ namespace PulseDrive.Core.Profiles
             uint tail = BitConverter.ToUInt32(data, offset + 12);
             if (tail == (uint)(fn ? 0 : key.LedIndex * 257))
             {
+                if (tag == 0x080000A2 && value == 0 && action == 0)
+                    return new F87KeyAssignment(F87KeyAssignmentKind.Builtin, "Disable");
                 // A skipped source record creates zero bytes in the host builder.
                 // That does not prove "disabled" or "inherit default" in firmware.
                 if (fn && tag == 0x09000001 && value == 0 && key.HasFn1Mapping &&

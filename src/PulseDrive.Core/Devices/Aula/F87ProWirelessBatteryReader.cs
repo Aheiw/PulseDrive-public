@@ -279,11 +279,44 @@ namespace PulseDrive.Core.Devices.Aula
                     timeout,
                     cancellationToken).ConfigureAwait(false))
                 {
-                    response = await _transport.ExchangeAsync(
-                        endpoint,
-                        F87ProWirelessCodec.CreateBatteryQuery(),
-                        Remaining(timeout, elapsed),
-                        cancellationToken).ConfigureAwait(false);
+                    TimeSpan remaining = Remaining(timeout, elapsed);
+                    TimeSpan directLimit = remaining > TimeSpan.FromMilliseconds(1500)
+                        ? TimeSpan.FromMilliseconds(700)
+                        : remaining;
+                    byte[] directResponse = null;
+                    TimeoutException directTimeout = null;
+                    try
+                    {
+                        directResponse = await _transport.ExchangeAsync(
+                            endpoint,
+                            F87ProWirelessCodec.CreateBatteryQuery(),
+                            directLimit,
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (TimeoutException error)
+                    {
+                        directTimeout = error;
+                    }
+                    if (directTimeout == null)
+                    {
+                        response = directResponse;
+                    }
+                    else
+                    {
+                        TimeSpan afterDirect = Remaining(timeout, elapsed);
+                        if (afterDirect <= TimeSpan.FromMilliseconds(800))
+                        {
+                            throw directTimeout;
+                        }
+                        await new F87ProWirelessIdentityReader(_transport)
+                            .ConnectWithinTransactionAsync(endpoint, afterDirect, cancellationToken)
+                            .ConfigureAwait(false);
+                        response = await _transport.ExchangeAsync(
+                            endpoint,
+                            F87ProWirelessCodec.CreateBatteryQuery(),
+                            Remaining(timeout, elapsed),
+                            cancellationToken).ConfigureAwait(false);
+                    }
                 }
 
                 BatteryReply reply;

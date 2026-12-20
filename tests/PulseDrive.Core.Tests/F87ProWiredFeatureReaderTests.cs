@@ -189,7 +189,7 @@ namespace PulseDrive.Core.Tests
                 new F87ProWiredFeatureReader(transport)
                     .ReadMatrixAsync(
                         CreateWiredEndpoint(),
-                        4,
+                        2,
                         TimeSpan.FromSeconds(1),
                         CancellationToken.None)
                     .GetAwaiter()
@@ -202,7 +202,7 @@ namespace PulseDrive.Core.Tests
 
             assert(
                 rejected && transport.SetCount == 0 && transport.GetCount == 0,
-                "the compatibility reader rejects matrix layers outside the four-layer range.");
+                "the compatibility reader rejects unconfirmed FN2/Tap layers before transport.");
         }
 
         private static void DeadlineGuardPreventsSending(

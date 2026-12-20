@@ -24,7 +24,7 @@ namespace PulseDrive.App
                 throw new ArgumentNullException("snapshot");
             }
 
-            Title = "AULA F87 Pro · 有线候选快照";
+            Title = "AULA F87 Pro · 有线配置快照";
             Width = 1040;
             Height = 760;
             MinWidth = 820;
@@ -43,7 +43,7 @@ namespace PulseDrive.App
             StackPanel heading = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
             heading.Children.Add(new TextBlock
             {
-                Text = "有线设备候选读取快照",
+                Text = "有线设备当前配置",
                 FontSize = 20,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = TextBrush
@@ -90,7 +90,8 @@ namespace PulseDrive.App
 
             TextBlock footer = new TextBlock
             {
-                Text = "来源：本次设备回读，与编辑草稿和出厂映射分别保存。KEY/FN1 报文已对照官方程序；实际按键效果及断电保存未验证。灯效字段仍保留候选解释。",
+                Text = "本次设备回读 · " + snapshot.MatrixLayers.Count + " 个按键层 · " +
+                    snapshot.ObservedAtUtc.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture),
                 FontSize = 11,
                 Foreground = MutedBrush,
                 TextWrapping = TextWrapping.Wrap,

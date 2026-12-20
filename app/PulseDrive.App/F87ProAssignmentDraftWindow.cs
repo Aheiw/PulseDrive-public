@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Windows;
@@ -50,6 +51,7 @@ namespace PulseDrive.App
         private readonly F87KeyAssignmentProfileLibrary _profileLibrary;
         private readonly F87ProWiredKeyAssignmentService _wiredAssignmentService;
         private readonly HidEndpoint _wiredEndpoint;
+        private readonly F87BoardService _board;
         private readonly HashSet<int> _selectedKeyNumbers =
             new HashSet<int> { 1 };
         private List<int> _loadedKeyNumbers = new List<int>();
@@ -71,8 +73,9 @@ namespace PulseDrive.App
 
         internal F87ProAssignmentDraftWindow(
             F87ProWiredKeyAssignmentService wiredAssignmentService,
-            HidEndpoint wiredEndpoint)
+            HidEndpoint wiredEndpoint, F87BoardService board)
         {
+            _board = board;
             _wiredAssignmentService = wiredAssignmentService;
             _wiredEndpoint = wiredEndpoint;
             _draft = F87KeyAssignmentDraft.CreateOfficialBaseline();
@@ -137,7 +140,7 @@ namespace PulseDrive.App
             });
             heading.Children.Add(new TextBlock
             {
-                Text = "编辑 KEY / FN1 离线草稿；设备写入仅开放 KEY 候选",
+                Text = "KEY / FN1 草稿与有线设备映射",
                 FontSize = 12,
                 Foreground = MutedBrush,
                 Margin = new Thickness(0, 3, 0, 0)
@@ -297,7 +300,7 @@ namespace PulseDrive.App
             _kind.Items.Add(new KindOption("多媒体", F87KeyAssignmentKind.Media));
             _kind.Items.Add(new KindOption("内置功能", F87KeyAssignmentKind.Builtin));
             _kind.Items.Add(new KindOption("组合键", F87KeyAssignmentKind.Chord));
-            _kind.Items.Add(new KindOption("宏（本机名称）", F87KeyAssignmentKind.Macro));
+            _kind.Items.Add(new KindOption("设备宏", F87KeyAssignmentKind.Macro));
             _kind.Items.Add(new KindOption("官方原始值", F87KeyAssignmentKind.OfficialRaw));
             _kind.SelectionChanged += delegate
             {
@@ -357,7 +360,7 @@ namespace PulseDrive.App
             description.Children.Add(_official);
             TextBlock boundary = new TextBlock
             {
-                Text = "草稿仅保存在本机。设备改键限有线 KEY 层，协议尚待真机验证。FN1、宏和未知原始值不会发送。",
+                Text = "KEY / FN1 有线事务可备份、回读及恢复；宏和未知原始值不会发送。FN1 实际效果待验收。",
                 FontSize = 12,
                 Foreground = WarningBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -776,13 +779,6 @@ namespace PulseDrive.App
             {
                 return;
             }
-            if (layer.Layer != F87KeyAssignmentLayer.Key)
-            {
-                _status.Text =
-                    "FN1 仍可离线编辑；设备写入已禁用，等待协议或真机确认。";
-                _status.Foreground = WarningBrush;
-                return;
-            }
             if ((_hasPendingAssignmentEdits || _hasPendingNameEdit) &&
                 !TryApplyPendingEdits(layer.Layer, selectedKeyNumbers))
             {
@@ -797,10 +793,7 @@ namespace PulseDrive.App
 
             try
             {
-                F87ProWiredKeyAssignmentService.ValidateSelectedDraft(
-                    _draft,
-                    layer.Layer,
-                    selectedKeyNumbers);
+                CheckSelection(layer.Layer, selectedKeyNumbers);
             }
             catch (NotSupportedException error)
             {
@@ -810,16 +803,15 @@ namespace PulseDrive.App
                 return;
             }
 
-            const string layerName = "KEY 默认层";
+            string layerName = layer.Layer == F87KeyAssignmentLayer.Key ? "KEY 默认层" : "FN1 功能层";
             MessageBoxResult confirmation = MessageBox.Show(
                 this,
-                "即将通过 USB 有线候选通道读取指纹和当前 " + layerName +
-                    " 矩阵，然后仅应用所选键位 " +
+                "将备份完整有线配置，应用 " + layerName + " 的 " +
                     DescribeKeyNumbers(selectedKeyNumbers) +
-                    "。只会发送与实时矩阵不同的可编码映射；选择外的草稿修改不会发送。写入前保存原矩阵和候选数据，写后读回逐字节核对，失败时尝试恢复原矩阵；恢复失败会阻断后续改键。内置功能可能切换连接/系统模式或锁定键盘。报文流程已对照官方程序，目标设备的实际按键效果和断电保存仍待验证。继续？",
+                    "。所选宏会一起上传。实际效果尚待验收，继续？",
                 "确认发送有线 " + layerName + " 候选",
                 MessageBoxButton.YesNo,
-                MessageBoxImage.Warning);
+                MessageBoxImage.Warning, MessageBoxResult.No);
             if (confirmation != MessageBoxResult.Yes)
             {
                 return;
@@ -832,21 +824,14 @@ namespace PulseDrive.App
             _status.Foreground = MutedBrush;
             try
             {
-                F87ProWiredKeyAssignmentResult result =
-                    await _wiredAssignmentService.ApplySelectedDraftWithReadbackAsync(
-                        _wiredEndpoint,
-                        _draft,
-                        layer.Layer,
-                        selectedKeyNumbers,
-                        TimeSpan.FromSeconds(8),
-                        CancellationToken.None);
-                _status.Text =
-                    "候选事务已完成：写后 " + layerName +
-                        " 矩阵读回与目标数据完全匹配。" +
-                        "候选报文含 " +
-                        result.AppliedKeyCount.ToString(CultureInfo.InvariantCulture) +
-                        " 个所选草稿键位。实际效果及断电保存未验证。原矩阵备份：" +
-                        result.OriginalMatrixPath + "；候选数据：" + result.CandidateReportPath;
+                F87KeyAssignmentDraft frozen = _draft.Copy(_draft.Name);
+                F87Macro[] library = _macroLibrary.List().Where(entry => entry.Macro != null)
+                    .Select(entry => entry.Macro).ToArray();
+                TimeSpan timeout = TimeSpan.FromSeconds(35);
+                F87Board original = await _board.ReadAsync(_wiredEndpoint, timeout, CancellationToken.None);
+                F87Board next = original.Assign(frozen, layer.Layer, selectedKeyNumbers, library);
+                string path = await _board.ApplyAsync(_wiredEndpoint, original, next, timeout, CancellationToken.None);
+                _status.Text = path == null ? "所选键位没有变化。" : "完整回读一致。备份 " + path;
                 _status.Foreground = AccentBrush;
             }
             catch (F87ProWiredKeyAssignmentException error)
@@ -867,13 +852,11 @@ namespace PulseDrive.App
             }
             catch (Exception error)
             {
-                _status.Text = "有线安全事务未完成，设备状态未知：" +
-                    error.GetType().Name;
+                _status.Text = "应用未完成。 " + error.Message;
                 _status.Foreground = WarningBrush;
                 MessageBox.Show(
                     this,
-                    "键位读写事务失败或已取消：" + error.GetType().Name +
-                        "。请勿将离线测试当作真机应用成功。",
+                    _status.Text,
                     "F87 Pro 有线键位写入",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -883,6 +866,24 @@ namespace PulseDrive.App
                 _deviceWriteInProgress = false;
                 UpdateDeviceWriteButton();
             }
+        }
+
+        private void CheckSelection(F87KeyAssignmentLayer layer, List<int> keys)
+        {
+            List<int> ordinary = new List<int>();
+            foreach (int key in keys)
+            {
+                F87KeyAssignment assignment = _draft.Get(layer, key);
+                if (F87Board.BoardMouseAction(assignment))
+                {
+                    F87ProWiredKeyAssignmentCodec.GetMatrixSlot(key);
+                    continue;
+                }
+                if (assignment.Kind != F87KeyAssignmentKind.Macro) ordinary.Add(key);
+                else if (!F87ProWiredKeyAssignmentCodec.IsWritableTargetKey(key))
+                    throw new NotSupportedException("此物理按键受保护。");
+            }
+            if (ordinary.Count > 0) F87ProWiredKeyAssignmentService.ValidateSelectedDraft(_draft, layer, ordinary);
         }
 
         private void ApplyAssignment()
@@ -1908,9 +1909,9 @@ namespace PulseDrive.App
             switch (kind)
             {
                 case F87KeyAssignmentKind.KeyboardKey: return F87MacroKeyCatalog.All;
-                case F87KeyAssignmentKind.Builtin: return F87BuiltinKeyCatalog.All;
+                case F87KeyAssignmentKind.Builtin: return F87BuiltinKeyCatalog.All.Where(s => s != "ResetKeyboard").ToArray();
                 case F87KeyAssignmentKind.MouseButton:
-                    return new[] { "Left", "Right", "Middle", "Back", "Forward", "WheelUp", "WheelDown" };
+                    return new[] { "Left", "Right", "Middle", "DoubleClick", "Back", "Forward", "WheelUp", "WheelDown" };
                 case F87KeyAssignmentKind.Media:
                     return new[] { "PlayPause", "Mute", "Stop", "Previous", "Next", "VolumeUp", "VolumeDown",
                         "BrowserHome", "Calculator", "Mail", "MyComputer", "Favorites", "BrightnessUp",
@@ -1959,7 +1960,7 @@ namespace PulseDrive.App
                     : kind.Kind == F87KeyAssignmentKind.Media
                         ? "使用 PlayPause、Mute、Stop、Previous、Next、VolumeUp 等已观察名称"
                         : kind.Kind == F87KeyAssignmentKind.Builtin
-                            ? "使用 LockWin、LockKeyboard、Bluetooth1、Wireless24G、WindowsMode 等已观察名称"
+                            ? "Disable：无功能；LockWin：锁 Win 键；Bluetooth1、Wireless24G、WindowsMode：连接及系统模式"
                         : kind.Kind == F87KeyAssignmentKind.Chord
                             ? "使用 + 连接本机键名，例如 Ctrl+Alt+Delete"
                             : "只保存为本机草稿文本，不推导设备报文";
@@ -2035,10 +2036,7 @@ namespace PulseDrive.App
             {
                 try
                 {
-                    F87ProWiredKeyAssignmentService.ValidateSelectedDraft(
-                        _draft,
-                        layer.Layer,
-                        selectedKeyNumbers);
+                    CheckSelection(layer.Layer, selectedKeyNumbers);
                     if (!_hasPendingAssignmentEdits)
                     {
                         supported = true;
@@ -2049,11 +2047,14 @@ namespace PulseDrive.App
                 }
             }
 
+            if (_hasPendingAssignmentEdits && kind != null && kind.Kind == F87KeyAssignmentKind.Macro)
+                supported = _macroValue.SelectedIndex >= 0 &&
+                    selectedKeyNumbers.All(F87ProWiredKeyAssignmentCodec.IsWritableTargetKey);
             _writeDeviceButton.IsEnabled =
                 _wiredEndpoint != null &&
                 _wiredAssignmentService != null &&
                 layer != null &&
-                layer.Layer == F87KeyAssignmentLayer.Key &&
+                (layer.Layer == F87KeyAssignmentLayer.Key || layer.Layer == F87KeyAssignmentLayer.Fn1) &&
                 selectedKeyNumbers.Count > 0 &&
                 supported &&
                 !_deviceWriteInProgress;
@@ -2061,11 +2062,9 @@ namespace PulseDrive.App
                 ? "先选择一个或多个键；发送时只包含选择中已编辑的键位"
                 : _wiredEndpoint == null
                 ? "需要唯一的 258A:010C / FF00:0001 / 520 字节 Feature 接口"
-                : layer != null && layer.Layer == F87KeyAssignmentLayer.Fn1
-                    ? "FN1 层命令已有官方代码证据；目标设备受控写入与恢复尚未验证，暂不开放"
                 : supported
-                    ? "只应用选择中的已编辑键位；先读取指纹和 KEY 基线并备份，写入后逐字节读回核对，失败时回滚；实际效果未验证"
-                    : "选择中含锁定键、无改动键或不支持的映射；宏和非基线原始值不开放";
+                    ? "只应用选择中的已编辑键位；备份当前层并逐字节回读；FN1 事务同时核对 KEY 不变，失败时恢复；实际效果待验收"
+                    : "选择中含锁定键、无改动键或不支持的映射";
         }
 
         private void RefreshMacroChoices(string selectedName)

@@ -331,6 +331,16 @@ namespace PulseDrive.App
             }
         }
 
+        internal void LoadDeviceColors(byte[] data)
+        {
+            if (data == null || data.Length != F87ProOfficialPerKeyColorCodec.PayloadLength)
+                throw new ArgumentException("A complete device color block is required.", "data");
+            for (int index = 0; index < LedCount; index++)
+                _colors[index] = new F87RgbColor(data[index], data[126 + index], data[252 + index]);
+            _draftEdited = false;
+            UpdateKeyColors();
+        }
+
         private Button CreateKeyButton(F87ProKeyboardLayoutKey key)
         {
             Button button = new Button

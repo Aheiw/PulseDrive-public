@@ -2,6 +2,8 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.ExceptionServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using PulseDrive.Core.Protocols.Aula;
@@ -165,6 +167,7 @@ namespace PulseDrive.Core.Devices.Aula
             {
                 F87ProWiredReadService reader =
                     new F87ProWiredReadService(_transport);
+                DeviceWriteRecovery.AssertNoPending(endpoint);
                 byte[] fingerprint = await reader.ReadPayloadAsync(
                     endpoint,
                     F87ProWiredFeatureCommand.GetFingerprint,
@@ -211,6 +214,7 @@ namespace PulseDrive.Core.Devices.Aula
                 }
 
                 string backupPath = SaveBackup(endpoint, current);
+                string journal = backupPath + ".recovery";
                 bool writeAttempted = false;
                 F87ProWiredRgbLightingResult result = null;
                 Exception operationError = null;
@@ -224,6 +228,16 @@ namespace PulseDrive.Core.Devices.Aula
                             candidateRgb);
                     foreach (byte[] frame in frames)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (Remaining(timeout, elapsed) <= TimeSpan.Zero)
+                            throw new TimeoutException("RGB deadline expired before dispatch.");
+                        if (!writeAttempted)
+                        {
+                            SaveDurably(journal, Encoding.UTF8.GetBytes(
+                                "PulseDrive F87 palette recovery\r\n" + endpoint.DescriptorIdentity +
+                                "\r\n" + backupPath + "\r\n" + Hash(current)));
+                            DeviceWriteRecovery.Begin(endpoint, journal);
+                        }
                         writeAttempted = true;
                         await SetFeatureFrameAsync(
                             endpoint,
@@ -249,6 +263,8 @@ namespace PulseDrive.Core.Devices.Aula
                             "The F87 wired RGB block did not match after write.");
                     }
 
+                    DeviceWriteRecovery.Complete(endpoint, journal);
+                    File.Delete(journal);
                     result = new F87ProWiredRgbLightingResult(
                         observed,
                         backupPath,
@@ -271,6 +287,11 @@ namespace PulseDrive.Core.Devices.Aula
                         endpoint,
                         current,
                         reader).ConfigureAwait(false);
+                    if (rollbackComplete)
+                    {
+                        DeviceWriteRecovery.Complete(endpoint, journal);
+                        File.Delete(journal);
+                    }
                     if (rollbackComplete &&
                         operationError is OperationCanceledException)
                     {
@@ -285,6 +306,49 @@ namespace PulseDrive.Core.Devices.Aula
                 }
 
                 return result;
+            }
+        }
+
+        public async Task RecoverInterruptedApplyAsync(HidEndpoint endpoint, string recoveryPath,
+            TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            F87ProWiredReadService.ValidateEndpoint(endpoint);
+            if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException("timeout");
+            Stopwatch elapsed = Stopwatch.StartNew();
+            using (await DeviceTransactionGate.AcquireAsync(endpoint, timeout, cancellationToken).ConfigureAwait(false))
+            {
+                string directory = Path.GetFullPath(_backupDirectory).TrimEnd(
+                    Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string journal = Path.GetFullPath(recoveryPath);
+                DeviceWriteRecovery.AssertRecoveryOwner(endpoint, journal);
+                if (!journal.StartsWith(directory, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Palette recovery is outside the backup directory.");
+                string[] fields = File.ReadAllLines(journal, Encoding.UTF8);
+                if (fields.Length != 4 || fields[0] != "PulseDrive F87 palette recovery" ||
+                    fields[1] != endpoint.DescriptorIdentity)
+                    throw new InvalidDataException("Palette recovery identity mismatch.");
+                string backup = Path.GetFullPath(fields[2]);
+                if (!backup.StartsWith(directory, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Palette backup is outside the backup directory.");
+                byte[] original = File.ReadAllBytes(backup);
+                if (!F87ProWiredFeatureCodec.HasRgbSignature(original) || Hash(original) != fields[3])
+                    throw new InvalidDataException("Palette backup failed validation.");
+                F87ProWiredReadService reader = new F87ProWiredReadService(_transport);
+                byte[] identity = await reader.ReadPayloadAsync(endpoint,
+                    F87ProWiredFeatureCommand.GetFingerprint, 1, F87ProWiredFeatureCodec.FingerprintLength,
+                    0, timeout, elapsed, cancellationToken).ConfigureAwait(false);
+                if (!F87ProWiredFeatureCodec.IsF87ProFingerprint(identity))
+                    throw new InvalidDataException("Palette recovery requires matching F87 identity.");
+                foreach (byte[] frame in F87ProWiredFeatureCodec.CreateWriteFrames(
+                    F87ProWiredFeatureCommand.SetRgb, 0, original, original))
+                    await SetFeatureFrameAsync(endpoint, F87ProWiredFeatureCodec.ToWindowsFeatureReport(frame),
+                        timeout, elapsed, cancellationToken).ConfigureAwait(false);
+                byte[] observed = await reader.ReadPayloadAsync(endpoint,
+                    F87ProWiredFeatureCommand.GetRgb, 0, F87ProWiredFeatureCodec.RgbLength,
+                    0, timeout, elapsed, cancellationToken).ConfigureAwait(false);
+                if (!BytesEqual(original, observed)) throw new InvalidDataException("Palette recovery readback mismatch.");
+                DeviceWriteRecovery.Complete(endpoint, journal);
+                File.Delete(journal);
             }
         }
 
@@ -364,8 +428,23 @@ namespace PulseDrive.Core.Devices.Aula
                     "aula-f87pro-wired-rgb-{0:yyyyMMdd-HHmmssfff}-{1}.pdbak",
                     DateTime.Now,
                     Guid.NewGuid().ToString("N").Substring(0, 8)));
-            File.WriteAllBytes(path, rgb);
+            SaveDurably(path, rgb);
             return path;
+        }
+
+        private static void SaveDurably(string path, byte[] data)
+        {
+            using (FileStream stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(data, 0, data.Length);
+                stream.Flush(true);
+            }
+        }
+
+        private static string Hash(byte[] data)
+        {
+            using (SHA256 hash = SHA256.Create())
+                return BitConverter.ToString(hash.ComputeHash(data)).Replace("-", "");
         }
 
         private static TimeSpan Remaining(

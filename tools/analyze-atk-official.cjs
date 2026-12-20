@@ -84,6 +84,8 @@ for (const name of [
 }
 const references = [];
 const connectionNames = new Set([
+  'onboardCount', 'customIndex', 'setCurrentConfigFile', 'setFarDistanceMode', 'getFarDistanceMode',
+  'mouseAngleSetting', 'angleSetting', 'dpiRGBLightingEffects',
   'requestDevice', 'getDevices', 'open', 'collections', 'inputReports', 'outputReports',
   'getWirelessMouseOnline', 'getMouseCIDMID', 'downLoadData', 'downLoadDriverStatus',
   'getMouseReportRateDpi', 'getMouseBeforePerformanceSetting', 'getMouseAfterPerformanceSetting',

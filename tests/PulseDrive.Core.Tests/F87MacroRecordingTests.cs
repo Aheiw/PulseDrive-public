@@ -37,7 +37,7 @@ namespace PulseDrive.Core.Tests
 
             F87MacroRecordingBuffer bounded = new F87MacroRecordingBuffer();
             int maximumAcceptedInputEvents =
-                F87Macro.MaximumEventCount - F87MacroKeyCatalog.All.Count;
+                F87Macro.MaximumEventCount - F87MacroKeyCatalog.All.Count - F87MacroEvent.MouseButtons.Count;
             bool acceptedAllInputEvents = true;
             for (int index = 0; index < maximumAcceptedInputEvents; index++)
             {
@@ -126,6 +126,29 @@ namespace PulseDrive.Core.Tests
             assert(transitions.Count == 1 &&
                 transitions[0].Action == F87MacroAction.KeyDown,
                 "capture resumes without stale key-repeat state.");
+
+            F87MacroRecordingBuffer mouse = new F87MacroRecordingBuffer();
+            mouse.TryRecord(5, F87MacroAction.KeyDown, "LShift");
+            mouse.TryRecord(5, F87MacroAction.KeyDown, "RShift");
+            mouse.TryRecord(5, F87MacroAction.KeyDown, F87MacroEvent.MouseButtons[4]);
+            mouse.TryRecordWheel(5, -2);
+            IList<F87MacroEvent> allInput = mouse.Stop(20);
+            assert(allInput.Count == 7 && allInput[0].TimeMilliseconds == 5 &&
+                allInput[1].TimeMilliseconds == 6 && allInput[2].TimeMilliseconds == 7 &&
+                allInput[3].Action == F87MacroAction.Wheel && allInput[3].Value == -2 &&
+                allInput[4].Action == F87MacroAction.KeyUp && allInput[6].Action == F87MacroAction.KeyUp,
+                "recording preserves modifier sides, mouse buttons, wheel and unique press times.");
+            F87Macro complete = new F87Macro("input", 20, F87MacroLoopMode.Once, 1, allInput);
+            assert(F87MacroCodec.Deserialize(F87MacroCodec.Serialize(complete)).Events.Count == 7,
+                "recorded simultaneous keys remain saveable without duplicate starts.");
+            assert(!mouse.TryRecordWheel(21, 1), "stopped recording ignores wheel input.");
+            F87MacroRecordingKeyState combined = new F87MacroRecordingKeyState();
+            combined.Process(true, 0x41, F87MacroAction.KeyDown, "A");
+            combined.Process(true, 0x100, F87MacroAction.KeyDown, F87MacroEvent.MouseButtons[0]);
+            transitions = combined.Process(false, 0x101, F87MacroAction.KeyDown, null);
+            assert(transitions.Count == 2 && transitions[0].Action == F87MacroAction.KeyUp &&
+                transitions[1].Action == F87MacroAction.KeyUp,
+                "leaving the capture target releases keyboard and mouse independently.");
         }
     }
 }

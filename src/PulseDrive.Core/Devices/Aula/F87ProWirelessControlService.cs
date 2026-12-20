@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -327,6 +328,7 @@ namespace PulseDrive.Core.Devices.Aula
                 timeout,
                 cancellationToken).ConfigureAwait(false))
             {
+                DeviceWriteRecovery.AssertNoPending(endpoint);
                 await new F87ProWirelessIdentityReader(_transport).ConnectWithinTransactionAsync(
                     endpoint, Remaining(timeout, elapsed), cancellationToken).ConfigureAwait(false);
                 IList<byte[]> current = await ReadFramesAsync(
@@ -352,6 +354,16 @@ namespace PulseDrive.Core.Devices.Aula
                 }
 
                 string backupPath = SaveBackup(endpoint, original);
+                string journal = backupPath + ".recovery";
+                string[] lines = new string[4 + configurationWrites.Count];
+                lines[0] = "PulseDrive F87 wireless recovery v2";
+                lines[1] = endpoint.DescriptorIdentity;
+                lines[2] = Path.GetFullPath(backupPath);
+                lines[3] = BackupDigest(backupPath);
+                for (int i = 0; i < configurationWrites.Count; i++)
+                    lines[4 + i] = Convert.ToBase64String(configurationWrites[i]);
+                SaveDurably(journal, Encoding.UTF8.GetBytes(String.Join("\r\n", lines)));
+                DeviceWriteRecovery.Begin(endpoint, journal);
                 bool anyConfigurationWriteAttempted = false;
                 bool writeOnlyDataAttempted = false;
                 Exception operationError = null;
@@ -364,7 +376,10 @@ namespace PulseDrive.Core.Devices.Aula
                             endpoint,
                             configurationWrites,
                             Remaining(timeout, elapsed),
-                            cancellationToken).ConfigureAwait(false);
+                            cancellationToken, delegate(int index)
+                            {
+                                SaveDurably(journal + ".sent-" + index, configurationWrites[index]);
+                            }).ConfigureAwait(false);
                     }
                     if (paletteWrites != null)
                     {
@@ -411,6 +426,8 @@ namespace PulseDrive.Core.Devices.Aula
                         expectedDebounceMilliseconds);
 
                     F87ProWirelessConfiguration result = ToConfiguration(verified);
+                    DeviceWriteRecovery.Complete(endpoint, journal);
+                    RemoveFinishedJournal(journal);
                     return new F87WirelessApplyResult(
                         result,
                         backupPath,
@@ -428,21 +445,27 @@ namespace PulseDrive.Core.Devices.Aula
                 {
                     try
                     {
+                        Stopwatch rollback = Stopwatch.StartNew();
+                        await new F87ProWirelessIdentityReader(_transport).ConnectWithinTransactionAsync(
+                            endpoint, Remaining(RollbackTimeout, rollback), CancellationToken.None).ConfigureAwait(false);
+                        IList<byte[]> interrupted = await ReadFramesAsync(endpoint,
+                            Remaining(RollbackTimeout, rollback), CancellationToken.None).ConfigureAwait(false);
+                        CheckRollbackState(original, configurationWrites, interrupted, journal, true);
                         IList<byte[]> restoreFrames = CreateRestoreFrames(original);
                         await SendEchoedFramesAsync(
                             endpoint,
                             restoreFrames,
-                            RollbackTimeout,
+                            Remaining(RollbackTimeout, rollback),
                             CancellationToken.None).ConfigureAwait(false);
                         await _transport.SendAsync(
                             endpoint,
                             F87ProWirelessControlCodec.CreateSaveFrame(),
-                            RollbackTimeout,
+                            Remaining(RollbackTimeout, rollback),
                             CancellationToken.None).ConfigureAwait(false);
                         await Task.Delay(300).ConfigureAwait(false);
                         IList<byte[]> restored = await ReadFramesAsync(
                             endpoint,
-                            RollbackTimeout,
+                            Remaining(RollbackTimeout, rollback),
                             CancellationToken.None).ConfigureAwait(false);
                         rollbackComplete = F87ProWirelessControlCodec.FramesEqual(
                             original,
@@ -455,6 +478,11 @@ namespace PulseDrive.Core.Devices.Aula
                     }
                 }
 
+                if (rollbackComplete)
+                {
+                    DeviceWriteRecovery.Complete(endpoint, journal);
+                    RemoveFinishedJournal(journal);
+                }
                 // A cancelled transaction is still a transaction: finish the
                 // best-effort restore first, then preserve cancellation when
                 // the readable configuration is known to be back in place.
@@ -502,7 +530,8 @@ namespace PulseDrive.Core.Devices.Aula
             HidEndpoint endpoint,
             IList<byte[]> frames,
             TimeSpan timeout,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            Action<int> beforeSend = null)
         {
             Stopwatch elapsed = Stopwatch.StartNew();
             for (int index = 0; index < frames.Count; index++)
@@ -513,6 +542,8 @@ namespace PulseDrive.Core.Devices.Aula
                     throw new TimeoutException("The F87 Pro wireless write transaction timed out.");
                 }
 
+                if (beforeSend != null) beforeSend(index);
+                cancellationToken.ThrowIfCancellationRequested();
                 byte[] response = await _transport.ExchangeAsync(
                     endpoint,
                     frames[index],
@@ -525,6 +556,29 @@ namespace PulseDrive.Core.Devices.Aula
                         index + 1,
                         frames.Count));
                 }
+            }
+        }
+
+        private static void CheckRollbackState(IList<byte[]> original, IList<byte[]> desired,
+            IList<byte[]> current, string journal, bool requireMarkers)
+        {
+            for (int i = 0; i < 9; i++)
+            {
+                bool same = true, target = true;
+                for (int j = 2; j < 19; j++)
+                {
+                    same &= original[i][j] == current[i][j];
+                    target &= desired[i][j] == current[i][j];
+                }
+                if (same) continue;
+                if (!target) throw new InvalidDataException("无线配置出现事务以外的变化，已保留备份并停止恢复。");
+                if (!requireMarkers) continue;
+                string marker = journal + ".sent-" + i;
+                if (!File.Exists(marker) || new FileInfo(marker).Length != 20)
+                    throw new InvalidDataException("无线配置缺少写入记录，已停止恢复。");
+                byte[] sent = File.ReadAllBytes(marker);
+                for (int j = 2; j < 19; j++)
+                    if (sent[j] != desired[i][j]) throw new InvalidDataException("无线写入记录损坏。");
             }
         }
 
@@ -650,8 +704,99 @@ namespace PulseDrive.Core.Devices.Aula
                 contents.Append(':');
                 contents.AppendLine(BitConverter.ToString(frames[index]).Replace("-", String.Empty));
             }
-            File.WriteAllText(path, contents.ToString(), Encoding.ASCII);
+            SaveDurably(path, Encoding.ASCII.GetBytes(contents.ToString()));
             return path;
+        }
+
+        private static void SaveDurably(string path, byte[] data)
+        {
+            using (FileStream stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(data, 0, data.Length);
+                stream.Flush(true);
+            }
+            if (!String.Equals(Convert.ToBase64String(data), Convert.ToBase64String(File.ReadAllBytes(path)),
+                StringComparison.Ordinal)) throw new IOException("Backup verification failed.");
+        }
+
+        private static void RemoveFinishedJournal(string path)
+        {
+            try
+            {
+                for (int i = 0; i < 10; i++) File.Delete(path + ".sent-" + i);
+                File.Delete(path);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        private static string BackupDigest(string path)
+        {
+            FileInfo info = new FileInfo(path);
+            if (info.Length > 4096 || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Unexpected wireless backup size or location.");
+            using (SHA256 sha = SHA256.Create())
+                return Convert.ToBase64String(sha.ComputeHash(File.ReadAllBytes(path)));
+        }
+
+        public async Task RecoverAsync(HidEndpoint endpoint, TimeSpan timeout, CancellationToken token)
+        {
+            ValidateEndpoint(endpoint);
+            if (!F87ProConnectionClassifier.HasConfirmedWirelessReportIds(endpoint))
+                throw new InvalidOperationException("The wireless report IDs have not been verified.");
+            Stopwatch timer = Stopwatch.StartNew();
+            using (await DeviceTransactionGate.AcquireAsync(endpoint, timeout, token).ConfigureAwait(false))
+            {
+                string journal = DeviceWriteRecovery.PendingPath(endpoint);
+                if (journal == null || !String.Equals(Path.GetDirectoryName(journal),
+                    Path.GetFullPath(_backupDirectory), StringComparison.OrdinalIgnoreCase) ||
+                    !journal.EndsWith(".pdbak.recovery", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Missing wireless recovery journal.");
+                DeviceWriteRecovery.AssertRecoveryOwner(endpoint, journal);
+                string[] fields = File.ReadAllLines(journal, Encoding.UTF8);
+                if (fields.Length != 14 ||
+                    (fields[0] != "PulseDrive F87 wireless recovery" && fields[0] != "PulseDrive F87 wireless recovery v2") ||
+                    fields[1] != endpoint.DescriptorIdentity || fields[2] + ".recovery" != journal ||
+                    fields[3] != BackupDigest(fields[2]))
+                    throw new InvalidDataException("Wireless recovery backup mismatch.");
+                string[] lines = File.ReadAllLines(fields[2], Encoding.ASCII);
+                if (lines.Length != 12 || lines[0] != "PulseDrive AULA F87 Pro wireless backup v1" ||
+                    lines[1] != String.Format("device={0:X4}:{1:X4}:{2:X4}:{3:X4}",
+                        endpoint.VendorId, endpoint.ProductId, endpoint.UsagePage, endpoint.Usage))
+                    throw new InvalidDataException("Wrong wireless backup header.");
+                List<byte[]> original = new List<byte[]>(), desired = new List<byte[]>();
+                for (int i = 0; i < 10; i++)
+                {
+                    string line = lines[i + 2];
+                    if (line.Length != 42 || !line.StartsWith(i + ":", StringComparison.Ordinal))
+                        throw new InvalidDataException("Invalid wireless frame record.");
+                    byte[] data = new byte[20];
+                    for (int j = 0; j < 20; j++) data[j] = Convert.ToByte(line.Substring(2 + j * 2, 2), 16);
+                    byte[] target = Convert.FromBase64String(fields[i + 4]);
+                    if (target.Length != 20 || target[1] != 4 || target[3] != i || data[3] != i)
+                        throw new InvalidDataException("Mismatched wireless frame index.");
+                    target[1] = 0x44;
+                    target[19] = unchecked((byte)(target[19] + 0x40));
+                    original.Add(data);
+                    desired.Add(target);
+                }
+                ToConfiguration(original);
+                ToConfiguration(desired);
+                await new F87ProWirelessIdentityReader(_transport).ConnectWithinTransactionAsync(
+                    endpoint, Remaining(timeout, timer), token).ConfigureAwait(false);
+                IList<byte[]> current = await ReadFramesAsync(endpoint, Remaining(timeout, timer), token).ConfigureAwait(false);
+                CheckRollbackState(original, desired, current, journal, fields[0].EndsWith(" v2", StringComparison.Ordinal));
+                await SendEchoedFramesAsync(endpoint, CreateRestoreFrames(original),
+                    Remaining(timeout, timer), token).ConfigureAwait(false);
+                await _transport.SendAsync(endpoint, F87ProWirelessControlCodec.CreateSaveFrame(),
+                    Remaining(timeout, timer), token).ConfigureAwait(false);
+                await Task.Delay(300, token).ConfigureAwait(false);
+                IList<byte[]> restored = await ReadFramesAsync(endpoint, Remaining(timeout, timer), token).ConfigureAwait(false);
+                if (!F87ProWirelessControlCodec.FramesEqual(original, restored, true))
+                    throw new InvalidDataException("Wireless recovery readback mismatch.");
+                DeviceWriteRecovery.Complete(endpoint, journal);
+                RemoveFinishedJournal(journal);
+            }
         }
 
         private static void ValidateEndpoint(HidEndpoint endpoint)

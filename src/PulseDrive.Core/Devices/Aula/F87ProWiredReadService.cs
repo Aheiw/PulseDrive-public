@@ -171,8 +171,8 @@ namespace PulseDrive.Core.Devices.Aula
                         "The F87 Pro wired RGB block signature is invalid.");
                 }
 
-                List<byte[]> matrix = new List<byte[]>(4);
-                for (byte layer = 0; layer <= 3; layer++)
+                List<byte[]> matrix = new List<byte[]>(2);
+                for (byte layer = 0; layer <= 1; layer++)
                 {
                     byte[] bytes = await ReadPayloadAsync(
                         endpoint,
@@ -271,7 +271,7 @@ namespace PulseDrive.Core.Devices.Aula
             TimeSpan timeout,
             CancellationToken cancellationToken)
         {
-            if (layer > 3)
+            if (layer > 1)
             {
                 throw new ArgumentOutOfRangeException("layer");
             }
@@ -299,6 +299,28 @@ namespace PulseDrive.Core.Devices.Aula
                 F87ProWiredFeatureCodec.HasRgbSignature,
                 timeout,
                 cancellationToken);
+        }
+
+        public async Task<byte[]> ReadKeyColorsAsync(
+            HidEndpoint endpoint, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            ValidateEndpoint(endpoint);
+            if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException("timeout");
+            Stopwatch elapsed = Stopwatch.StartNew();
+            using (await DeviceTransactionGate.AcquireAsync(
+                endpoint, timeout, cancellationToken).ConfigureAwait(false))
+            {
+                byte[] identity = await ReadPayloadAsync(endpoint,
+                    F87ProWiredFeatureCommand.GetFingerprint, 1,
+                    F87ProWiredFeatureCodec.FingerprintLength, 0,
+                    timeout, elapsed, cancellationToken).ConfigureAwait(false);
+                if (!F87ProWiredFeatureCodec.IsF87ProFingerprint(identity))
+                    throw new InvalidDataException("Color reading requires the matching F87 identity.");
+                return await ReadPayloadAsync(endpoint,
+                    F87ProWiredFeatureCommand.GetKeyColors, 0,
+                    F87ProOfficialPerKeyColorCodec.PayloadLength, 0,
+                    timeout, elapsed, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         private async Task<byte[]> ReadSingleValidatedAsync(

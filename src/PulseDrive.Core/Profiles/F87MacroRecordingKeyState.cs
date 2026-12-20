@@ -43,7 +43,8 @@ namespace PulseDrive.Core.Profiles
 
             _captureStateKnown = true;
             _capturing = capture;
-            if (!capture || !F87MacroKeyCatalog.IsSupported(logicalKey))
+            if (!capture || (!F87MacroKeyCatalog.IsSupported(logicalKey) &&
+                !F87MacroEvent.MouseButtons.Contains(logicalKey)))
             {
                 return EmptyTransitions();
             }

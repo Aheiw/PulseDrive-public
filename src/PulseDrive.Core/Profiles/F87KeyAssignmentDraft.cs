@@ -184,6 +184,7 @@ namespace PulseDrive.Core.Profiles
         {
             return new HashSet<string>(StringComparer.Ordinal)
             {
+                "Disable",
                 "LockWin",
                 "LockKeyboard",
                 "ResetKeyboard",

@@ -107,6 +107,23 @@ namespace PulseDrive.Core.Protocols.Atk
             return CreateRecord(7, 0, 0);
         }
 
+        public static DragonflyR1SeMouseButtonRecord CreateHorizontalWheel(bool right)
+        {
+            return CreateRecord(3, (byte)(right ? 2 : 1), 0);
+        }
+
+        public static DragonflyR1SeMouseButtonRecord CreateFirepower(byte interval, byte times)
+        {
+            if (interval < 3 || times > 3) throw new ArgumentOutOfRangeException("interval");
+            return CreateRecord(4, interval, times);
+        }
+
+        public static DragonflyR1SeMouseButtonRecord CreateProfileKey(int index)
+        {
+            if (index < 0 || index > 3) throw new ArgumentOutOfRangeException("index");
+            return CreateRecord(9, (byte)(index == 3 ? 255 : 161 + index), 0);
+        }
+
         public static DragonflyR1SeMouseButtonRecord CreateMacroReference(byte slot, byte repeatCode)
         {
             if (slot >= DragonflyR1SeMouseMacroCodec.ReadableSlotCount)

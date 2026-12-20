@@ -32,7 +32,87 @@ namespace PulseDrive.Core.Tests
             AmbiguousWriteFailureRestoresOriginalMatrix();
             FailedRollbackReportsUnknownState();
             CancellationRestoresBeforePropagating();
+            Fn1TransactionsPreserveAndRecoverBothLayers();
             return _assertions;
+        }
+
+        private static void Fn1TransactionsPreserveAndRecoverBothLayers()
+        {
+            for (int fault = 0; fault < 4; fault++)
+            {
+                byte[] key = CreateMatrix();
+                key[109] = 0xD3;
+                byte[] fn1 = CreateMatrix();
+                fn1[113] = 0xE7;
+                FakeFeatureTransport transport = new FakeFeatureTransport(key)
+                {
+                    Fn1Matrix = (byte[])fn1.Clone(),
+                    FailMatrixReadAfterWrite = fault == 1 || fault == 2,
+                    FailRollbackWrite = fault == 2,
+                    MutateKeyOnFn1Write = fault == 3
+                };
+                string directory = CreateTempDirectory();
+                try
+                {
+                    F87KeyAssignmentDraft draft = F87KeyAssignmentDraft.CreateOfficialBaseline();
+                    draft.Set(F87KeyAssignmentLayer.Fn1, 50,
+                        new F87KeyAssignment(F87KeyAssignmentKind.KeyboardKey, "B"));
+                    Action apply = delegate
+                    {
+                        CreateService(transport, directory).ApplySelectedDraftWithReadbackAsync(
+                            CreateEndpoint(), draft, F87KeyAssignmentLayer.Fn1, new[] { 50 },
+                            TimeSpan.FromSeconds(3), CancellationToken.None).GetAwaiter().GetResult();
+                    };
+                    if (fault == 0)
+                    {
+                        apply();
+                        True(ArraysEqual(key, transport.Matrix), "FN1 success preserves unknown KEY bytes");
+                        Equal(5, transport.FeatureReadCount, "FN1 verifies both live layers");
+                        True(!ArraysEqual(fn1, transport.Fn1Matrix), "FN1 selected assignment reaches its own layer");
+                        Equal(fn1[113], transport.Fn1Matrix[113], "FN1 preserves unselected unknown bytes");
+                    }
+                    else
+                    {
+                        F87ProWiredKeyAssignmentException error =
+                            Throws<F87ProWiredKeyAssignmentException>(apply, "FN1 fault enters recovery");
+                        if (fault == 2)
+                        {
+                            True(error.DeviceStateUnknown, "failed FN1 rollback retains lockout");
+                            int reads = transport.FeatureReadCount;
+                            Throws<F87ProWiredKeyAssignmentException>(apply, "another instance respects FN1 lockout");
+                            Equal(reads, transport.FeatureReadCount, "FN1 lockout occurs before HID");
+                            string preserved = null;
+                            foreach (string line in File.ReadAllLines(error.RecoveryRequiredPath))
+                                if (line.StartsWith("PreservedMatrix=", StringComparison.Ordinal))
+                                    preserved = line.Substring("PreservedMatrix=".Length);
+                            True(preserved != null, "FN1 journal includes durable KEY baseline");
+                            byte[] saved = File.ReadAllBytes(preserved);
+                            byte[] corrupt = (byte[])saved.Clone();
+                            corrupt[109] ^= 1;
+                            File.WriteAllBytes(preserved, corrupt);
+                            Throws<InvalidDataException>(delegate
+                            {
+                                CreateService(transport, directory).RecoverInterruptedApplyAsync(
+                                    CreateEndpoint(), TimeSpan.FromSeconds(3), CancellationToken.None)
+                                    .GetAwaiter().GetResult();
+                            }, "tampered preservation backup blocks recovery");
+                            Equal(reads, transport.FeatureReadCount, "tampered backup fails before HID");
+                            File.WriteAllBytes(preserved, saved);
+                            transport.FailRollbackWrite = false;
+                            F87RecoveryService recovery = new F87RecoveryService(transport, directory, directory);
+                            True(recovery.Inspect(CreateEndpoint()) == F87RecoveryKind.Keys, "detect FN1 journal");
+                            recovery.RecoverAsync(
+                                CreateEndpoint(), F87RecoveryKind.Keys, TimeSpan.FromSeconds(3), CancellationToken.None)
+                                .GetAwaiter().GetResult();
+                            True(!File.Exists(error.RecoveryRequiredPath), "verified FN1 recovery clears marker");
+                        }
+                        else True(error.RollbackComplete, "FN1 failure restores both layers");
+                        True(ArraysEqual(key, transport.Matrix), "FN1 recovery preserves original KEY");
+                        True(ArraysEqual(fn1, transport.Fn1Matrix), "FN1 recovery restores original FN1");
+                    }
+                }
+                finally { DeleteDirectory(directory); }
+            }
         }
 
         private static void LegacyEntryUsesVerifiedTransaction()
@@ -960,9 +1040,12 @@ namespace PulseDrive.Core.Tests
             public FakeFeatureTransport(byte[] matrix)
             {
                 Matrix = (byte[])matrix.Clone();
+                Fn1Matrix = (byte[])matrix.Clone();
             }
 
             public byte[] Matrix;
+            public byte[] Fn1Matrix;
+            public bool MutateKeyOnFn1Write;
             public readonly List<string> Operations = new List<string>();
             public bool InvalidIdentity;
             public bool TruncateBaseline;
@@ -1068,7 +1151,7 @@ namespace PulseDrive.Core.Tests
                 Operations.Add("S" + ((byte)command).ToString("X2") + ":" + sub);
                 if (command == F87ProWiredFeatureCommand.SetMatrix)
                 {
-                    if (sub != 0 ||
+                    if (sub > 1 ||
                         body[2] != 0 ||
                         body[3] != 1 ||
                         body[4] != 0 ||
@@ -1096,9 +1179,11 @@ namespace PulseDrive.Core.Tests
                     Buffer.BlockCopy(
                         body,
                         F87ProWiredFeatureCodec.HeaderLength,
-                        Matrix,
+                        sub == 0 ? Matrix : Fn1Matrix,
                         0,
                         Matrix.Length);
+                    if (sub == 1 && MatrixWriteCount == 1 && MutateKeyOnFn1Write)
+                        Matrix[109] ^= 1;
                     if (MatrixWriteCount == 1 &&
                         FailFirstWriteAfterApplying)
                     {
@@ -1121,9 +1206,9 @@ namespace PulseDrive.Core.Tests
                     payload = CreateFingerprint();
                 }
                 else if (command == F87ProWiredFeatureCommand.GetMatrix &&
-                    sub == 0)
+                    sub <= 1)
                 {
-                    payload = Matrix;
+                    payload = sub == 0 ? Matrix : Fn1Matrix;
                 }
                 else
                 {
@@ -1136,7 +1221,7 @@ namespace PulseDrive.Core.Tests
                 byte[] expected = new byte[519];
                 byte[] header = command == F87ProWiredFeatureCommand.GetFingerprint
                     ? new byte[] { 0x82, 1, 0, 1, 0, 6, 0 }
-                    : new byte[] { 0x83, 0, 0, 1, 0, 0, 2 };
+                    : new byte[] { 0x83, sub, 0, 1, 0, 0, 2 };
                 Buffer.BlockCopy(header, 0, expected, 0, header.Length);
                 if (!ArraysEqual(body, expected))
                 {

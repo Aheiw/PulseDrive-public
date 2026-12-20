@@ -347,10 +347,6 @@ namespace PulseDrive.App
             {
                 value += " · 电池供电";
             }
-            else
-            {
-                value += " · 充电状态未知";
-            }
             return value;
         }
 

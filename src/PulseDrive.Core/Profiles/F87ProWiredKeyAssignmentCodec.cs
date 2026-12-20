@@ -42,6 +42,7 @@ namespace PulseDrive.Core.Profiles
                 assignment.Kind == F87KeyAssignmentKind.Unassigned) return false;
             byte type, first, second, third;
             if (!TryEncode(assignment, out type, out first, out second, out third)) return false;
+            if (assignment.Kind == F87KeyAssignmentKind.Builtin && assignment.Value == "Disable") return true;
             if (type == 0)
                 return F87OfficialRecordCodec.ContainsHid(second) &&
                     F87OfficialRecordCodec.ContainsHid(third) &&
@@ -449,6 +450,19 @@ namespace PulseDrive.Core.Profiles
             }
         }
 
+        public static byte MacroUsage(string key)
+        {
+            byte type, mask, second, code;
+            if (!TryEncode(new F87KeyAssignment(F87KeyAssignmentKind.KeyboardKey, key),
+                out type, out mask, out second, out code) || type != 0 || second != 0)
+                throw new NotSupportedException("此宏按键无法转换为设备事件：" + key);
+            for (int i = 0; i < 8; i++)
+                if (mask == (1 << i)) return (byte)(0xE0 + i);
+            if (mask != 0 || code == 0 || !F87OfficialRecordCodec.ContainsHid(code))
+                throw new NotSupportedException("此宏按键缺少设备编码：" + key);
+            return code;
+        }
+
         private static bool TryEncode(
             F87KeyAssignment assignment,
             out byte type,
@@ -477,6 +491,7 @@ namespace PulseDrive.Core.Profiles
 
             if (assignment.Kind == F87KeyAssignmentKind.Builtin)
             {
+                if (assignment.Value == "Disable") return true;
                 type = 0x07;
                 switch (assignment.Value)
                 {
@@ -505,6 +520,7 @@ namespace PulseDrive.Core.Profiles
                     case "Left": first = 1; second = 1; return true;
                     case "Right": first = 2; second = 1; return true;
                     case "Middle": first = 3; second = 1; return true;
+                    case "DoubleClick": first = 1; second = 2; return true;
                     case "Back": first = 4; second = 1; return true;
                     case "Forward": first = 5; second = 1; return true;
                     case "WheelUp": first = 8; return true;

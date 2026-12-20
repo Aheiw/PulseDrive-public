@@ -18,12 +18,15 @@ namespace PulseDrive.Core.Profiles
         KeyUp,
         HorizontalMove,
         VerticalMove,
-        Wait
+        Wait,
+        Wheel
     }
 
     public sealed class F87MacroEvent
     {
         public const int MaximumTimeMilliseconds = 600000;
+        public static readonly IList<string> MouseButtons = Array.AsReadOnly(
+            new[] { "鼠标左键", "鼠标右键", "鼠标中键", "鼠标侧键 1", "鼠标侧键 2" });
 
         public F87MacroEvent(int timeMilliseconds, F87MacroAction action, string key)
         {
@@ -32,7 +35,7 @@ namespace PulseDrive.Core.Profiles
                 throw new ArgumentOutOfRangeException("action");
             }
             ValidateTime(timeMilliseconds);
-            if (!F87MacroKeyCatalog.IsSupported(key))
+            if (!F87MacroKeyCatalog.IsSupported(key) && !MouseButtons.Contains(key))
             {
                 throw new ArgumentException("宏包含不支持的按键名称。", "key");
             }
@@ -47,11 +50,14 @@ namespace PulseDrive.Core.Profiles
         {
             if (action != F87MacroAction.HorizontalMove &&
                 action != F87MacroAction.VerticalMove &&
+                action != F87MacroAction.Wheel &&
                 action != F87MacroAction.Wait)
             {
                 throw new ArgumentOutOfRangeException("action");
             }
             ValidateTime(timeMilliseconds);
+            if (action == F87MacroAction.Wheel && (value == 0 || value < -127 || value > 127))
+                throw new ArgumentOutOfRangeException("value", "滚轮步数应在 -127 至 127 之间且不能为零。");
             if (action == F87MacroAction.Wait &&
                 (value < 1 || value > MaximumTimeMilliseconds))
             {

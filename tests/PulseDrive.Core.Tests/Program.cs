@@ -22,16 +22,24 @@ namespace PulseDrive.Core.Tests
         {
             try
             {
+                string[] arguments = Environment.GetCommandLineArgs();
+                if (arguments.Length == 4 && arguments[1] == "--atk-recovery-crash-fixture")
+                    return AtkCompleteConfigurationTests.RunCrashFixture(arguments[2], arguments[3]);
                 if (Environment.CommandLine.IndexOf("--test-atk", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     RunAtkTests();
                     Console.WriteLine("PASS: {0} ATK offline assertions", _assertions);
                     return 0;
                 }
+                if (Environment.CommandLine.IndexOf("--backup-atk-complete", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return BackupAtkCompleteOnce();
+                }
                 if (Environment.CommandLine.IndexOf(
                     "--test-f87-wired-keyboard",
                     StringComparison.OrdinalIgnoreCase) >= 0)
                 {
+                    F87BoardTests.Run(True);
                     _assertions += F87ProWiredReadServiceTests.Run();
                     _assertions +=
                         F87ProWiredKeyAssignmentServiceTests.Run();
@@ -135,6 +143,7 @@ namespace PulseDrive.Core.Tests
                 BatteryObservationPolicyTests.Run(True);
                 AtkDeviceInfoTests.Run(True);
                 AtkConnectionClassifierTests.Run(True);
+                AtkCompleteConfigurationTests.Run(True);
                 AtkMouseMacroCodecTests.Run(True);
                 AtkMouseButtonTests.Run(True);
                 AtkMouseMacroReaderTests.Run(True);
@@ -152,6 +161,7 @@ namespace PulseDrive.Core.Tests
                 F87ProWiredFeatureReaderTests.Run(True);
                 _assertions += F87ProWiredReadServiceTests.Run();
                 _assertions += F87ProWiredKeyAssignmentServiceTests.Run();
+                F87BoardTests.Run(True);
                 _assertions += F87ProWiredLightingServiceTests.Run();
                 _assertions += F87ProWiredRgbLightingServiceTests.Run();
                 F87ProWiredMatrixDecoderTests.Run(True);
@@ -185,6 +195,7 @@ namespace PulseDrive.Core.Tests
                 F87WirelessControlServiceRequiresBaselineAndBacksUpBeforeWrites();
                 F87WirelessControlServiceRejectsUnrelatedReadbackChanges();
                 F87WirelessControlServiceRollsBackReadableSettingsAfterFailure();
+                WirelessRecoverySurvivesRestart();
                 F87BatteryReaderUsesOnlyTheObservedWirelessEndpoint();
                 F87SettingsReaderUsesValidatedMultiReportExchange();
                 AtkMouseSettingsCodecRejectsUnverifiedFrames();
@@ -213,6 +224,7 @@ namespace PulseDrive.Core.Tests
         {
             AtkDeviceInfoTests.Run(True);
             AtkConnectionClassifierTests.Run(True);
+            AtkCompleteConfigurationTests.Run(True);
             AtkMouseMacroCodecTests.Run(True);
             AtkMouseButtonTests.Run(True);
             AtkMouseMacroReaderTests.Run(True);
@@ -547,6 +559,40 @@ namespace PulseDrive.Core.Tests
                 identity.Model,
                 candidates[0].DescriptorIdentity);
             return 0;
+        }
+
+        private static int BackupAtkCompleteOnce()
+        {
+            WindowsHidTransport transport = new WindowsHidTransport();
+            IList<HidEndpoint> endpoints = transport.EnumerateAsync(CancellationToken.None).GetAwaiter().GetResult();
+            List<HidEndpoint> candidates = new List<HidEndpoint>();
+            foreach (HidEndpoint endpoint in endpoints)
+                if (DragonflyR1SeConnectionClassifier.IsMouseControlEndpoint(endpoint) ||
+                    DragonflyR1SeConnectionClassifier.IsDongleControlEndpoint(endpoint))
+                    candidates.Add(endpoint);
+            if (candidates.Count != 1)
+            {
+                Console.Error.WriteLine("Complete ATK backup skipped: candidate count={0}.", candidates.Count);
+                return 2;
+            }
+            string directory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "atk-device-backups");
+            try
+            {
+                string path = new DragonflyR1SeConfigurationService(transport, directory)
+                    .BackupAsync(candidates[0], TimeSpan.FromMinutes(2), CancellationToken.None).GetAwaiter().GetResult();
+                DragonflyR1SeRawBackup backup = DragonflyR1SeRawBackupFile.Load(path);
+                Console.WriteLine("Complete scoped ATK backup: CID={0:X2} MID={1:X2} firmware={2:X}.{3:X2} profile={4} frames={5}",
+                    backup.Identity.Cid, backup.Identity.Mid, backup.FirmwareMajor, backup.FirmwareMinor,
+                    backup.ProfileIndex, backup.ObservedFrameCount);
+                Console.WriteLine("Verified backup: {0}", path);
+                return 0;
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine("Complete ATK backup failed: {0}: {1}. No retry or device write.",
+                    error.GetType().Name, error.Message);
+                return 3;
+            }
         }
 
         private static int ReadAtkDeviceInfoOnce()
@@ -1555,7 +1601,7 @@ namespace PulseDrive.Core.Tests
                 }
 
                 True(failure != null, "unrelated configuration readback changes fail the transaction");
-                True(failure.RollbackComplete, "mismatched readback is followed by a verified rollback");
+                True(!failure.RollbackComplete, "external configuration changes stop rollback");
                 True(
                     failure.InnerException is InvalidDataException,
                     "unrelated configuration mismatch is surfaced as invalid readback");
@@ -1563,16 +1609,59 @@ namespace PulseDrive.Core.Tests
                     endpoint,
                     TimeSpan.FromSeconds(2),
                     CancellationToken.None).GetAwaiter().GetResult();
-                True(
-                    F87ProWirelessControlCodec.FramesEqual(
-                        original,
-                        restored.CopyFrames(),
-                        false),
-                    "all strictly comparable configuration frames are restored");
+                True(!F87ProWirelessControlCodec.FramesEqual(original, restored.CopyFrames(), false) &&
+                    transport.WriteCount == 10 && File.Exists(DeviceWriteRecovery.GetPath(endpoint)),
+                    "external changes are preserved with recovery pending");
             }
             finally
             {
+                File.Delete(DeviceWriteRecovery.GetPath(CreateF87WirelessEndpoint()));
                 DeleteTemporaryDirectory(backupDirectory);
+            }
+        }
+
+        private static void WirelessRecoverySurvivesRestart()
+        {
+            string root = CreateTemporaryDirectory();
+            HidEndpoint endpoint = CreateF87WirelessEndpoint();
+            try
+            {
+                FakeF87ControlTransport fake = new FakeF87ControlTransport(CreateSettingsFrames(), root);
+                TimeSpan timeout = TimeSpan.FromSeconds(6);
+                F87ProWirelessControlService service = new F87ProWirelessControlService(fake, root);
+                F87ProWirelessConfiguration original = service.ReadAsync(endpoint, timeout, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+                fake.FailWriteNumberOnce = 3;
+                fake.RejectRollback = true;
+                try
+                {
+                    service.ApplyDebounceAsync(endpoint, original, 4, timeout, CancellationToken.None).GetAwaiter().GetResult();
+                    True(false, "failed recovery must be reported");
+                }
+                catch (F87WirelessApplyException error)
+                {
+                    True(!error.RollbackComplete && File.Exists(DeviceWriteRecovery.GetPath(endpoint)),
+                        "wireless journal survives rollback failure");
+                }
+                fake.RejectRollback = false;
+                service = new F87ProWirelessControlService(fake, root);
+                int count = fake.WriteCount;
+                bool blocked = false;
+                try { service.ApplyDebounceAsync(endpoint, original, 4, timeout, CancellationToken.None).GetAwaiter().GetResult(); }
+                catch (InvalidOperationException) { blocked = true; }
+                True(blocked && count == fake.WriteCount, "wireless transaction is blocked across instances");
+                service.RecoverAsync(endpoint, timeout, CancellationToken.None).GetAwaiter().GetResult();
+                True(!File.Exists(DeviceWriteRecovery.GetPath(endpoint)), "wireless recovery unblocks only after readback");
+                True(F87ProWirelessControlCodec.FramesEqual(original.CopyFrames(),
+                    service.ReadAsync(endpoint, timeout, CancellationToken.None).GetAwaiter().GetResult().CopyFrames(),
+                    false), "full settings restored");
+            }
+            finally
+            {
+                string path = DeviceWriteRecovery.GetPath(endpoint);
+                if (File.Exists(path) && File.ReadAllText(path).StartsWith(root, StringComparison.Ordinal))
+                    File.Delete(path);
+                DeleteTemporaryDirectory(root);
             }
         }
 
@@ -2864,6 +2953,7 @@ namespace PulseDrive.Core.Tests
             public int WriteCount;
             public int SaveCount;
             public int? FailWriteNumberOnce;
+            public bool RejectRollback;
             public int? FailPaletteSequenceOnce;
             public int? CorruptConfigurationFrameBeforeNextSave;
             public bool BackupExistedBeforeFirstWrite;
@@ -2899,6 +2989,7 @@ namespace PulseDrive.Core.Tests
                         0, 0, 0, 0, 0, 0, 0, 0, 0x2E });
                 if (request[1] == 0x04 && request[2] == 0x0A)
                 {
+                    if (_failureUsed && RejectRollback) throw new IOException("Disconnected during recovery");
                     if (WriteCount == 0)
                     {
                         BackupExistedBeforeFirstWrite =

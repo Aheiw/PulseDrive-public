@@ -334,6 +334,23 @@ namespace PulseDrive.Core.Tests
                     "a failed RGB rollback leaves device state explicitly unknown");
                 True(ArraysEqual(candidate, transport.RgbPayload),
                     "a failed RGB rollback preserves the candidate state in the fake device");
+                int requests = transport.SetCount;
+                Throws<InvalidOperationException>(delegate
+                {
+                    new F87ProWiredRgbLightingService(transport, directory).ApplyAsync(
+                        CreateEndpoint(), current, candidate, TimeSpan.FromSeconds(3),
+                        CancellationToken.None).GetAwaiter().GetResult();
+                }, "pending palette recovery blocks another instance");
+                Equal(requests, transport.SetCount, "palette lockout precedes HID");
+                transport.FailWriteNumber = null;
+                F87RecoveryService recovery = new F87RecoveryService(transport, directory, directory);
+                True(recovery.Inspect(CreateEndpoint()) == F87RecoveryKind.Palette, "detect palette");
+                recovery.RecoverAsync(
+                    CreateEndpoint(), F87RecoveryKind.Palette, TimeSpan.FromSeconds(3),
+                    CancellationToken.None).GetAwaiter().GetResult();
+                True(ArraysEqual(current, transport.RgbPayload), "palette recovery verifies original bytes");
+                True(!File.Exists(DeviceWriteRecovery.GetPath(CreateEndpoint())),
+                    "palette recovery clears shared lockout");
             }
             finally
             {

@@ -2,6 +2,8 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.ExceptionServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using PulseDrive.Core.Protocols.Aula;
@@ -116,6 +118,7 @@ namespace PulseDrive.Core.Devices.Aula
                     throw new ArgumentOutOfRangeException("effectId");
                 }
                 next[0x0A] = (byte)effectId.Value;
+                next[9] = 0;
             }
             if (sleepMinutes.HasValue)
             {
@@ -135,6 +138,34 @@ namespace PulseDrive.Core.Devices.Aula
                     "The F87 wired LED candidate changed an unvalidated field.",
                     "currentLed");
             }
+            return next;
+        }
+
+        public static byte[] EditEffect(byte[] baseline, int index, int? speed, int? brightness,
+            int? color, bool disableSleep)
+        {
+            if (!F87ProWiredFeatureCodec.HasLedSignature(baseline))
+                throw new InvalidDataException("灯效原始数据校验失败。");
+            if (index < 1 || index > F87ProOfficialLightingCatalog.All.Count)
+                throw new ArgumentOutOfRangeException("index");
+            F87ProOfficialLightingOption option = F87ProOfficialLightingCatalog.All[index - 1];
+            if (speed.HasValue && (option.Speed == 0 || speed < 0 || speed > 4))
+                throw new ArgumentOutOfRangeException("speed");
+            if (brightness.HasValue && (option.Light == 0 || brightness < 0 || brightness > 4))
+                throw new ArgumentOutOfRangeException("brightness");
+            if (color.HasValue && (option.Color == 0 || color < 0 || color > 7))
+                throw new ArgumentOutOfRangeException("color");
+            byte[] next = (byte[])baseline.Clone();
+            next[9] = (byte)(option.IsCustom ? 1 : 0);
+            next[10] = (byte)option.HardwareId;
+            if (disableSleep) next[0x18] = 0;
+            // OemDrv 48D7E0: LedOpt row order, not the effect identifier.
+            int offset = 0x3A + 2 * (index - 1);
+            if (speed.HasValue) next[offset] = (byte)speed.Value;
+            if (brightness.HasValue) next[offset + 1] = (byte)((brightness.Value << 4) | (next[offset + 1] & 15));
+            if (color.HasValue) next[offset + 1] = (byte)((next[offset + 1] & 240) | color.Value);
+            if (!F87ProWiredFeatureCodec.IsSafeLedUpdate(baseline, next))
+                throw new InvalidDataException("灯效参数超出允许范围。");
             return next;
         }
 
@@ -167,12 +198,15 @@ namespace PulseDrive.Core.Devices.Aula
                     "candidateLed");
             }
 
+            expectedCurrentLed = (byte[])expectedCurrentLed.Clone();
+            candidateLed = (byte[])candidateLed.Clone();
             Stopwatch elapsed = Stopwatch.StartNew();
             using (await DeviceTransactionGate.AcquireAsync(
                 endpoint,
                 timeout,
                 cancellationToken).ConfigureAwait(false))
             {
+                DeviceWriteRecovery.AssertNoPending(endpoint);
                 F87ProWiredReadService reader =
                     new F87ProWiredReadService(_transport);
                 byte[] fingerprint = await reader.ReadPayloadAsync(
@@ -221,6 +255,7 @@ namespace PulseDrive.Core.Devices.Aula
                 }
 
                 string backupPath = SaveBackup(endpoint, current);
+                string recoveryPath = backupPath + ".recovery";
                 bool writeAttempted = false;
                 F87ProWiredLightingResult result = null;
                 Exception operationError = null;
@@ -234,6 +269,16 @@ namespace PulseDrive.Core.Devices.Aula
                             candidateLed);
                     foreach (byte[] frame in frames)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (Remaining(timeout, elapsed) <= TimeSpan.Zero)
+                            throw new TimeoutException("The lighting deadline expired before dispatch.");
+                        if (!writeAttempted)
+                        {
+                            SaveDurably(recoveryPath, Encoding.UTF8.GetBytes(
+                                "PulseDrive F87 LED recovery\r\n" + endpoint.DescriptorIdentity +
+                                "\r\n" + backupPath + "\r\n" + Hash(current)));
+                            DeviceWriteRecovery.Begin(endpoint, recoveryPath);
+                        }
                         writeAttempted = true;
                         await SetFeatureFrameAsync(
                             endpoint,
@@ -258,6 +303,8 @@ namespace PulseDrive.Core.Devices.Aula
                         throw new InvalidDataException(
                             "The F87 wired LED block did not match after write.");
                     }
+                    DeviceWriteRecovery.Complete(endpoint, recoveryPath);
+                    File.Delete(recoveryPath);
 
                     result = new F87ProWiredLightingResult(
                         observed,
@@ -270,6 +317,8 @@ namespace PulseDrive.Core.Devices.Aula
                 {
                     if (!writeAttempted)
                     {
+                        // Keep any partially-created journal conservative: no
+                        // other write may assume recovery metadata was committed.
                         throw;
                     }
                     operationError = error;
@@ -281,6 +330,11 @@ namespace PulseDrive.Core.Devices.Aula
                         endpoint,
                         current,
                         reader).ConfigureAwait(false);
+                    if (rollbackComplete)
+                    {
+                        DeviceWriteRecovery.Complete(endpoint, recoveryPath);
+                        File.Delete(recoveryPath);
+                    }
                     if (rollbackComplete &&
                         operationError is OperationCanceledException)
                     {
@@ -295,6 +349,54 @@ namespace PulseDrive.Core.Devices.Aula
                 }
 
                 return result;
+            }
+        }
+
+        public async Task RecoverInterruptedApplyAsync(
+            HidEndpoint endpoint, string recoveryPath, TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            F87ProWiredReadService.ValidateEndpoint(endpoint);
+            if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException("timeout");
+            Stopwatch elapsed = Stopwatch.StartNew();
+            using (await DeviceTransactionGate.AcquireAsync(
+                endpoint, timeout, cancellationToken).ConfigureAwait(false))
+            {
+                string directory = Path.GetFullPath(_backupDirectory).TrimEnd(
+                    Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string journal = Path.GetFullPath(recoveryPath);
+                DeviceWriteRecovery.AssertRecoveryOwner(endpoint, journal);
+                if (!journal.StartsWith(directory, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("LED recovery record is outside the backup directory.");
+                string[] fields = File.ReadAllLines(journal, Encoding.UTF8);
+                if (fields.Length != 4 || fields[0] != "PulseDrive F87 LED recovery" ||
+                    fields[1] != endpoint.DescriptorIdentity)
+                    throw new InvalidDataException("LED recovery identity mismatch.");
+                string backup = Path.GetFullPath(fields[2]);
+                if (!backup.StartsWith(directory, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("LED backup is outside the backup directory.");
+                byte[] original = File.ReadAllBytes(backup);
+                if (!F87ProWiredFeatureCodec.HasLedSignature(original) || Hash(original) != fields[3])
+                    throw new InvalidDataException("LED recovery backup is invalid.");
+                F87ProWiredReadService reader = new F87ProWiredReadService(_transport);
+                byte[] identity = await reader.ReadPayloadAsync(endpoint,
+                    F87ProWiredFeatureCommand.GetFingerprint, 1,
+                    F87ProWiredFeatureCodec.FingerprintLength, 0, timeout,
+                    elapsed, cancellationToken).ConfigureAwait(false);
+                if (!F87ProWiredFeatureCodec.IsF87ProFingerprint(identity))
+                    throw new InvalidDataException("LED recovery requires the matching F87 identity.");
+                foreach (byte[] frame in F87ProWiredFeatureCodec.CreateWriteFrames(
+                    F87ProWiredFeatureCommand.SetLed, 0, original, original))
+                    await SetFeatureFrameAsync(endpoint,
+                        F87ProWiredFeatureCodec.ToWindowsFeatureReport(frame),
+                        timeout, elapsed, cancellationToken).ConfigureAwait(false);
+                byte[] observed = await reader.ReadPayloadAsync(endpoint,
+                    F87ProWiredFeatureCommand.GetLed, 0, F87ProWiredFeatureCodec.LedLength,
+                    0, timeout, elapsed, cancellationToken).ConfigureAwait(false);
+                if (!BytesEqual(original, observed))
+                    throw new InvalidDataException("LED recovery readback mismatch.");
+                DeviceWriteRecovery.Complete(endpoint, journal);
+                File.Delete(journal);
             }
         }
 
@@ -374,8 +476,24 @@ namespace PulseDrive.Core.Devices.Aula
                     "aula-f87pro-wired-led-{0:yyyyMMdd-HHmmssfff}-{1}.pdbak",
                     DateTime.Now,
                     Guid.NewGuid().ToString("N").Substring(0, 8)));
-            File.WriteAllBytes(path, led);
+            SaveDurably(path, led);
             return path;
+        }
+
+        private static void SaveDurably(string path, byte[] data)
+        {
+            using (FileStream stream = new FileStream(path, FileMode.CreateNew,
+                FileAccess.Write, FileShare.None))
+            {
+                stream.Write(data, 0, data.Length);
+                stream.Flush(true);
+            }
+        }
+
+        private static string Hash(byte[] data)
+        {
+            using (SHA256 hash = SHA256.Create())
+                return BitConverter.ToString(hash.ComputeHash(data)).Replace("-", "");
         }
 
         private static TimeSpan Remaining(

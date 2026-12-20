@@ -33,7 +33,7 @@ namespace PulseDrive.Core.Tests
             WiredDraftAssignmentReadsAndVerifiesMatrix();
             WiredDraftAssignmentRollsBackWhenMatrixReadbackDiffers();
             WiredFn1DraftMatrixPreservesCurrentLayerAndRejectsUnknownValues();
-            WiredFn1DeviceWriteIsBlockedBeforeTransport();
+            WiredInvalidLayerIsBlockedBeforeTransport();
             WiredDraftAssignmentRejectsUnsupportedValuesBeforeTransport();
             WiredSingleKeyAssignmentUsesOfficialModifierMask();
             WiredSingleKeyAssignmentEncodesStandardPunctuationAndKeypad();
@@ -85,7 +85,7 @@ namespace PulseDrive.Core.Tests
                     F87ProWiredFeatureCodec.RgbLength,
                     0x1FA,
                     false));
-            for (byte layer = 0; layer < 4; layer++)
+            for (byte layer = 0; layer < 2; layer++)
             {
                 transport.Add(
                     F87ProWiredFeatureCommand.GetMatrix,
@@ -109,12 +109,12 @@ namespace PulseDrive.Core.Tests
             Equal(6, snapshot.Fingerprint.Length, "the snapshot retains the six-byte fingerprint");
             Equal(F87ProWiredFeatureCodec.LedLength, snapshot.Led.Length, "the LED block is complete");
             Equal(F87ProWiredFeatureCodec.RgbLength, snapshot.Rgb.Length, "the RGB block is complete");
-            Equal(4, snapshot.MatrixLayers.Count, "all four matrix layers are read");
+            Equal(2, snapshot.MatrixLayers.Count, "the full snapshot reads only the model's KEY/FN1 layers");
             Equal(
-                4,
+                2,
                 snapshot.DecodedMatrixLayers.Count,
-                "all four read layers are decoded for display.");
-            for (int layer = 0; layer < 4; layer++)
+                "both supported layers are decoded for display.");
+            for (int layer = 0; layer < 2; layer++)
             {
                 Equal(
                     (byte)layer,
@@ -134,9 +134,11 @@ namespace PulseDrive.Core.Tests
                     "decoded snapshot values retain their raw matrix bytes.");
             }
 
-            Equal(7, transport.Requests.Count, "fingerprint and six configuration blocks are requested");
-            Equal(14, transport.SetCount + transport.GetCount,
+            Equal(5, transport.Requests.Count, "identity, LED, palette, KEY and FN1 are the complete request sequence");
+            Equal(10, transport.SetCount + transport.GetCount,
                 "each validated command has exactly one send and one response read");
+            Equal((byte)0, transport.Requests[3][2], "full snapshot requests KEY before FN1");
+            Equal((byte)1, transport.Requests[4][2], "full snapshot ends at FN1 without probing extra layers");
             for (int index = 0; index < transport.Requests.Count; index++)
             {
                 byte[] report = transport.Requests[index];
@@ -682,7 +684,7 @@ namespace PulseDrive.Core.Tests
                 "FN1 macro references remain blocked before device access");
         }
 
-        private static void WiredFn1DeviceWriteIsBlockedBeforeTransport()
+        private static void WiredInvalidLayerIsBlockedBeforeTransport()
         {
             string candidateDirectory = Path.Combine(
                 Path.GetTempPath(),
@@ -704,7 +706,7 @@ namespace PulseDrive.Core.Tests
                     F87KeyAssignmentKind.KeyboardKey,
                     "B"));
 
-            Throws<NotSupportedException>(
+            Throws<ArgumentOutOfRangeException>(
                 delegate
                 {
                     new F87ProWiredKeyAssignmentService(
@@ -713,19 +715,19 @@ namespace PulseDrive.Core.Tests
                         .ApplyLayerDraftWithReadbackAsync(
                             CreateWiredEndpoint(),
                             draft,
-                            F87KeyAssignmentLayer.Fn1,
+                            (F87KeyAssignmentLayer)2,
                             TimeSpan.FromSeconds(5),
                             CancellationToken.None)
                         .GetAwaiter()
                         .GetResult();
                 },
-                "FN1 hardware writes stay blocked pending target-device validation");
+                "undefined layer writes are rejected before device access");
             Equal(0, transport.Requests.Count,
-                "blocked FN1 writes do not send HID reports");
+                "invalid layer writes do not send HID reports");
             Equal(0, transport.SetCount,
-                "blocked FN1 writes do not open a HID transaction");
+                "invalid layer writes do not open a HID transaction");
             True(!Directory.Exists(candidateDirectory),
-                "blocked FN1 writes do not save a candidate payload");
+                "invalid layer writes do not save a candidate payload");
         }
 
         private static void WiredFactoryTemplateMatchesPinnedCapture()

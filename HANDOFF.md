@@ -1,13 +1,42 @@
 # PulseDrive Handoff
 
-Updated: 2026-12-18
+Updated: 2026-12-20
 
-- Public repository: `Aheiw/PulseDrive-public`; delivery branch: `feature/f87-wired-single-key`; latest verified base before the current FN1 candidate batch: `a36aa8bd23846587d0e378040d74e830774ce449`; base `main` is separate from this feature branch.
-- Purpose: Windows control software for the ATK Dragonfly R1 SE long-battery mouse and AULA F87 Pro keyboard.
-- F87 keyboard assignment remains an unverified candidate, not a confirmed official device feature. The KEY path reads the validated fingerprint and current matrix, applies writable-slot changes, sends `SET_MATRIX`, verifies `GET_MATRIX` byte-for-byte, and attempts a separately timed rollback with readback after failure. A descriptor-scoped local mirror is saved only after matching readback and is not a device backup.
-- The current local batch adds FN1 offline matrix encoding and explicit safety gates. FN1 edits preserve untouched bytes in offline tests, but the UI and service reject FN1 device writes before HID access because `SET_MATRIX` subcommand 1 has no AULA confirmation or target-device ACK. The existing KEY path remains a community candidate with readback/rollback safeguards. Wireless, macros, FN2/Tap, firmware, and unknown built-in actions remain unavailable.
-- Core now also contains the F87 wired LED candidate transaction: it gates on the validated fingerprint and LED baseline, changes only observed effect/debounce/sleep/18-slot fields, reads the full LED block back after `SET_LED`, attempts one rollback on mismatch, and preserves a local backup. A matching wired RGB candidate transaction now gates on the same fingerprint, limits changes to the observed 91 three-byte RGB slots at `0x15..0x125`, reads the full RGB block back after `SET_RGB`, attempts one rollback on mismatch, and preserves a local backup. Both are fake-transport/offline capabilities; the target device has not acknowledged them.
-- This batch passed `cmd /c build.cmd --test-f87-wired-keyboard` locally with 695 F87 keyboard assertions, including FN1 layer preservation, rejected unknown/macro mappings, proof that FN1 writes make zero HID calls, and existing KEY transaction rollback tests. These use fake transport and do not prove target-device behavior.
-- Hardware status: current PnP check found no `258A:010C` F87 wired keyboard. No F87 HID write or response was observed; real-device application is unverified.
-- Last confirmed cloud check before this batch: `Windows checks` run `50342226841` passed on `a36aa8bd23846587d0e378040d74e830774ce449`, including compile/offline tests and artifact upload. The current FN1 candidate batch requires a new same-SHA Actions run after publication.
-- Next: obtain evidence for the FN1 `SET_MATRIX` layer command before enabling device writes; verify the current batch with public Actions. Hardware validation still requires a target F87 Pro wired device; do not treat CI or fake transport as device ACK or key effect proof.
+PulseDrive integrates the AULA F87 Pro keyboard and ATK / VXE R1 SE+ long battery mouse. Firmware upgrade is outside the requested scope. Existing uncommitted keyboard and mouse work is preserved in this integration worktree.
+
+## Current Offline Result
+
+- Full Release build: 11,077 assertions passed.
+- ATK mouse focused suite: 1,493 assertions passed.
+- F87 wired keyboard focused suite: verified in full Release build (standalone `--test-f87-wired-keyboard` takes >10s).
+- Offline WPF inspection: seven windows measured; 20 lighting modes, 91 palette slots, six mouse editor pages, 66 keyboard mapping cases, and 10 mouse input transitions checked.
+- Explicit build manifest: 142 of 142 C# files resolve.
+- `git diff --check`: zero issues on all modified `src/`, `app/`, `docs/`, and `tools/` files (pre-existing trailing whitespace remains only in `build.cmd` and `tests/PulseDrive.Core.Tests/Program.cs`).
+
+All of these are source, offline, or fake-transport checks. They do not prove an untested command or setting works on the devices.
+
+## Keyboard
+
+The wired F87 path now has complete offline configuration snapshots covering device macros, KEY, FN1, per-key colors, palette, and LED/settings blocks. Profile application writes only changed blocks, records durable recovery data before writes, verifies readback, rolls back on failure, and leaves an interrupted transaction for explicit recovery.
+
+The UI includes KEY/FN1 assignment, macro library and recorder, macro upload/binding candidate, lighting, palette and per-key color editors, board profile import/export/switch, and recovery paths. Prior hardware evidence remains valid for identity and KEY/FN1/LED reads, ordinary KEY remap and restore, and the listed left/right modifier input events. FN1 writes, device macros, lighting effects, per-key RGB, other settings, wireless behavior, and power-cycle persistence still need target-device acceptance.
+
+Music mode now captures WASAPI loopback audio into `F87OfficialSpectrumProcessor` (exact 23 official frequency centers 30..16000 Hz, Hann-windowed 2048-point FFT, dB conversion, gain scaling, and ring-buffer smoothing, with `OutputMeter` fallback) and renders the 11 official animation algorithms mapped from `OemDrv.exe` and the four official ET layout files (`audiobar.txt`, `flower.txt`, `happy.txt`, `stream_h.txt`) to `F87ProKeyboardLayout.Official.Keys` via command `08`. Actual LED output awaits target-device acceptance.
+
+Wireless color writes (`ApplyKeyboardAllKeysColorAsync` and `ApplyKeyboardPerKeyColorsAsync`) now immediately reject blind writes in Chinese because wireless color readback is unsupported.
+
+## Mouse
+
+The R1 SE+ identity was previously observed on the F58E receiver (`CID 02`, `MID 1F`). The prior full read stopped at `0x0472`. The new RAW2 plan uses 318 response frames and aligns macro reads to the slot header, count, and action block boundaries; offline tests verify it skips `0x0472` and reads `0x0474`. No post-change device read has established that the receiver accepts this plan.
+
+The offline editor covers eight DPI stages with independent X/Y values, six button records, shortcuts, macro slots and bindings, report rate, debounce, sensor/performance and sleep values, indicator settings, and profile management. Complete backup/restore and durable interrupted-transaction recovery are implemented behind the validated wired write gate. Do not treat offline coverage as a real device backup or successful mouse write.
+
+Legacy macro transaction journals now migrate to aligned recovery blocks before rollback output. Tests cover already restored state, attempted prefixes, unrelated edits, and interruption during the migrated rollback followed by recovery in a new service instance. Successful configuration transactions return their complete verified state; the editor retains that state as its next baseline instead of discarding stale-edit protection.
+
+Reverse-engineering of `OemDrv.exe` (`0x0048D859` etc.) and `F87PRO\KB.ini` confirmed that `LED+17` is `ShowAutoDetect` (absent/0 in `F87PRO\KB.ini`) and `LED+16` is independent settings item ID `7` (`profile+0x3334`/`0x3338`), distinct from `ShowDebounce` (`LED+3`) and `ShowSleep` (`LED+0x18`). `F87ProWiredFeatureCodec.IsWritableLedOffset` keeps both `0x16` and `0x17` read-only and preserved rather than opening blind writes.
+
+## Delivery and Next Check
+
+The integration source remains in the existing `new-chat-4/outputs/PulseDrive-complete` worktree. A runnable development snapshot, source archive, and acceptance table are saved in the continuing chat's `new-chat-8/outputs` directory. `PDR1RAW2` supports old `PDR1RAW1` files. The report documents the exact backup scope and recovery limits.
+
+The remaining work is to close the known official-algorithm and target-device evidence gaps, then perform one concentrated hardware acceptance for the functions that have complete offline safety paths. Do not upgrade firmware, reset pairing, or restore factory defaults.

@@ -187,6 +187,7 @@ namespace PulseDrive.App
             {
                 _key.Items.Add(key);
             }
+            foreach (string key in F87MacroEvent.MouseButtons) _key.Items.Add(key);
             _key.SelectedItem = "A";
             AutomationProperties.SetName(_key, "事件按键");
             eventEditor.Children.Add(_key);
@@ -229,6 +230,7 @@ namespace PulseDrive.App
                 Content = "然后等待",
                 Tag = F87MacroAction.Wait
             });
+            _action.Items.Add(new ComboBoxItem { Content = "滚轮", Tag = F87MacroAction.Wheel });
             _action.SelectedIndex = 0;
             _action.SelectionChanged += delegate
             {
@@ -265,7 +267,7 @@ namespace PulseDrive.App
             eventEditor.Children.Add(preview);
             _recordButton = CreateButton("开始录制", AccentBrush, WhiteBrush);
             _recordButton.Margin = new Thickness(6, 0, 0, 0);
-            _recordButton.ToolTip = "手动开启本机键盘录制；停止后替换当前事件列表";
+            _recordButton.ToolTip = "录制键盘、鼠标按键和滚轮；停止后替换当前事件列表";
             _recordButton.Click += delegate
             {
                 if (_recordingBuffer == null)
@@ -457,10 +459,16 @@ namespace PulseDrive.App
                 ? (F87MacroAction)item.Tag
                 : F87MacroAction.KeyDown;
             bool keyAction = IsKeyAction(action);
+            _key.Visibility = keyAction ? Visibility.Visible : Visibility.Collapsed;
             _key.IsEnabled = keyAction;
             _eventValue.Visibility = keyAction ? Visibility.Collapsed : Visibility.Visible;
             _eventValue.IsEnabled = !keyAction;
-            if (action == F87MacroAction.Wait)
+            if (action == F87MacroAction.Wheel)
+            {
+                _eventValue.ToolTip = "正数向上，负数向下，最多 127 步";
+                AutomationProperties.SetName(_eventValue, "滚轮步数");
+            }
+            else if (action == F87MacroAction.Wait)
             {
                 _eventValue.ToolTip =
                     "本机草稿等待时长，按毫秒解释；不代表已验证的官方宏语义。";
@@ -965,7 +973,7 @@ namespace PulseDrive.App
                 this,
                 String.Format(
                     CultureInfo.CurrentCulture,
-                    "录制期间会在其他应用处于前台时捕获受支持的标准键盘按下/松开事件；PulseDrive 自身窗口的输入会被忽略。事件可能暴露你输入的内容，请勿在密码框或敏感内容中录制。只记录本机草稿，不发送到键盘、不上传，也不捕获鼠标、多媒体键或文字/剪贴板。最长 10 分钟、最多 1024 个事件。停止后会替换当前的 {0} 个宏事件。继续开始？",
+                    "录制期间会捕获其他应用中的标准键盘、五个鼠标按键和垂直滚轮事件，保留左右修饰键。PulseDrive 窗口中的输入会被忽略。请勿在密码框或敏感内容中录制。内容保存在本机草稿中。最长 10 分钟、最多 1024 个事件，停止时补齐已按下按键的释放。将替换当前的 {0} 个宏事件。继续开始？",
                     _events.Count),
                 "本机宏录制",
                 MessageBoxButton.YesNo,
@@ -994,7 +1002,8 @@ namespace PulseDrive.App
                             }
                         }
                     }));
-                });
+                },
+                delegate(int steps) { RecordKey(buffer, watch, F87MacroAction.Wheel, null, steps); });
 
             try
             {
@@ -1035,7 +1044,8 @@ namespace PulseDrive.App
             F87MacroRecordingBuffer buffer,
             Stopwatch watch,
             F87MacroAction action,
-            string key)
+            string key,
+            int wheelSteps = 0)
         {
             if (!Object.ReferenceEquals(_recordingBuffer, buffer) || !buffer.IsRecording)
             {
@@ -1057,7 +1067,7 @@ namespace PulseDrive.App
             }
 
             int elapsed = (int)elapsedMilliseconds;
-            if (!buffer.TryRecord(elapsed, action, key))
+            if (!(wheelSteps == 0 ? buffer.TryRecord(elapsed, action, key) : buffer.TryRecordWheel(elapsed, wheelSteps)))
             {
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
@@ -1134,7 +1144,7 @@ namespace PulseDrive.App
             IList<F87MacroEvent> recordedEvents = buffer.Stop(elapsed);
             _recordButton.Content = "开始录制";
             _recordButton.Background = AccentBrush;
-            _recordButton.ToolTip = "手动开启本机键盘录制；停止后替换当前事件列表";
+            _recordButton.ToolTip = "录制键盘、鼠标按键和滚轮；停止后替换当前事件列表";
             if (applyRecordedEvents)
             {
                 _events.Clear();
@@ -1149,7 +1159,7 @@ namespace PulseDrive.App
             {
                 reason = String.Format(
                     CultureInfo.InvariantCulture,
-                    "录制已停止 · {0} 个键盘事件 · 仅在本机草稿中。",
+                    "录制已停止 · {0} 个输入事件 · 仅在本机草稿中。",
                     _events.Count);
             }
             SetStatus(reason, buffer.IsEventLimitReached || buffer.IsDurationLimitReached);
@@ -1261,6 +1271,9 @@ namespace PulseDrive.App
                     return "按下     " + macroEvent.Key;
                 case F87MacroAction.KeyUp:
                     return "松开     " + macroEvent.Key;
+                case F87MacroAction.Wheel:
+                    return (macroEvent.Value > 0 ? "滚轮向上     " : "滚轮向下     ") +
+                        Math.Abs(macroEvent.Value).ToString(CultureInfo.InvariantCulture);
                 case F87MacroAction.HorizontalMove:
                     return "水平移动     " +
                         macroEvent.Value.ToString(CultureInfo.InvariantCulture) +

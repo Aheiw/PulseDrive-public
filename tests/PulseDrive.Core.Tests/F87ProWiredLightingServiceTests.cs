@@ -25,7 +25,75 @@ namespace PulseDrive.Core.Tests
             SuccessfulWriteBacksUpAndReadsBack();
             MismatchedReadbackRollsBack();
             FailedRollbackReportsUnknownState();
+            KeyColorTransactions();
             return _assertions;
+        }
+
+        private static void KeyColorTransactions()
+        {
+            for (int fault = 0; fault < 5; fault++)
+            {
+                byte[] baseline = new byte[384];
+                for (int i = 0; i < baseline.Length; i++) baseline[i] = (byte)(i * 13);
+                FakeFeatureTransport transport = new FakeFeatureTransport(CreateLedBlock())
+                {
+                    Colors = (byte[])baseline.Clone(),
+                    CorruptColorReadback = fault == 1 || fault == 2,
+                    FailWriteNumber = fault == 2 ? (int?)2 : null
+                };
+                if (fault == 3) transport.Fingerprint[0] ^= 0x80;
+                if (fault == 4) transport.Colors[15] ^= 1;
+                string directory = CreateTempDirectory();
+                try
+                {
+                    F87ProWiredKeyColorService service = new F87ProWiredKeyColorService(transport, directory);
+                    Dictionary<int, F87RgbColor> changes = new Dictionary<int, F87RgbColor>();
+                    changes.Add(90, new F87RgbColor(12, 34, 56));
+                    Action apply = delegate
+                    {
+                        service.ApplyAsync(CreateEndpoint(), baseline, changes,
+                            TimeSpan.FromSeconds(3), CancellationToken.None).GetAwaiter().GetResult();
+                    };
+                    if (fault == 0)
+                    {
+                        apply();
+                        Equal((byte)12, transport.Colors[90], "06 colors use planar red");
+                        Equal((byte)34, transport.Colors[216], "06 colors use 126-byte green stride");
+                        Equal((byte)56, transport.Colors[342], "06 colors use 126-byte blue stride");
+                        for (int i = 0; i < baseline.Length; i++)
+                            if (i != 90 && i != 216 && i != 342)
+                                Equal(baseline[i], transport.Colors[i], "06 preserves unknown and tail bytes");
+                        byte[] observed = new F87ProWiredReadService(transport).ReadKeyColorsAsync(
+                            CreateEndpoint(), TimeSpan.FromSeconds(3), CancellationToken.None).GetAwaiter().GetResult();
+                        True(ArraysEqual(observed, transport.Colors), "86 reads complete colors with identity validation");
+                    }
+                    else if (fault < 3)
+                    {
+                        F87ProWiredKeyColorException error = Throws<F87ProWiredKeyColorException>(
+                            apply, "color readback fault enters recovery");
+                        Equal(fault == 1, error.RollbackComplete, "color rollback result is explicit");
+                        if (fault == 2)
+                        {
+                            int requests = transport.SetCount;
+                            Throws<InvalidOperationException>(apply, "pending colors block next instance");
+                            Equal(requests, transport.SetCount, "color lockout precedes HID");
+                            transport.FailWriteNumber = null;
+                            F87RecoveryService recovery = new F87RecoveryService(transport, directory, directory);
+                            True(recovery.Inspect(CreateEndpoint()) == F87RecoveryKind.Colors, "detect planar colors");
+                            recovery.RecoverAsync(CreateEndpoint(), F87RecoveryKind.Colors,
+                                TimeSpan.FromSeconds(3), CancellationToken.None).GetAwaiter().GetResult();
+                        }
+                        True(ArraysEqual(baseline, transport.Colors), "color failure restores complete baseline");
+                    }
+                    else
+                    {
+                        if (fault == 3) Throws<InvalidDataException>(apply, "wrong identity blocks color write");
+                        else Throws<InvalidOperationException>(apply, "stale colors block write");
+                        Equal(0, transport.WriteCount, "identity and stale baseline never write");
+                    }
+                }
+                finally { DeleteDirectory(directory); }
+            }
         }
 
         private static void CandidateChangesOnlyObservedFields()
@@ -385,6 +453,47 @@ namespace PulseDrive.Core.Tests
                     "a failed rollback leaves the device state explicitly unknown");
                 True(ArraysEqual(candidate, transport.LedPayload),
                     "a failed rollback preserves the candidate state in the fake device");
+                int count = transport.SetCount;
+                Throws<InvalidOperationException>(delegate
+                {
+                    new F87ProWiredLightingService(transport, directory).ApplyAsync(
+                        CreateEndpoint(), current, candidate, TimeSpan.FromSeconds(3),
+                        CancellationToken.None).GetAwaiter().GetResult();
+                }, "a new instance refuses writes while LED recovery is pending");
+                Equal(count, transport.SetCount, "pending recovery blocks before HID");
+                string journal = error.BackupPath + ".recovery";
+                byte[] saved = File.ReadAllBytes(error.BackupPath);
+                byte[] corrupt = (byte[])saved.Clone();
+                corrupt[20] ^= 1;
+                File.WriteAllBytes(error.BackupPath, corrupt);
+                Throws<InvalidDataException>(delegate
+                {
+                    new F87ProWiredLightingService(transport, directory).RecoverInterruptedApplyAsync(
+                        CreateEndpoint(), journal, TimeSpan.FromSeconds(3),
+                        CancellationToken.None).GetAwaiter().GetResult();
+                }, "tampered LED backup cannot be restored");
+                Equal(count, transport.SetCount, "backup hash validation precedes HID");
+                File.WriteAllBytes(error.BackupPath, saved);
+                transport.FailWriteNumber = null;
+                F87RecoveryService recovery = new F87RecoveryService(transport, directory, directory);
+                True(recovery.Inspect(CreateEndpoint()) == F87RecoveryKind.Lighting, "detect LED journal");
+                Throws<InvalidOperationException>(delegate
+                {
+                    recovery.RecoverAsync(CreateEndpoint(), F87RecoveryKind.Palette, TimeSpan.FromSeconds(3),
+                        CancellationToken.None).GetAwaiter().GetResult();
+                }, "unrelated recovery cannot be used");
+                byte[] valid = File.ReadAllBytes(journal);
+                File.AppendAllText(journal, "changed");
+                Throws<InvalidDataException>(delegate { recovery.Inspect(CreateEndpoint()); }, "journal digest mismatch");
+                Equal(count, transport.SetCount, "misrouted and damaged journals never use HID");
+                File.WriteAllBytes(journal, valid);
+                recovery.RecoverAsync(
+                    CreateEndpoint(), F87RecoveryKind.Lighting, TimeSpan.FromSeconds(3),
+                    CancellationToken.None).GetAwaiter().GetResult();
+                True(recovery.Inspect(CreateEndpoint()) == F87RecoveryKind.None, "recovery is complete");
+                True(ArraysEqual(current, transport.LedPayload), "explicit recovery restores exact LED bytes");
+                True(!File.Exists(DeviceWriteRecovery.GetPath(CreateEndpoint())),
+                    "verified LED recovery clears cross-service lockout");
             }
             finally
             {
@@ -529,6 +638,8 @@ namespace PulseDrive.Core.Tests
 
             public byte[] Fingerprint;
             public byte[] LedPayload;
+            public byte[] Colors;
+            public bool CorruptColorReadback;
             public bool CorruptReadbackAfterWrite;
             public int? FailWriteNumber;
             public int SetCount;
@@ -559,6 +670,12 @@ namespace PulseDrive.Core.Tests
 
                 byte[] result = (byte[])_pending.Clone();
                 _pending = null;
+                if (_pendingCommand == F87ProWiredFeatureCommand.GetKeyColors &&
+                    CorruptColorReadback && WriteCount > 0)
+                {
+                    CorruptColorReadback = false;
+                    result[8 + 90] ^= 1;
+                }
                 if (_pendingCommand == F87ProWiredFeatureCommand.GetLed &&
                     CorruptReadbackAfterWrite &&
                     WriteCount > 0)
@@ -593,6 +710,22 @@ namespace PulseDrive.Core.Tests
                 Buffer.BlockCopy(report, 1, body, 0, body.Length);
                 F87ProWiredFeatureCommand command =
                     (F87ProWiredFeatureCommand)body[0];
+                if (command == F87ProWiredFeatureCommand.SetKeyColors)
+                {
+                    WriteCount++;
+                    if (FailWriteNumber == WriteCount)
+                        return Task.FromException(new IOException("Simulated color write failure."));
+                    if (body[5] != 0x80 || body[6] != 1 || body[1] != 0)
+                        return Task.FromException(new InvalidDataException("Unexpected color length or layer."));
+                    Buffer.BlockCopy(body, 7, Colors, 0, 384);
+                    return Task.FromResult(0);
+                }
+                if (command == F87ProWiredFeatureCommand.GetKeyColors)
+                {
+                    _pendingCommand = command;
+                    _pending = CreateReply(command, body[1], Colors);
+                    return Task.FromResult(0);
+                }
                 byte sub = body[1];
                 if (command == F87ProWiredFeatureCommand.SetLed)
                 {

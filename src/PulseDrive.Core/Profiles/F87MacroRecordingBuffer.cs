@@ -6,12 +6,13 @@ namespace PulseDrive.Core.Profiles
     public sealed class F87MacroRecordingBuffer
     {
         private static readonly int MaximumInputEventCount =
-            F87Macro.MaximumEventCount - F87MacroKeyCatalog.All.Count;
+            F87Macro.MaximumEventCount - F87MacroKeyCatalog.All.Count - F87MacroEvent.MouseButtons.Count;
 
         private readonly List<F87MacroEvent> _events = new List<F87MacroEvent>();
         private readonly HashSet<string> _heldKeys = new HashSet<string>(StringComparer.Ordinal);
         private bool _stopped;
         private int _lastEventTimeMilliseconds;
+        private int _lastKeyDownTimeMilliseconds = -1;
 
         public bool IsRecording
         {
@@ -44,7 +45,7 @@ namespace PulseDrive.Core.Profiles
             {
                 throw new ArgumentOutOfRangeException("action");
             }
-            if (!F87MacroKeyCatalog.IsSupported(key))
+            if (!F87MacroKeyCatalog.IsSupported(key) && !F87MacroEvent.MouseButtons.Contains(key))
             {
                 return true;
             }
@@ -62,6 +63,16 @@ namespace PulseDrive.Core.Profiles
             }
 
             int eventTime = Math.Max(_lastEventTimeMilliseconds, elapsedMilliseconds);
+            if (action == F87MacroAction.KeyDown)
+            {
+                eventTime = Math.Max(eventTime, _lastKeyDownTimeMilliseconds + 1);
+                if (eventTime > F87Macro.MaximumDurationMilliseconds)
+                {
+                    IsDurationLimitReached = true;
+                    return false;
+                }
+                _lastKeyDownTimeMilliseconds = eventTime;
+            }
             _events.Add(new F87MacroEvent(eventTime, action, key));
             if (action == F87MacroAction.KeyDown)
             {
@@ -71,6 +82,27 @@ namespace PulseDrive.Core.Profiles
             {
                 _heldKeys.Remove(key);
             }
+            _lastEventTimeMilliseconds = eventTime;
+            return true;
+        }
+
+        public bool TryRecordWheel(int elapsedMilliseconds, int steps)
+        {
+            if (_stopped) return false;
+            if (elapsedMilliseconds < 0) throw new ArgumentOutOfRangeException("elapsedMilliseconds");
+            if (steps == 0 || steps < -127 || steps > 127) throw new ArgumentOutOfRangeException("steps");
+            if (elapsedMilliseconds > F87Macro.MaximumDurationMilliseconds)
+            {
+                IsDurationLimitReached = true;
+                return false;
+            }
+            if (_events.Count >= MaximumInputEventCount)
+            {
+                IsEventLimitReached = true;
+                return false;
+            }
+            int eventTime = Math.Max(_lastEventTimeMilliseconds, elapsedMilliseconds);
+            _events.Add(new F87MacroEvent(eventTime, F87MacroAction.Wheel, steps));
             _lastEventTimeMilliseconds = eventTime;
             return true;
         }
