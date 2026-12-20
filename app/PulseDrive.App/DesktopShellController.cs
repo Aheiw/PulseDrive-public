@@ -203,7 +203,7 @@ namespace PulseDrive.App
                     menu,
                     MenuString | MenuGray,
                     UIntPtr.Zero,
-                    "ATK 蜻蜓 R1 SE： " + FormatMenuStatus(_mouseObservation));
+                    "ATK / VXE R1 SE+： " + FormatMenuStatus(_mouseObservation));
                 AppendMenu(
                     menu,
                     MenuString | MenuGray,

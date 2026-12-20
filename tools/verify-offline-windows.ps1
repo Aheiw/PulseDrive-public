@@ -45,6 +45,13 @@ $null = New-OfflineWindow 'MainWindow' @()
 $mouse = New-OfflineWindow 'AtkProfileWindow' @($null,$null)
 $tabs = Get-WindowField $mouse '_tabs'
 if ($tabs.Items.Count -ne 6) { throw 'Unexpected editor tabs' }
+$initialTab = $mouse.GetType().GetProperty('InitialTabIndex',$binding)
+$selectTab = $mouse.GetType().GetMethod('SelectInitialTab',$binding)
+foreach ($index in 0..5) {
+    $initialTab.SetValue($mouse,$index,$null)
+    $null = $selectTab.Invoke($mouse,@())
+    if ($tabs.SelectedIndex -ne $index) { throw "Mouse editor route failed for tab $index" }
+}
 foreach ($tab in $tabs.Items) {
     $tabs.SelectedItem = $tab
     $tab.Content.Measure([Windows.Size]::new(660,380))

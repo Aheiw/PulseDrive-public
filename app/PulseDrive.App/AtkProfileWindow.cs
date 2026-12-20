@@ -22,28 +22,58 @@ namespace PulseDrive.App
         private readonly TabControl _tabs = new TabControl();
         private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 8, 4, 8) };
         private readonly WrapPanel _commands = new WrapPanel();
+        private readonly ProgressBar _busyIndicator = new ProgressBar
+        {
+            Height = 3,
+            IsIndeterminate = true,
+            Visibility = Visibility.Collapsed,
+            Margin = new Thickness(0, 0, 0, 8)
+        };
         private readonly Button _cancel;
         private readonly List<Action> _update = new List<Action>();
         private AtkMouseProfile _profile;
         private DragonflyR1SeRawBackup _loaded;
         private CancellationTokenSource _operation;
+        private int _initialTabIndex;
         private static readonly Dictionary<int, string> KeysByCode = BuildKeys();
         private const string Filter = "ATK 鼠标配置 (*.pdatk)|*.pdatk";
+        private static readonly Brush WindowBrush = Brush("#EAECF0");
+        private static readonly Brush SurfaceBrush = Brush("#F7F8FA");
+        private static readonly Brush SoftSurfaceBrush = Brush("#E4E6EB");
+        private static readonly Brush TextBrush = Brush("#20232A");
+        private static readonly Brush MutedBrush = Brush("#6D727C");
+        private static readonly Brush BorderColor = Brush("#D5D8DF");
+        private static readonly Brush AccentBrush = Brush("#D86F2A");
+        private static readonly Brush AccentSoftBrush = Brush("#F6E9E0");
 
         public AtkProfileWindow(DragonflyR1SeConfigurationService service, HidEndpoint endpoint)
         {
             _service = service;
             _endpoint = endpoint;
-            Title = "ATK R1 SE  ·  板载配置";
-            Width = 810;
-            Height = Math.Min(676, SystemParameters.WorkArea.Height - 24);
-            MinWidth = 560;
+            Title = "ATK / VXE R1 SE+  ·  配置编辑器";
+            Width = 920;
+            Height = Math.Min(740, SystemParameters.WorkArea.Height - 24);
+            MinWidth = 660;
             MinHeight = 400;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            DockPanel body = new DockPanel { Margin = new Thickness(18) };
+            Background = WindowBrush;
+            Foreground = TextBrush;
+            FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
+            InstallLocalStyles();
+            DockPanel body = new DockPanel { Margin = new Thickness(20) };
             Content = body;
-            DockPanel.SetDock(_commands, Dock.Top);
-            body.Children.Add(_commands);
+            Border commandBar = new Border
+            {
+                Background = SurfaceBrush,
+                BorderBrush = BorderColor,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(7),
+                Margin = new Thickness(0, 0, 0, 12),
+                Child = _commands
+            };
+            DockPanel.SetDock(commandBar, Dock.Top);
+            body.Children.Add(commandBar);
             _commands.Children.Add(Command("新建", delegate { Reset(new AtkMouseProfile()); }));
             _commands.Children.Add(Command("打开配置", delegate
             {
@@ -78,8 +108,21 @@ namespace PulseDrive.App
             _cancel.Visibility = Visibility.Collapsed;
             DockPanel.SetDock(_cancel, Dock.Bottom);
             body.Children.Add(_cancel);
-            DockPanel.SetDock(_status, Dock.Bottom);
-            body.Children.Add(_status);
+            StackPanel statusContent = new StackPanel();
+            statusContent.Children.Add(_busyIndicator);
+            statusContent.Children.Add(_status);
+            Border statusBar = new Border
+            {
+                Background = SurfaceBrush,
+                BorderBrush = BorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 4, 10, 4),
+                Margin = new Thickness(0, 10, 0, 0),
+                Child = statusContent
+            };
+            DockPanel.SetDock(statusBar, Dock.Bottom);
+            body.Children.Add(statusBar);
             body.Children.Add(_tabs);
             Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e)
             {
@@ -89,7 +132,145 @@ namespace PulseDrive.App
             Loaded += async delegate
             {
                 if (LoadOnOpen) await ReviewAsync(true);
+                else SelectInitialTab();
             };
+        }
+
+        internal int InitialTabIndex
+        {
+            get { return _initialTabIndex; }
+            set { _initialTabIndex = Math.Max(0, value); }
+        }
+
+        private void InstallLocalStyles()
+        {
+            Style button = new Style(typeof(Button));
+            button.Setters.Add(new Setter(Control.BackgroundProperty, SurfaceBrush));
+            button.Setters.Add(new Setter(Control.ForegroundProperty, TextBrush));
+            button.Setters.Add(new Setter(Control.BorderBrushProperty, BorderColor));
+            button.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+            button.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(11, 6, 11, 6)));
+            button.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 34.0));
+            button.Setters.Add(new Setter(Control.FontSizeProperty, 12.0));
+            button.Setters.Add(new Setter(Control.CursorProperty, Cursors.Hand));
+            ControlTemplate buttonTemplate = new ControlTemplate(typeof(Button));
+            FrameworkElementFactory buttonBorder = new FrameworkElementFactory(typeof(Border));
+            buttonBorder.Name = "ButtonBorder";
+            buttonBorder.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+            buttonBorder.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
+            buttonBorder.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
+            buttonBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            buttonBorder.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+            FrameworkElementFactory buttonContent = new FrameworkElementFactory(typeof(ContentPresenter));
+            buttonContent.SetValue(ContentPresenter.HorizontalAlignmentProperty,
+                new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
+            buttonContent.SetValue(ContentPresenter.VerticalAlignmentProperty,
+                new TemplateBindingExtension(Control.VerticalContentAlignmentProperty));
+            buttonBorder.AppendChild(buttonContent);
+            buttonTemplate.VisualTree = buttonBorder;
+            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(UIElement.OpacityProperty, 0.88, "ButtonBorder"));
+            buttonTemplate.Triggers.Add(hover);
+            Trigger pressed = new Trigger
+            {
+                Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty,
+                Value = true
+            };
+            pressed.Setters.Add(new Setter(UIElement.OpacityProperty, 0.74, "ButtonBorder"));
+            buttonTemplate.Triggers.Add(pressed);
+            Trigger disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+            disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.5, "ButtonBorder"));
+            buttonTemplate.Triggers.Add(disabled);
+            button.Setters.Add(new Setter(Control.TemplateProperty, buttonTemplate));
+            Resources.Add(typeof(Button), button);
+
+            Style tabs = new Style(typeof(TabControl));
+            tabs.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
+            tabs.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+            tabs.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+            Resources.Add(typeof(TabControl), tabs);
+
+            Style tabItem = new Style(typeof(TabItem));
+            tabItem.Setters.Add(new Setter(Control.ForegroundProperty, MutedBrush));
+            tabItem.Setters.Add(new Setter(Control.FontSizeProperty, 12.0));
+            tabItem.Setters.Add(new Setter(Control.FontWeightProperty, FontWeights.Medium));
+            tabItem.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
+            tabItem.Setters.Add(new Setter(Control.BorderBrushProperty, Brushes.Transparent));
+            ControlTemplate tabTemplate = new ControlTemplate(typeof(TabItem));
+            FrameworkElementFactory tabBorder = new FrameworkElementFactory(typeof(Border));
+            tabBorder.Name = "TabBorder";
+            tabBorder.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+            tabBorder.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
+            tabBorder.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
+            tabBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            tabBorder.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+            FrameworkElementFactory tabContent = new FrameworkElementFactory(typeof(ContentPresenter));
+            tabContent.SetValue(ContentPresenter.ContentSourceProperty, "Header");
+            tabContent.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            tabContent.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            tabBorder.AppendChild(tabContent);
+            tabTemplate.VisualTree = tabBorder;
+            Trigger tabHover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            tabHover.Setters.Add(new Setter(Control.BackgroundProperty, SoftSurfaceBrush));
+            tabTemplate.Triggers.Add(tabHover);
+            Trigger selected = new Trigger { Property = TabItem.IsSelectedProperty, Value = true };
+            selected.Setters.Add(new Setter(Control.BackgroundProperty, AccentSoftBrush));
+            selected.Setters.Add(new Setter(Control.ForegroundProperty, AccentBrush));
+            selected.Setters.Add(new Setter(Control.BorderBrushProperty, AccentBrush));
+            selected.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+            tabTemplate.Triggers.Add(selected);
+            tabItem.Setters.Add(new Setter(Control.TemplateProperty, tabTemplate));
+            Resources.Add(typeof(TabItem), tabItem);
+
+            Style textBlock = new Style(typeof(TextBlock));
+            textBlock.Setters.Add(new Setter(TextBlock.ForegroundProperty, TextBrush));
+            Resources.Add(typeof(TextBlock), textBlock);
+
+            Style comboBox = new Style(typeof(ComboBox));
+            comboBox.Setters.Add(new Setter(Control.BackgroundProperty, SurfaceBrush));
+            comboBox.Setters.Add(new Setter(Control.ForegroundProperty, TextBrush));
+            comboBox.Setters.Add(new Setter(Control.BorderBrushProperty, BorderColor));
+            comboBox.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+            comboBox.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(7, 4, 7, 4)));
+            comboBox.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 32.0));
+            comboBox.Setters.Add(new Setter(Control.FontSizeProperty, 12.0));
+            Resources.Add(typeof(ComboBox), comboBox);
+
+            Style textBox = new Style(typeof(TextBox));
+            textBox.Setters.Add(new Setter(Control.BackgroundProperty, SurfaceBrush));
+            textBox.Setters.Add(new Setter(Control.ForegroundProperty, TextBrush));
+            textBox.Setters.Add(new Setter(Control.BorderBrushProperty, BorderColor));
+            textBox.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+            textBox.Setters.Add(new Setter(Control.FontSizeProperty, 12.0));
+            Resources.Add(typeof(TextBox), textBox);
+
+            Style listBox = new Style(typeof(ListBox));
+            listBox.Setters.Add(new Setter(Control.BackgroundProperty, SurfaceBrush));
+            listBox.Setters.Add(new Setter(Control.ForegroundProperty, TextBrush));
+            listBox.Setters.Add(new Setter(Control.BorderBrushProperty, BorderColor));
+            listBox.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+            Resources.Add(typeof(ListBox), listBox);
+
+            Style expander = new Style(typeof(Expander));
+            expander.Setters.Add(new Setter(Control.ForegroundProperty, TextBrush));
+            expander.Setters.Add(new Setter(Control.BorderBrushProperty, BorderColor));
+            Resources.Add(typeof(Expander), expander);
+
+            Style checkBox = new Style(typeof(CheckBox));
+            checkBox.Setters.Add(new Setter(Control.ForegroundProperty, TextBrush));
+            checkBox.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 30.0));
+            Resources.Add(typeof(CheckBox), checkBox);
+
+            Style progressBar = new Style(typeof(ProgressBar));
+            progressBar.Setters.Add(new Setter(Control.ForegroundProperty, AccentBrush));
+            progressBar.Setters.Add(new Setter(Control.BackgroundProperty, SoftSurfaceBrush));
+            Resources.Add(typeof(ProgressBar), progressBar);
+        }
+
+        private void SelectInitialTab()
+        {
+            if (_tabs.Items.Count == 0) return;
+            _tabs.SelectedIndex = Math.Min(_initialTabIndex, _tabs.Items.Count - 1);
         }
 
         private void Capture()
@@ -110,6 +291,7 @@ namespace PulseDrive.App
                 _operation = new CancellationTokenSource();
                 _commands.IsEnabled = _tabs.IsEnabled = false;
                 _cancel.Visibility = Visibility.Visible;
+                _busyIndicator.Visibility = Visibility.Visible;
                 _status.Text = "正在核对设备身份、当前配置与七个宏槽";
                 TimeSpan timeout = TimeSpan.FromMinutes(2);
                 DragonflyR1SeRawBackup raw = await _service.ReadCompleteAsync(_endpoint, timeout, _operation.Token);
@@ -125,6 +307,7 @@ namespace PulseDrive.App
                 {
                     Reset(AtkMouseProfile.FromBackup(raw));
                     _loaded = raw;
+                    SelectInitialTab();
                     _status.Text = "已载入板载档案 " + (raw.ProfileIndex + 1) + "，无法识别的字段保留原值";
                     return;
                 }
@@ -153,6 +336,7 @@ namespace PulseDrive.App
             {
                 if (_operation != null) _operation.Dispose();
                 _operation = null;
+                _busyIndicator.Visibility = Visibility.Collapsed;
                 _commands.IsEnabled = _tabs.IsEnabled = true;
                 _cancel.Visibility = Visibility.Collapsed;
             }
@@ -201,7 +385,7 @@ namespace PulseDrive.App
             StackPanel profiles = Page("板载档案");
             ComboBox target = Choice(new[] { "档案 1", "档案 2", "档案 3", "档案 4 · 自定义" }, 0);
             Row(profiles, "目标档案", target, Command("切换并载入", async delegate { await ReviewAsync(true, target.SelectedIndex); }));
-            _tabs.SelectedIndex = 0;
+            SelectInitialTab();
         }
 
         private UIElement ColorField(int? rgb, Action<int?> save)
@@ -431,18 +615,70 @@ namespace PulseDrive.App
 
         private static TextBlock Label(string text)
         {
-            return new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5) };
+            return new TextBlock
+            {
+                Text = text,
+                Foreground = TextBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(5)
+            };
         }
 
         private Button Command(string text, Action handler)
         {
-            Button button = new Button { Content = text, Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(3, 3, 5, 8) };
+            StackPanel content = new StackPanel { Orientation = Orientation.Horizontal };
+            TextBlock icon = new TextBlock
+            {
+                Text = CommandGlyph(text),
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 14,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 7, 0)
+            };
+            content.Children.Add(icon);
+            content.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
+            Button button = new Button
+            {
+                Content = content,
+                Padding = new Thickness(11, 6, 11, 6),
+                Margin = new Thickness(3),
+                ToolTip = text
+            };
+            if (text == "核对并应用")
+            {
+                button.Background = AccentBrush;
+                button.Foreground = Brushes.White;
+                button.BorderBrush = AccentBrush;
+            }
             button.Click += delegate
             {
                 try { handler(); }
                 catch (Exception error) { _status.Text = error.Message; }
             };
             return button;
+        }
+
+        private static string CommandGlyph(string text)
+        {
+            switch (text)
+            {
+                case "新建": return "\uE710";
+                case "打开配置": return "\uE8E5";
+                case "保存配置": return "\uE74E";
+                case "对照原始备份": return "\uE8F1";
+                case "从备份编辑": return "\uE8A5";
+                case "载入设备": return "\uE72C";
+                case "核对并应用": return "\uE73E";
+                case "取消操作": return "\uE711";
+                default: return "\uE8D4";
+            }
+        }
+
+        private static Brush Brush(string value)
+        {
+            SolidColorBrush brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(value));
+            brush.Freeze();
+            return brush;
         }
 
         private ComboBox Number(int[] values, int? selected, Action<int?> set)

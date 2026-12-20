@@ -35,8 +35,8 @@ Legacy macro transaction journals now migrate to aligned recovery blocks before 
 
 Reverse-engineering of `OemDrv.exe` (`0x0048D859` etc.) and `F87PRO\KB.ini` confirmed that `LED+17` is `ShowAutoDetect` (absent/0 in `F87PRO\KB.ini`) and `LED+16` is independent settings item ID `7` (`profile+0x3334`/`0x3338`), distinct from `ShowDebounce` (`LED+3`) and `ShowSleep` (`LED+0x18`). `F87ProWiredFeatureCodec.IsWritableLedOffset` keeps both `0x16` and `0x17` read-only and preserved rather than opening blind writes.
 
-## Delivery and Next Check
+## Workspace and Next Check
 
-The integration source remains in the existing `new-chat-4/outputs/PulseDrive-complete` worktree. A runnable development snapshot, source archive, and acceptance table are saved in the continuing chat's `new-chat-8/outputs` directory. `PDR1RAW2` supports old `PDR1RAW1` files. The report documents the exact backup scope and recovery limits.
+The canonical source workspace is `C:\Users\AheiwNoa\Documents\Codex\PulseDrive` on branch `codex/pulsedrive-complete`. Build output and offline UI captures stay under `artifacts\tests`; device backups remain in the per-user PulseDrive data folder and are not part of source cleanup. Old dirty experimental worktrees and delivery snapshots are retained until their unique source, acceptance evidence, and recovery materials are verified against this workspace. `PDR1RAW2` supports old `PDR1RAW1` files. The report documents the exact backup scope and recovery limits.
 
 The remaining work is to close the known official-algorithm and target-device evidence gaps, then perform one concentrated hardware acceptance for the functions that have complete offline safety paths. Do not upgrade firmware, reset pairing, or restore factory defaults.

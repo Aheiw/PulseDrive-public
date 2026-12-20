@@ -11,6 +11,9 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using EllipseShape = System.Windows.Shapes.Ellipse;
+using LineShape = System.Windows.Shapes.Line;
+using PathShape = System.Windows.Shapes.Path;
 using PulseDrive.Core.Devices.Atk;
 using PulseDrive.Core.Devices;
 using PulseDrive.Core.Devices.Aula;
@@ -24,16 +27,18 @@ namespace PulseDrive.App
 {
     internal sealed class MainWindow : Window
     {
-        private static readonly Brush WindowBrush = Brush("#F3F6F4");
-        private static readonly Brush WhiteBrush = Brush("#FFFFFF");
-        private static readonly Brush TextBrush = Brush("#1E2924");
-        private static readonly Brush MutedBrush = Brush("#66736C");
-        private static readonly Brush BorderColorBrush = Brush("#DCE4DF");
-        private static readonly Brush AccentBrush = Brush("#16845B");
-        private static readonly Brush AccentSoftBrush = Brush("#E1F1E9");
-        private static readonly Brush RailBrush = Brush("#18251F");
-        private static readonly Brush RailMutedBrush = Brush("#AAB8B0");
-        private static readonly Brush WarningBrush = Brush("#9A5C13");
+        private static readonly Brush WindowBrush = Brush("#EAECF0");
+        private static readonly Brush WhiteBrush = Brush("#F7F8FA");
+        private static readonly Brush SoftSurfaceBrush = Brush("#E4E6EB");
+        private static readonly Brush TextBrush = Brush("#20232A");
+        private static readonly Brush MutedBrush = Brush("#6D727C");
+        private static readonly Brush BorderColorBrush = Brush("#D5D8DF");
+        private static readonly Brush AccentBrush = Brush("#D86F2A");
+        private static readonly Brush AccentSoftBrush = Brush("#F6E9E0");
+        private static readonly Brush RailBrush = Brush("#E4E6EB");
+        private static readonly Brush RailCardBrush = Brush("#F0F1F4");
+        private static readonly Brush RailMutedBrush = Brush("#727781");
+        private static readonly Brush WarningBrush = Brush("#A95B20");
 
         private readonly WindowsHidTransport _transport = new WindowsHidTransport();
         private F87BoardService BoardService()
@@ -77,8 +82,15 @@ namespace PulseDrive.App
         private readonly Button _readMouseMacrosButton;
         private readonly Button _editMouseDpiButton;
         private readonly Button _applyMouseSettingsButton;
+        private readonly StackPanel _sectionNavigation;
         private readonly StackPanel _keyboardSettingsPanel;
         private readonly StackPanel _mouseSettingsPanel;
+        private readonly List<UIElement> _keyboardPages = new List<UIElement>();
+        private readonly List<UIElement> _mousePages = new List<UIElement>();
+        private readonly DevicePreviewElement _deviceArtwork;
+        private readonly TextBlock _previewDeviceName;
+        private int _keyboardPageIndex;
+        private int _mousePageIndex;
         private readonly ComboBox _keyboardEffect;
         private readonly ComboBox _keyboardBrightness;
         private readonly ComboBox _keyboardSpeed;
@@ -110,7 +122,7 @@ namespace PulseDrive.App
         private readonly TextBlock _startupPathStatus;
 
         private IList<HidEndpoint> _endpoints = new List<HidEndpoint>();
-        private DeviceFamily _selectedDevice = DeviceFamily.AulaF87Pro;
+        private DeviceFamily _selectedDevice = DeviceFamily.DragonflyR1Se;
         private BatteryObservation _mouseObservation;
         private BatteryObservation _keyboardObservation;
         private string _mouseObservationPath;
@@ -218,79 +230,142 @@ namespace PulseDrive.App
             };
 
             Title = "PulseDrive";
-            Width = 1060;
-            Height = 720;
-            MinWidth = 860;
-            MinHeight = 580;
+            Width = 1360;
+            Height = 840;
+            MinWidth = 1080;
+            MinHeight = 660;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = WindowBrush;
-            FontFamily = new FontFamily("Segoe UI");
+            FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
             Foreground = TextBrush;
 
             Grid root = new Grid();
-            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(224) });
-            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(50) });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             Content = root;
 
-            Grid rail = new Grid { Background = RailBrush };
-            rail.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            rail.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            rail.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            rail.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            Grid.SetColumn(rail, 0);
-            root.Children.Add(rail);
+            Border appBar = new Border
+            {
+                Background = Brush("#F0F1F4"),
+                BorderBrush = BorderColorBrush,
+                BorderThickness = new Thickness(0, 0, 0, 1)
+            };
+            Grid appBarLayout = new Grid { Margin = new Thickness(18, 0, 18, 0) };
+            appBarLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            appBarLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            appBarLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            TextBlock brand = new TextBlock
+            StackPanel brandPanel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Border brandMark = new Border
+            {
+                Width = 28,
+                Height = 28,
+                Background = AccentBrush,
+                CornerRadius = new CornerRadius(7),
+                Child = new TextBlock
+                {
+                    Text = "P",
+                    FontSize = 18,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = WhiteBrush,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            brandPanel.Children.Add(brandMark);
+            brandPanel.Children.Add(new TextBlock
             {
                 Text = "PulseDrive",
-                FontSize = 20,
+                FontSize = 15,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = WhiteBrush,
-                Margin = new Thickness(24, 24, 18, 28)
-            };
-            Grid.SetRow(brand, 0);
-            rail.Children.Add(brand);
+                Foreground = TextBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(9, 0, 0, 0)
+            });
+            Grid.SetColumn(brandPanel, 0);
+            appBarLayout.Children.Add(brandPanel);
 
-            TextBlock devicesHeading = new TextBlock
+            StackPanel deviceNavigation = new StackPanel
             {
-                Text = "设备",
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = RailMutedBrush,
-                Margin = new Thickness(24, 0, 18, 10)
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
             };
-            Grid.SetRow(devicesHeading, 1);
-            rail.Children.Add(devicesHeading);
-
-            StackPanel deviceNavigation = new StackPanel { Margin = new Thickness(12, 0, 12, 0) };
-            Grid.SetRow(deviceNavigation, 2);
-            rail.Children.Add(deviceNavigation);
-
-            _mouseNavigation = CreateNavigationButton("ATK 蜻蜓 R1 SE 长续航版", delegate
+            _mouseNavigation = CreateNavigationButton("\uE962", "ATK / VXE R1 SE+", delegate
             {
                 SelectDevice(DeviceFamily.DragonflyR1Se);
             });
-            _keyboardNavigation = CreateNavigationButton("狼蛛 AULA F87 Pro", delegate
+            _keyboardNavigation = CreateNavigationButton("\uE765", "AULA F87 Pro", delegate
             {
                 SelectDevice(DeviceFamily.AulaF87Pro);
             });
             deviceNavigation.Children.Add(_mouseNavigation);
             deviceNavigation.Children.Add(_keyboardNavigation);
+            Grid.SetColumn(deviceNavigation, 1);
+            appBarLayout.Children.Add(deviceNavigation);
 
-            StackPanel startupPanel = new StackPanel
+            TextBlock appBarVersion = new TextBlock
             {
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(20, 0, 18, 20)
+                Text = "外设控制中心",
+                FontSize = 11,
+                Foreground = MutedBrush,
+                VerticalAlignment = VerticalAlignment.Center
             };
+            Grid.SetColumn(appBarVersion, 2);
+            appBarLayout.Children.Add(appBarVersion);
+            appBar.Child = appBarLayout;
+            Grid.SetRow(appBar, 0);
+            root.Children.Add(appBar);
+
+            Grid workspace = new Grid();
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(226) });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetRow(workspace, 1);
+            root.Children.Add(workspace);
+
+            Grid rail = new Grid { Background = RailBrush };
+            rail.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            rail.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetColumn(rail, 0);
+            workspace.Children.Add(rail);
+
+            StackPanel sidebarContent = new StackPanel { Margin = new Thickness(10, 18, 10, 10) };
+            TextBlock devicesHeading = new TextBlock
+            {
+                Text = "设备功能",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = RailMutedBrush,
+                Margin = new Thickness(13, 0, 12, 10)
+            };
+            sidebarContent.Children.Add(devicesHeading);
+            _sectionNavigation = new StackPanel();
+            sidebarContent.Children.Add(_sectionNavigation);
+            Grid.SetRow(sidebarContent, 0);
+            rail.Children.Add(sidebarContent);
+
+            Border startupCard = new Border
+            {
+                Background = RailCardBrush,
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(12, 10, 12, 10),
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(12, 0, 12, 12)
+            };
+            StackPanel startupPanel = new StackPanel();
             _startupCheckBox = new CheckBox
             {
                 Content = new TextBlock
                 {
-                    Text = "登录 Windows 时启动 PulseDrive",
+                    Text = "开机自动启动",
                     TextWrapping = TextWrapping.Wrap,
-                    Foreground = WhiteBrush
+                    Foreground = TextBrush
                 },
-                Foreground = WhiteBrush,
+                Foreground = TextBrush,
                 FontSize = 12,
                 ToolTip = "仅修改当前 Windows 用户的 PulseDrive 启动项"
             };
@@ -300,24 +375,25 @@ namespace PulseDrive.App
             _startupPathStatus = new TextBlock
             {
                 Text = "未启用",
-                FontSize = 10,
-                Foreground = RailMutedBrush,
+                FontSize = 10.5,
+                Foreground = MutedBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(20, 6, 0, 0)
+                Margin = new Thickness(19, 4, 0, 0)
             };
             startupPanel.Children.Add(_startupPathStatus);
-            Grid.SetRow(startupPanel, 3);
-            rail.Children.Add(startupPanel);
+            startupCard.Child = startupPanel;
+            Grid.SetRow(startupCard, 1);
+            rail.Children.Add(startupCard);
 
-            Grid main = new Grid { Margin = new Thickness(30, 24, 30, 18) };
+            Grid main = new Grid { Margin = new Thickness(24, 18, 24, 14) };
             main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             main.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Grid.SetColumn(main, 1);
-            root.Children.Add(main);
+            workspace.Children.Add(main);
 
-            Grid header = new Grid { Margin = new Thickness(0, 0, 0, 22) };
+            Grid header = new Grid { Margin = new Thickness(0, 0, 0, 16) };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             Grid.SetRow(header, 0);
@@ -327,17 +403,17 @@ namespace PulseDrive.App
             _pageTitle = new TextBlock
             {
                 Text = "狼蛛 AULA F87 Pro",
-                FontSize = 25,
-                FontWeight = FontWeights.SemiBold,
+                FontSize = 24,
+                FontWeight = FontWeights.Bold,
                 Foreground = TextBrush
             };
             heading.Children.Add(_pageTitle);
             _pageSubtitle = new TextBlock
             {
-                Text = "无线接收器状态与只读配置快照",
-                FontSize = 13,
+                Text = "USB 有线 · KEY / FN1 · 灯光与无线设置",
+                FontSize = 12.5,
                 Foreground = MutedBrush,
-                Margin = new Thickness(0, 5, 0, 0)
+                Margin = new Thickness(0, 4, 0, 0)
             };
             heading.Children.Add(_pageSubtitle);
             Grid.SetColumn(heading, 0);
@@ -346,17 +422,18 @@ namespace PulseDrive.App
             StackPanel headerActions = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Top
+                VerticalAlignment = VerticalAlignment.Center
             };
-            _refreshButton = CreateActionButton("刷新设备", AccentBrush, WhiteBrush);
-            _refreshButton.Margin = new Thickness(12, 2, 0, 0);
+            _refreshButton = CreateIconActionButton("\uE72C", "刷新设备", AccentBrush, WhiteBrush);
+            _refreshButton.Margin = new Thickness(12, 0, 0, 0);
             _refreshButton.Click += async delegate { await RefreshDevicesAsync(); };
             headerActions.Children.Add(_refreshButton);
-            Button diagnosticsButton = CreateActionButton(
+            Button diagnosticsButton = CreateIconActionButton(
+                "\uE9D9",
                 "诊断与证据",
                 WhiteBrush,
-                AccentBrush);
-            diagnosticsButton.Margin = new Thickness(8, 2, 0, 0);
+                TextBrush);
+            diagnosticsButton.Margin = new Thickness(8, 0, 0, 0);
             diagnosticsButton.BorderBrush = BorderColorBrush;
             diagnosticsButton.BorderThickness = new Thickness(1);
             diagnosticsButton.ToolTip =
@@ -374,33 +451,145 @@ namespace PulseDrive.App
                 Background = WhiteBrush,
                 BorderBrush = BorderColorBrush,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(16, 12, 16, 12),
-                Margin = new Thickness(0, 0, 0, 20)
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(18, 14, 18, 14),
+                Margin = new Thickness(0, 0, 0, 14)
             };
             Grid statusGrid = new Grid();
             statusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             statusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            StackPanel statusLeft = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             _deviceStatus = new TextBlock
             {
                 Text = "尚未扫描",
-                FontSize = 14,
+                FontSize = 14.5,
                 FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            statusGrid.Children.Add(_deviceStatus);
+            statusLeft.Children.Add(_deviceStatus);
             _updatedValue = new TextBlock
             {
                 Text = "未扫描",
                 FontSize = 12,
                 Foreground = MutedBrush,
-                VerticalAlignment = VerticalAlignment.Center
+                Margin = new Thickness(0, 4, 0, 0)
             };
-            Grid.SetColumn(_updatedValue, 1);
-            statusGrid.Children.Add(_updatedValue);
+            statusLeft.Children.Add(_updatedValue);
+            _settingsInfo = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 4, 0, 0)
+            };
+            TextBlock settingsLabel = new TextBlock
+            {
+                Text = "快照：",
+                FontSize = 12,
+                Foreground = MutedBrush
+            };
+            _settingsInfo.Children.Add(settingsLabel);
+            _settingsStatus = new TextBlock
+            {
+                Text = _settingsObservationMessage,
+                FontSize = 12,
+                Foreground = MutedBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            _settingsInfo.Children.Add(_settingsStatus);
+            statusLeft.Children.Add(_settingsInfo);
+            Grid.SetColumn(statusLeft, 0);
+            statusGrid.Children.Add(statusLeft);
+
+            StackPanel batteryRight = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(16, 0, 0, 0)
+            };
+            StackPanel batteryTextStack = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 14, 0),
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            _batteryValue = new TextBlock
+            {
+                Text = "--%",
+                FontSize = 28,
+                FontWeight = FontWeights.Bold,
+                Foreground = TextBrush,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            batteryTextStack.Children.Add(_batteryValue);
+            _batteryStatus = new TextBlock
+            {
+                Text = "尚未读取",
+                FontSize = 11.5,
+                Foreground = MutedBrush,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            batteryTextStack.Children.Add(_batteryStatus);
+            batteryRight.Children.Add(batteryTextStack);
+
+            _readBatteryButton = CreateIconActionButton("\uE83F", "读取电量", AccentSoftBrush, AccentBrush);
+            _readBatteryButton.VerticalAlignment = VerticalAlignment.Center;
+            _readBatteryButton.Click += async delegate { await ReadSelectedBatteryAsync(); };
+            batteryRight.Children.Add(_readBatteryButton);
+            Grid.SetColumn(batteryRight, 1);
+            statusGrid.Children.Add(batteryRight);
             statusRow.Child = statusGrid;
             Grid.SetRow(statusRow, 1);
             main.Children.Add(statusRow);
+
+            Grid contentWorkspace = new Grid();
+            contentWorkspace.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = new GridLength(0.86, GridUnitType.Star)
+            });
+            contentWorkspace.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = new GridLength(1.65, GridUnitType.Star)
+            });
+
+            StackPanel previewPanel = new StackPanel
+            {
+                Margin = new Thickness(0, 2, 18, 0),
+                VerticalAlignment = VerticalAlignment.Top
+            };
+            _previewDeviceName = new TextBlock
+            {
+                Text = "AULA F87 Pro",
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = TextBrush,
+                Margin = new Thickness(8, 8, 8, 2)
+            };
+            previewPanel.Children.Add(_previewDeviceName);
+            TextBlock previewCaption = new TextBlock
+            {
+                Text = "设备预览",
+                FontSize = 11,
+                Foreground = MutedBrush,
+                Margin = new Thickness(8, 0, 8, 8)
+            };
+            previewPanel.Children.Add(previewCaption);
+            Grid artworkStage = new Grid
+            {
+                Height = 390,
+                Background = Brushes.Transparent,
+                ClipToBounds = true
+            };
+            _deviceArtwork = new DevicePreviewElement
+            {
+                Width = 290,
+                Height = 350,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            artworkStage.Children.Add(_deviceArtwork);
+            previewPanel.Children.Add(artworkStage);
+            Grid.SetColumn(previewPanel, 0);
+            contentWorkspace.Children.Add(previewPanel);
 
             StackPanel contentPanel = new StackPanel();
             ScrollViewer content = new ScrollViewer
@@ -409,199 +598,93 @@ namespace PulseDrive.App
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 Content = contentPanel
             };
-            Grid.SetRow(content, 2);
-            main.Children.Add(content);
-
-            Grid batteryPanel = new Grid { Margin = new Thickness(0, 4, 0, 24) };
-            batteryPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            batteryPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            StackPanel batteryInfo = new StackPanel();
-            TextBlock batteryLabel = new TextBlock
-            {
-                Text = "电量",
-                FontSize = 13,
-                Foreground = MutedBrush
-            };
-            batteryInfo.Children.Add(batteryLabel);
-            _batteryValue = new TextBlock
-            {
-                Text = "--%",
-                FontSize = 48,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = TextBrush,
-                Margin = new Thickness(0, 8, 0, 0)
-            };
-            batteryInfo.Children.Add(_batteryValue);
-            _batteryStatus = new TextBlock
-            {
-                Text = "尚未读取",
-                FontSize = 13,
-                Foreground = MutedBrush,
-                Margin = new Thickness(0, 2, 0, 0)
-            };
-            batteryInfo.Children.Add(_batteryStatus);
-            Grid.SetColumn(batteryInfo, 0);
-            batteryPanel.Children.Add(batteryInfo);
-
-            StackPanel readActions = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            _readBatteryButton = CreateActionButton("读取电量", AccentSoftBrush, AccentBrush);
-            _readBatteryButton.VerticalAlignment = VerticalAlignment.Center;
-            _readBatteryButton.Click += async delegate { await ReadSelectedBatteryAsync(); };
-            readActions.Children.Add(_readBatteryButton);
-
-            _readSettingsButton = CreateActionButton("读取键盘设置", WhiteBrush, AccentBrush);
-            _readSettingsButton.Margin = new Thickness(8, 0, 0, 0);
-            _readSettingsButton.BorderBrush = BorderColorBrush;
-            _readSettingsButton.BorderThickness = new Thickness(1);
-            _readSettingsButton.Click += async delegate { await ReadKeyboardSettingsAsync(); };
-            readActions.Children.Add(_readSettingsButton);
-
-            _readWiredSnapshotButton = CreateActionButton(
-                "读取有线快照",
-                WhiteBrush,
-                AccentBrush);
-            _readWiredSnapshotButton.Margin = new Thickness(8, 0, 0, 0);
-            _readWiredSnapshotButton.BorderBrush = BorderColorBrush;
-            _readWiredSnapshotButton.BorderThickness = new Thickness(1);
-            _readWiredSnapshotButton.ToolTip =
-                "读取型号指纹、灯效块、调色板和 KEY / FN1";
-            _readWiredSnapshotButton.Click +=
-                async delegate { await ReadWiredKeyboardSnapshotAsync(); };
-            readActions.Children.Add(_readWiredSnapshotButton);
-            _wiredColorsButton = CreateActionButton("有线逐键颜色", WhiteBrush, AccentBrush);
-            _wiredColorsButton.Margin = new Thickness(8, 0, 0, 0);
-            _wiredColorsButton.Click += async delegate { await EditWiredColorsAsync(); };
-            readActions.Children.Add(_wiredColorsButton);
-            Grid.SetColumn(readActions, 1);
-            batteryPanel.Children.Add(readActions);
-            contentPanel.Children.Add(batteryPanel);
-
-            _settingsInfo = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Margin = new Thickness(0, 0, 0, 16)
-            };
-            TextBlock settingsLabel = new TextBlock
-            {
-                Text = "配置快照（只读）",
-                FontSize = 13,
-                Foreground = MutedBrush,
-                Margin = new Thickness(0, 0, 12, 0)
-            };
-            _settingsInfo.Children.Add(settingsLabel);
-            _settingsStatus = new TextBlock
-            {
-                Text = _settingsObservationMessage,
-                FontSize = 13,
-                Foreground = MutedBrush,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            _settingsInfo.Children.Add(_settingsStatus);
-            contentPanel.Children.Add(_settingsInfo);
+            Grid.SetColumn(content, 1);
+            contentWorkspace.Children.Add(content);
+            Grid.SetRow(contentWorkspace, 2);
+            main.Children.Add(contentWorkspace);
 
             _keyboardSettingsPanel = new StackPanel
             {
                 Visibility = Visibility.Collapsed,
-                Margin = new Thickness(0, 0, 0, 18)
+                Margin = new Thickness(0, 0, 0, 14)
             };
-            TextBlock keyboardSettingsHeading = new TextBlock
-            {
-                Text = "键位与宏",
-                FontSize = 15,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 4)
-            };
-            _keyboardSettingsPanel.Children.Add(keyboardSettingsHeading);
-            WrapPanel keyboardTools = new WrapPanel { Margin = new Thickness(0, 4, 0, 10) };
-            _keyboardLayoutButton = CreateActionButton("默认布局", WhiteBrush, AccentBrush);
-            _keyboardLayoutButton.BorderBrush = BorderColorBrush;
-            _keyboardLayoutButton.BorderThickness = new Thickness(1);
-            _keyboardLayoutButton.HorizontalAlignment = HorizontalAlignment.Left;
-            _keyboardLayoutButton.Margin = new Thickness(0, 0, 8, 8);
-            _keyboardLayoutButton.Click += delegate
-            {
-                F87ProKeyboardLayoutWindow window = new F87ProKeyboardLayoutWindow
-                {
-                    Owner = this
-                };
-                window.ShowDialog();
-            };
-            Button assignmentCatalogButton = CreateActionButton(
-                "官方指派目录",
-                WhiteBrush,
-                AccentBrush);
-            assignmentCatalogButton.BorderBrush = BorderColorBrush;
-            assignmentCatalogButton.BorderThickness = new Thickness(1);
-            assignmentCatalogButton.HorizontalAlignment = HorizontalAlignment.Left;
-            assignmentCatalogButton.Margin = new Thickness(0, 0, 0, 8);
-            assignmentCatalogButton.ToolTip =
-                "只读查看官方键位指派类别和素材文件名；不执行映射";
-            assignmentCatalogButton.Click += delegate
-            {
-                F87ProAssignmentCatalogWindow window =
-                    new F87ProAssignmentCatalogWindow
-                    {
-                        Owner = this
-                    };
-                window.ShowDialog();
-            };
-            Button assignmentDraftButton = CreateActionButton(
-                "键位编辑与官方导入",
-                AccentBrush,
-                WhiteBrush);
-            assignmentDraftButton.BorderBrush = BorderColorBrush;
-            assignmentDraftButton.BorderThickness = new Thickness(1);
-            assignmentDraftButton.HorizontalAlignment = HorizontalAlignment.Left;
+
+            // Keyboard page content is routed through the device navigation rail.
+            StackPanel kbTabKeysPage = new StackPanel();
+            StackPanel kbTabLightPage = new StackPanel { Visibility = Visibility.Collapsed };
+            StackPanel kbTabSettingsPage = new StackPanel { Visibility = Visibility.Collapsed };
+            StackPanel kbTabBackupPage = new StackPanel { Visibility = Visibility.Collapsed };
+
+            // --- Keyboard Tab 1: 键位与宏 ---
+            StackPanel kbKeyCardBody = new StackPanel();
+            kbKeyCardBody.Children.Add(CreateCardHeading("按键映射与设备宏", "支持 KEY / FN1 双层改键、组合键、设备宏上传与本地宏库管理"));
+            WrapPanel keyboardPrimaryTools = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+
+            Button assignmentDraftButton = CreateIconActionButton("\uE765", "键位编辑与 FN1 映射", AccentBrush, WhiteBrush);
             assignmentDraftButton.Margin = new Thickness(0, 0, 8, 8);
-            assignmentDraftButton.ToolTip =
-                "编辑 KEY / FN1 键位并核对有线回读";
+            assignmentDraftButton.ToolTip = "编辑 KEY / FN1 键位并核对有线回读";
             assignmentDraftButton.Click += delegate
             {
-                List<HidEndpoint> wiredCandidates =
-                    GetWiredKeyboardFeatureCandidates();
+                List<HidEndpoint> wiredCandidates = GetWiredKeyboardFeatureCandidates();
                 F87ProAssignmentDraftWindow window =
                     new F87ProAssignmentDraftWindow(
                         _keyboardWiredAssignment,
-                        wiredCandidates.Count == 1
-                            ? wiredCandidates[0]
-                            : null, BoardService())
-                    {
-                        Owner = this
-                    };
+                        wiredCandidates.Count == 1 ? wiredCandidates[0] : null,
+                        BoardService())
+                    { Owner = this };
                 window.ShowDialog();
             };
-            keyboardTools.Children.Add(assignmentDraftButton);
-            keyboardTools.Children.Add(_keyboardLayoutButton);
-            Button keyboardMacroButton = CreateActionButton("本地宏库", WhiteBrush, AccentBrush);
+            keyboardPrimaryTools.Children.Add(assignmentDraftButton);
+
+            Button keyboardMacroButton = CreateIconActionButton("\uE7B8", "本地宏库与录制", WhiteBrush, TextBrush);
             keyboardMacroButton.BorderBrush = BorderColorBrush;
             keyboardMacroButton.BorderThickness = new Thickness(1);
-            keyboardMacroButton.HorizontalAlignment = HorizontalAlignment.Left;
             keyboardMacroButton.Margin = new Thickness(0, 0, 8, 8);
             keyboardMacroButton.ToolTip = "新建、管理和编辑本机宏；不会写入键盘";
             keyboardMacroButton.Click += delegate
             {
-                F87ProMacroLibraryWindow window = new F87ProMacroLibraryWindow
-                {
-                    Owner = this
-                };
-                window.ShowDialog();
+                new F87ProMacroLibraryWindow { Owner = this }.ShowDialog();
             };
-            keyboardTools.Children.Add(keyboardMacroButton);
-            Button wiredSettings = CreateActionButton("有线灯效与设置", WhiteBrush, AccentBrush);
-            wiredSettings.Margin = new Thickness(0, 0, 8, 8);
-            wiredSettings.Click += async delegate { await WiredToolsAsync(false); };
-            keyboardTools.Children.Add(wiredSettings);
-            Button recover = CreateActionButton("备份与恢复", WhiteBrush, AccentBrush);
-            recover.Margin = new Thickness(0, 0, 8, 8);
-            recover.Click += async delegate { await WiredToolsAsync(true); };
-            keyboardTools.Children.Add(recover);
-            Button fullProfiles = CreateActionButton("完整配置档", WhiteBrush, AccentBrush);
+            keyboardPrimaryTools.Children.Add(keyboardMacroButton);
+
+            _keyboardLayoutButton = CreateIconActionButton("\uE8A9", "默认键位布局", WhiteBrush, TextBrush);
+            _keyboardLayoutButton.BorderBrush = BorderColorBrush;
+            _keyboardLayoutButton.BorderThickness = new Thickness(1);
+            _keyboardLayoutButton.Margin = new Thickness(0, 0, 8, 8);
+            _keyboardLayoutButton.Click += delegate
+            {
+                new F87ProKeyboardLayoutWindow { Owner = this }.ShowDialog();
+            };
+            keyboardPrimaryTools.Children.Add(_keyboardLayoutButton);
+
+            Button assignmentCatalogButton = CreateIconActionButton("\uE82D", "官方指派目录 (只读)", WhiteBrush, MutedBrush);
+            assignmentCatalogButton.BorderBrush = BorderColorBrush;
+            assignmentCatalogButton.BorderThickness = new Thickness(1);
+            assignmentCatalogButton.Margin = new Thickness(0, 0, 0, 8);
+            assignmentCatalogButton.ToolTip = "只读查看官方键位指派类别和素材文件名；不执行映射";
+            assignmentCatalogButton.Click += delegate
+            {
+                new F87ProAssignmentCatalogWindow { Owner = this }.ShowDialog();
+            };
+            keyboardPrimaryTools.Children.Add(assignmentCatalogButton);
+            kbKeyCardBody.Children.Add(keyboardPrimaryTools);
+            kbTabKeysPage.Children.Add(CreateCard(kbKeyCardBody));
+
+            StackPanel kbSnapCardBody = new StackPanel();
+            kbSnapCardBody.Children.Add(CreateCardHeading("有线快照与整机备份", "读取 6 块配置指纹、管理板载完整配置档或恢复出厂前备份"));
+            WrapPanel kbSnapTools = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            _readWiredSnapshotButton = CreateIconActionButton("\uE72C", "读取有线快照", WhiteBrush, AccentBrush);
+            _readWiredSnapshotButton.Margin = new Thickness(0, 0, 8, 8);
+            _readWiredSnapshotButton.BorderBrush = BorderColorBrush;
+            _readWiredSnapshotButton.BorderThickness = new Thickness(1);
+            _readWiredSnapshotButton.ToolTip = "读取型号指纹、灯效块、调色板和 KEY / FN1";
+            _readWiredSnapshotButton.Click += async delegate { await ReadWiredKeyboardSnapshotAsync(); };
+            kbSnapTools.Children.Add(_readWiredSnapshotButton);
+
+            Button fullProfiles = CreateIconActionButton("\uE8F1", "完整配置档", WhiteBrush, TextBrush);
             fullProfiles.Margin = new Thickness(0, 0, 8, 8);
+            fullProfiles.BorderBrush = BorderColorBrush;
+            fullProfiles.BorderThickness = new Thickness(1);
             fullProfiles.Click += delegate
             {
                 if (_busy) return;
@@ -616,33 +699,81 @@ namespace PulseDrive.App
                 }
                 finally { SetBusy(false); UpdateSelectedDevice(); }
             };
-            keyboardTools.Children.Add(fullProfiles);
-            keyboardTools.Children.Add(assignmentCatalogButton);
-            _keyboardSettingsPanel.Children.Add(keyboardTools);
-            _keyboardSettingsPanel.Children.Add(new TextBlock
-            {
-                Text = "灯光与性能 · 2.4G",
-                FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4)
-            });
-            TextBlock keyboardSettingsNote = new TextBlock
-            {
-                Text = "2.4G 设置需先读取设备。单色和逐键配色使用 USB 有线连接。",
-                FontSize = 12,
-                Foreground = MutedBrush,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 8)
-            };
-            _keyboardSettingsPanel.Children.Add(keyboardSettingsNote);
+            kbSnapTools.Children.Add(fullProfiles);
 
-            Grid keyboardSettingsRows = new Grid();
-            keyboardSettingsRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+            Button recover = CreateIconActionButton("\uE777", "备份与恢复", WhiteBrush, TextBrush);
+            recover.Margin = new Thickness(0, 0, 0, 8);
+            recover.BorderBrush = BorderColorBrush;
+            recover.BorderThickness = new Thickness(1);
+            recover.Click += async delegate { await WiredToolsAsync(true); };
+            kbSnapTools.Children.Add(recover);
+            kbSnapCardBody.Children.Add(kbSnapTools);
+            kbTabBackupPage.Children.Add(CreateCard(kbSnapCardBody));
+            // --- Keyboard Tab 2: 灯光与律动 ---
+            StackPanel kbLightQuickBody = new StackPanel();
+            kbLightQuickBody.Children.Add(CreateCardHeading("逐键灯效与官方音乐律动", "USB 有线模式下支持逐键 RGB 配色、20 种预设灯效与 23 频段官方音乐律动"));
+            WrapPanel kbLightQuickTools = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+
+            _applyKeyboardPerKeyButton = CreateIconActionButton("\uE790", "逐键 RGB 配色", AccentBrush, WhiteBrush);
+            _applyKeyboardPerKeyButton.Margin = new Thickness(0, 0, 8, 8);
+            _applyKeyboardPerKeyButton.Click += async delegate { await EditWiredColorsAsync(); };
+            kbLightQuickTools.Children.Add(_applyKeyboardPerKeyButton);
+
+            Button musicCatalogButton = CreateIconActionButton("\uE8D6", "官方音乐律动", AccentSoftBrush, AccentBrush);
+            musicCatalogButton.Margin = new Thickness(0, 0, 8, 8);
+            musicCatalogButton.ToolTip = "USB 有线 · 跟随系统播放音量";
+            musicCatalogButton.Click += delegate
+            {
+                List<HidEndpoint> candidates = GetWiredKeyboardFeatureCandidates();
+                new F87MusicWindow(BoardService(), candidates.Count == 1 ? candidates[0] : null) { Owner = this }.ShowDialog();
+            };
+            kbLightQuickTools.Children.Add(musicCatalogButton);
+
+            Button wiredSettings = CreateIconActionButton("\uE793", "20 种灯效与 91 调色槽", WhiteBrush, TextBrush);
+            wiredSettings.Margin = new Thickness(0, 0, 8, 8);
+            wiredSettings.BorderBrush = BorderColorBrush;
+            wiredSettings.BorderThickness = new Thickness(1);
+            wiredSettings.Click += async delegate { await WiredToolsAsync(false); };
+            kbLightQuickTools.Children.Add(wiredSettings);
+
+            _applyKeyboardAllKeysButton = CreateIconActionButton("\uE7B3", "全键设为单色", WhiteBrush, TextBrush);
+            _applyKeyboardAllKeysButton.Margin = new Thickness(0, 0, 8, 8);
+            _applyKeyboardAllKeysButton.BorderBrush = BorderColorBrush;
+            _applyKeyboardAllKeysButton.BorderThickness = new Thickness(1);
+            _applyKeyboardAllKeysButton.Click += async delegate { await EditWiredColorsAsync(true); };
+            kbLightQuickTools.Children.Add(_applyKeyboardAllKeysButton);
+
+            _wiredColorsButton = CreateIconActionButton("\uE70F", "有线逐键颜色", WhiteBrush, TextBrush);
+            _wiredColorsButton.Margin = new Thickness(0, 0, 8, 8);
+            _wiredColorsButton.BorderBrush = BorderColorBrush;
+            _wiredColorsButton.BorderThickness = new Thickness(1);
+            _wiredColorsButton.Click += async delegate { await EditWiredColorsAsync(); };
+            kbLightQuickTools.Children.Add(_wiredColorsButton);
+
+            Button lightingCatalogButton = CreateIconActionButton("\uE82D", "官方灯效目录 (只读)", WhiteBrush, MutedBrush);
+            lightingCatalogButton.Margin = new Thickness(0, 0, 0, 8);
+            lightingCatalogButton.BorderBrush = BorderColorBrush;
+            lightingCatalogButton.BorderThickness = new Thickness(1);
+            lightingCatalogButton.ToolTip = "只读查看官方 LedOpt1..20；不读取或写入设备";
+            lightingCatalogButton.Click += delegate
+            {
+                new F87ProLightingCatalogWindow { Owner = this }.ShowDialog();
+            };
+            kbLightQuickTools.Children.Add(lightingCatalogButton);
+            kbLightQuickBody.Children.Add(kbLightQuickTools);
+            kbTabLightPage.Children.Add(CreateCard(kbLightQuickBody));
+
+            StackPanel kbLightFormBody = new StackPanel();
+            kbLightFormBody.Children.Add(CreateCardHeading("快速灯效参数 (2.4G / 在线)", "2.4G 设置需先读取设备；单色和逐键配色请使用 USB 有线连接"));
+            Grid keyboardSettingsRows = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+            keyboardSettingsRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
             keyboardSettingsRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            for (int row = 0; row < 7; row++)
+            for (int row = 0; row < 5; row++)
             {
                 keyboardSettingsRows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             }
 
-            _keyboardEffect = new ComboBox { MinWidth = 320, Height = 32 };
+            _keyboardEffect = new ComboBox { Width = 260, Height = 34, HorizontalAlignment = HorizontalAlignment.Left };
             foreach (F87ProOfficialLightingOption option in
                 F87ProOfficialLightingCatalog.All.OrderBy(item => item.HardwareId))
             {
@@ -659,8 +790,8 @@ namespace PulseDrive.App
             }
             _keyboardEffect.SelectedIndex = -1;
 
-            _keyboardBrightness = new ComboBox { MinWidth = 160, Height = 32 };
-            _keyboardSpeed = new ComboBox { MinWidth = 160, Height = 32 };
+            _keyboardBrightness = new ComboBox { Width = 200, Height = 34, HorizontalAlignment = HorizontalAlignment.Left };
+            _keyboardSpeed = new ComboBox { Width = 200, Height = 34, HorizontalAlignment = HorizontalAlignment.Left };
             for (int value = 0; value <= 4; value++)
             {
                 _keyboardBrightness.Items.Add(value);
@@ -669,19 +800,52 @@ namespace PulseDrive.App
             _keyboardBrightness.SelectedIndex = -1;
             _keyboardSpeed.SelectedIndex = -1;
 
-            _keyboardColorMode = new ComboBox { MinWidth = 160, Height = 32 };
+            _keyboardColorMode = new ComboBox { Width = 200, Height = 34, HorizontalAlignment = HorizontalAlignment.Left };
             _keyboardColorMode.Items.Add("频谱");
             _keyboardColorMode.Items.Add("单色");
             _keyboardColorMode.SelectedIndex = 0;
             _keyboardColor = new TextBox
             {
                 Text = "#FFFFFF",
-                MinWidth = 160,
-                Height = 32,
+                Width = 200,
+                Height = 34,
+                HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalContentAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(8, 0, 8, 0),
                 MaxLength = 7
             };
-            _keyboardSleep = new ComboBox { MinWidth = 160, Height = 32, SelectedValuePath = "Tag" };
+
+            AddSettingsControlRow(keyboardSettingsRows, 0, "灯效模式", _keyboardEffect);
+            AddSettingsControlRow(keyboardSettingsRows, 1, "亮度档位", _keyboardBrightness);
+            AddSettingsControlRow(keyboardSettingsRows, 2, "灯效速度", _keyboardSpeed);
+            AddSettingsControlRow(keyboardSettingsRows, 3, "颜色模式", _keyboardColorMode);
+            AddSettingsControlRow(keyboardSettingsRows, 4, "单色值", _keyboardColor);
+            kbLightFormBody.Children.Add(keyboardSettingsRows);
+
+            WrapPanel keyboardLightActions = new WrapPanel { Margin = new Thickness(120, 10, 0, 0) };
+            _readSettingsButton = CreateIconActionButton("\uE72C", "读取键盘设置", WhiteBrush, AccentBrush);
+            _readSettingsButton.BorderBrush = BorderColorBrush;
+            _readSettingsButton.BorderThickness = new Thickness(1);
+            _readSettingsButton.Margin = new Thickness(0, 0, 8, 0);
+            _readSettingsButton.Click += async delegate { await ReadKeyboardSettingsAsync(); };
+            keyboardLightActions.Children.Add(_readSettingsButton);
+
+            _applyKeyboardEffectButton = CreateIconActionButton("\uE73E", "应用灯效", AccentBrush, WhiteBrush);
+            _applyKeyboardEffectButton.Click += async delegate { await ApplyKeyboardEffectAsync(); };
+            keyboardLightActions.Children.Add(_applyKeyboardEffectButton);
+            kbLightFormBody.Children.Add(keyboardLightActions);
+            kbTabLightPage.Children.Add(CreateCard(kbLightFormBody));
+
+            // --- Keyboard Tab 3: 设置与配置档 ---
+            StackPanel kbPerfBody = new StackPanel();
+            kbPerfBody.Children.Add(CreateCardHeading("休眠与按键防抖", "调整键盘无操作自动休眠时长与按键去抖时间"));
+            Grid keyboardPerfRows = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+            keyboardPerfRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
+            keyboardPerfRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            keyboardPerfRows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            keyboardPerfRows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            _keyboardSleep = new ComboBox { Width = 200, Height = 34, HorizontalAlignment = HorizontalAlignment.Left, SelectedValuePath = "Tag" };
             for (int minutes = 0; minutes <= 60; minutes++)
             {
                 _keyboardSleep.Items.Add(new ComboBoxItem { Content = minutes + " 分钟", Tag = (decimal)minutes });
@@ -689,117 +853,34 @@ namespace PulseDrive.App
                     _keyboardSleep.Items.Add(new ComboBoxItem { Content = "90 秒", Tag = 1.5m });
             }
             _keyboardSleep.SelectedIndex = -1;
-            _keyboardDebounce = new ComboBox { MinWidth = 160, Height = 32 };
+            _keyboardDebounce = new ComboBox { Width = 200, Height = 34, HorizontalAlignment = HorizontalAlignment.Left };
             for (int milliseconds = 1; milliseconds <= 5; milliseconds++)
             {
                 _keyboardDebounce.Items.Add(milliseconds + " ms");
             }
             _keyboardDebounce.SelectedIndex = -1;
+            AddSettingsControlRow(keyboardPerfRows, 0, "休眠时间", _keyboardSleep);
+            AddSettingsControlRow(keyboardPerfRows, 1, "按键防抖", _keyboardDebounce);
+            kbPerfBody.Children.Add(keyboardPerfRows);
 
-            AddSettingsControlRow(keyboardSettingsRows, 0, "灯效", _keyboardEffect);
-            AddSettingsControlRow(keyboardSettingsRows, 1, "亮度", _keyboardBrightness);
-            AddSettingsControlRow(keyboardSettingsRows, 2, "速度", _keyboardSpeed);
-            AddSettingsControlRow(keyboardSettingsRows, 3, "颜色模式", _keyboardColorMode);
-            AddSettingsControlRow(keyboardSettingsRows, 4, "单色值", _keyboardColor);
-            AddSettingsControlRow(keyboardSettingsRows, 5, "休眠时间", _keyboardSleep);
-            AddSettingsControlRow(keyboardSettingsRows, 6, "按键防抖", _keyboardDebounce);
-            _keyboardSettingsPanel.Children.Add(keyboardSettingsRows);
-
-            WrapPanel keyboardLightActions = new WrapPanel
-            {
-                Margin = new Thickness(150, 8, 0, 0)
-            };
-            _applyKeyboardEffectButton = CreateActionButton("应用灯效", AccentBrush, WhiteBrush);
-            _applyKeyboardEffectButton.Click += async delegate { await ApplyKeyboardEffectAsync(); };
-            keyboardLightActions.Children.Add(_applyKeyboardEffectButton);
-            _applyKeyboardAllKeysButton = CreateActionButton("全键设为单色", WhiteBrush, AccentBrush);
-            _applyKeyboardAllKeysButton.Margin = new Thickness(8, 0, 0, 0);
-            _applyKeyboardAllKeysButton.BorderBrush = BorderColorBrush;
-            _applyKeyboardAllKeysButton.BorderThickness = new Thickness(1);
-            _applyKeyboardAllKeysButton.Click += async delegate { await EditWiredColorsAsync(true); };
-            keyboardLightActions.Children.Add(_applyKeyboardAllKeysButton);
-            _applyKeyboardPerKeyButton = CreateActionButton("逐键配色", WhiteBrush, AccentBrush);
-            _applyKeyboardPerKeyButton.Margin = new Thickness(8, 0, 0, 0);
-            _applyKeyboardPerKeyButton.BorderBrush = BorderColorBrush;
-            _applyKeyboardPerKeyButton.BorderThickness = new Thickness(1);
-            _applyKeyboardPerKeyButton.Click += async delegate { await EditWiredColorsAsync(); };
-            keyboardLightActions.Children.Add(_applyKeyboardPerKeyButton);
-            Button lightingCatalogButton = CreateActionButton("官方灯效目录", WhiteBrush, AccentBrush);
-            lightingCatalogButton.Margin = new Thickness(8, 0, 0, 0);
-            lightingCatalogButton.BorderBrush = BorderColorBrush;
-            lightingCatalogButton.BorderThickness = new Thickness(1);
-            lightingCatalogButton.ToolTip = "只读查看官方 LedOpt1..20；不读取或写入设备";
-            lightingCatalogButton.Click += delegate
-            {
-                F87ProLightingCatalogWindow window =
-                    new F87ProLightingCatalogWindow
-                    {
-                        Owner = this
-                    };
-                window.ShowDialog();
-            };
-            keyboardLightActions.Children.Add(lightingCatalogButton);
-
-            Button musicCatalogButton = CreateActionButton("音乐律动", WhiteBrush, AccentBrush);
-            musicCatalogButton.Margin = new Thickness(8, 0, 0, 0);
-            musicCatalogButton.BorderBrush = BorderColorBrush;
-            musicCatalogButton.BorderThickness = new Thickness(1);
-            musicCatalogButton.ToolTip = "USB 有线 · 跟随系统播放音量";
-            musicCatalogButton.Click += delegate
-            {
-                List<HidEndpoint> candidates = GetWiredKeyboardFeatureCandidates();
-                new F87MusicWindow(BoardService(), candidates.Count == 1 ? candidates[0] : null) { Owner = this }.ShowDialog();
-            };
-            keyboardLightActions.Children.Add(musicCatalogButton);
-
-            Button featureCatalogButton = CreateActionButton("官方能力目录", WhiteBrush, AccentBrush);
-            featureCatalogButton.Margin = new Thickness(8, 0, 0, 0);
-            featureCatalogButton.BorderBrush = BorderColorBrush;
-            featureCatalogButton.BorderThickness = new Thickness(1);
-            featureCatalogButton.ToolTip = "只读查看官方 UI 能力与当前复刻边界";
-            featureCatalogButton.Click += delegate
-            {
-                F87ProOfficialFeatureCatalogWindow window =
-                    new F87ProOfficialFeatureCatalogWindow
-                    {
-                        Owner = this
-                    };
-                window.ShowDialog();
-            };
-            keyboardLightActions.Children.Add(featureCatalogButton);
-            _keyboardSettingsPanel.Children.Add(keyboardLightActions);
-
-            StackPanel keyboardParameterActions = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Margin = new Thickness(150, 8, 0, 0)
-            };
-            _applyKeyboardSleepButton = CreateActionButton("应用休眠", WhiteBrush, AccentBrush);
+            StackPanel keyboardParameterActions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(120, 10, 0, 0) };
+            _applyKeyboardSleepButton = CreateIconActionButton("\uE708", "应用休眠", WhiteBrush, AccentBrush);
             _applyKeyboardSleepButton.BorderBrush = BorderColorBrush;
             _applyKeyboardSleepButton.BorderThickness = new Thickness(1);
             _applyKeyboardSleepButton.Click += async delegate { await ApplyKeyboardSleepAsync(); };
             keyboardParameterActions.Children.Add(_applyKeyboardSleepButton);
-            _applyKeyboardDebounceButton = CreateActionButton("应用防抖", WhiteBrush, AccentBrush);
+            _applyKeyboardDebounceButton = CreateIconActionButton("\uE945", "应用防抖", WhiteBrush, AccentBrush);
             _applyKeyboardDebounceButton.Margin = new Thickness(8, 0, 0, 0);
             _applyKeyboardDebounceButton.BorderBrush = BorderColorBrush;
             _applyKeyboardDebounceButton.BorderThickness = new Thickness(1);
             _applyKeyboardDebounceButton.Click += async delegate { await ApplyKeyboardDebounceAsync(); };
             keyboardParameterActions.Children.Add(_applyKeyboardDebounceButton);
-            _keyboardSettingsPanel.Children.Add(keyboardParameterActions);
+            kbPerfBody.Children.Add(keyboardParameterActions);
+            kbTabSettingsPage.Children.Add(CreateCard(kbPerfBody));
 
-            StackPanel profilePanel = new StackPanel
-            {
-                Margin = new Thickness(0, 12, 0, 0)
-            };
-            TextBlock profileHeading = new TextBlock
-            {
-                Text = "2.4G 灯效配置档",
-                FontSize = 13,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 6)
-            };
-            profilePanel.Children.Add(profileHeading);
-            _keyboardProfile = new ComboBox { Height = 32, MinWidth = 220 };
+            StackPanel profilePanel = new StackPanel();
+            profilePanel.Children.Add(CreateCardHeading("2.4G 灯效配置档", "保存、切换、导入或导出当前 2.4G 灯效预设"));
+            _keyboardProfile = new ComboBox { Height = 34, Width = 260, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
             _keyboardProfile.SelectionChanged += delegate
             {
                 if (!_updatingKeyboardProfiles)
@@ -809,35 +890,33 @@ namespace PulseDrive.App
             };
             profilePanel.Children.Add(_keyboardProfile);
 
-            WrapPanel profileActions = new WrapPanel
-            {
-                Margin = new Thickness(0, 6, 0, 0)
-            };
+            WrapPanel profileActions = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
             _saveKeyboardProfileButton = CreateProfileButton("保存当前", AccentBrush, WhiteBrush);
+            _saveKeyboardProfileButton.Margin = new Thickness(0, 0, 6, 6);
             _saveKeyboardProfileButton.Click += delegate { SaveCurrentKeyboardProfile(); };
             profileActions.Children.Add(_saveKeyboardProfileButton);
             _applyKeyboardProfileButton = CreateProfileButton("应用档案", AccentBrush, WhiteBrush);
-            _applyKeyboardProfileButton.Margin = new Thickness(6, 0, 0, 0);
+            _applyKeyboardProfileButton.Margin = new Thickness(0, 0, 6, 6);
             _applyKeyboardProfileButton.Click += async delegate { await ApplySelectedKeyboardProfileAsync(); };
             profileActions.Children.Add(_applyKeyboardProfileButton);
             _importKeyboardProfileButton = CreateProfileButton("导入", WhiteBrush, AccentBrush);
-            _importKeyboardProfileButton.Margin = new Thickness(6, 0, 0, 0);
+            _importKeyboardProfileButton.Margin = new Thickness(0, 0, 6, 6);
             _importKeyboardProfileButton.Click += delegate { ImportKeyboardProfile(); };
             profileActions.Children.Add(_importKeyboardProfileButton);
             _exportKeyboardProfileButton = CreateProfileButton("导出", WhiteBrush, AccentBrush);
-            _exportKeyboardProfileButton.Margin = new Thickness(6, 0, 0, 0);
+            _exportKeyboardProfileButton.Margin = new Thickness(0, 0, 6, 6);
             _exportKeyboardProfileButton.Click += delegate { ExportSelectedKeyboardProfile(); };
             profileActions.Children.Add(_exportKeyboardProfileButton);
             _copyKeyboardProfileButton = CreateProfileButton("复制", WhiteBrush, AccentBrush);
-            _copyKeyboardProfileButton.Margin = new Thickness(6, 0, 0, 0);
+            _copyKeyboardProfileButton.Margin = new Thickness(0, 0, 6, 6);
             _copyKeyboardProfileButton.Click += delegate { CopySelectedKeyboardProfile(); };
             profileActions.Children.Add(_copyKeyboardProfileButton);
             _renameKeyboardProfileButton = CreateProfileButton("重命名", WhiteBrush, AccentBrush);
-            _renameKeyboardProfileButton.Margin = new Thickness(6, 0, 0, 0);
+            _renameKeyboardProfileButton.Margin = new Thickness(0, 0, 6, 6);
             _renameKeyboardProfileButton.Click += delegate { RenameSelectedKeyboardProfile(); };
             profileActions.Children.Add(_renameKeyboardProfileButton);
             _deleteKeyboardProfileButton = CreateProfileButton("删除", WhiteBrush, WarningBrush);
-            _deleteKeyboardProfileButton.Margin = new Thickness(6, 0, 0, 0);
+            _deleteKeyboardProfileButton.Margin = new Thickness(0, 0, 0, 6);
             _deleteKeyboardProfileButton.Click += delegate { DeleteSelectedKeyboardProfile(); };
             profileActions.Children.Add(_deleteKeyboardProfileButton);
             profilePanel.Children.Add(profileActions);
@@ -847,10 +926,25 @@ namespace PulseDrive.App
                 FontSize = 12,
                 Foreground = MutedBrush,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 5, 0, 0)
+                Margin = new Thickness(0, 4, 0, 0)
             };
             profilePanel.Children.Add(_keyboardProfileStatus);
-            _keyboardSettingsPanel.Children.Add(profilePanel);
+            kbTabSettingsPage.Children.Add(CreateCard(profilePanel));
+
+            StackPanel kbCatalogBody = new StackPanel();
+            kbCatalogBody.Children.Add(CreateCardHeading("只读能力清单", "查看目标型号与官方驱动能力的对应边界"));
+            Button featureCatalogButton = CreateIconActionButton("\uE82D", "官方能力目录 (只读)", WhiteBrush, MutedBrush);
+            featureCatalogButton.Margin = new Thickness(0, 8, 0, 0);
+            featureCatalogButton.HorizontalAlignment = HorizontalAlignment.Left;
+            featureCatalogButton.BorderBrush = BorderColorBrush;
+            featureCatalogButton.BorderThickness = new Thickness(1);
+            featureCatalogButton.ToolTip = "只读查看官方 UI 能力与当前复刻边界";
+            featureCatalogButton.Click += delegate
+            {
+                new F87ProOfficialFeatureCatalogWindow { Owner = this }.ShowDialog();
+            };
+            kbCatalogBody.Children.Add(featureCatalogButton);
+            kbTabSettingsPage.Children.Add(CreateCard(kbCatalogBody));
 
             _keyboardSettingsStatus = new TextBlock
             {
@@ -858,42 +952,92 @@ namespace PulseDrive.App
                 FontSize = 12,
                 Foreground = MutedBrush,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(150, 8, 0, 0)
+                Margin = new Thickness(2, 2, 0, 0)
             };
+            _keyboardPages.Add(kbTabKeysPage);
+            _keyboardPages.Add(kbTabLightPage);
+            _keyboardPages.Add(kbTabSettingsPage);
+            _keyboardPages.Add(kbTabBackupPage);
+            foreach (UIElement page in _keyboardPages)
+            {
+                _keyboardSettingsPanel.Children.Add(page);
+            }
             _keyboardSettingsPanel.Children.Add(_keyboardSettingsStatus);
             contentPanel.Children.Add(_keyboardSettingsPanel);
 
             _mouseSettingsPanel = new StackPanel
             {
                 Visibility = Visibility.Collapsed,
-                Margin = new Thickness(0, 2, 0, 18)
+                Margin = new Thickness(0, 0, 0, 14)
             };
-            TextBlock mouseSettingsHeading = new TextBlock
-            {
-                Text = "鼠标参数",
-                FontSize = 15,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 8)
-            };
-            _mouseSettingsPanel.Children.Add(mouseSettingsHeading);
 
-            Grid mouseSettingsRows = new Grid();
-            mouseSettingsRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+            StackPanel mouseButtonsPage = new StackPanel();
+            StackPanel mouseShortcutsPage = new StackPanel { Visibility = Visibility.Collapsed };
+            StackPanel mouseDpiPage = new StackPanel { Visibility = Visibility.Collapsed };
+            StackPanel mousePerformancePage = new StackPanel { Visibility = Visibility.Collapsed };
+            StackPanel mouseParametersPage = new StackPanel { Visibility = Visibility.Collapsed };
+            StackPanel mouseProfilesPage = new StackPanel { Visibility = Visibility.Collapsed };
+            StackPanel mouseOtherPage = new StackPanel { Visibility = Visibility.Collapsed };
+
+            StackPanel mouseButtonsBody = new StackPanel();
+            mouseButtonsBody.Children.Add(CreateCardHeading("按键设置", "查看六个实体按键的映射与板载配置"));
+            Button mouseButtonEditor = CreateIconActionButton("\uE70F", "打开按键映射编辑器", AccentBrush, WhiteBrush);
+            mouseButtonEditor.Margin = new Thickness(0, 10, 0, 0);
+            mouseButtonEditor.HorizontalAlignment = HorizontalAlignment.Left;
+            mouseButtonEditor.Click += delegate { OpenMouseConfigurationWindow(1); };
+            mouseButtonsBody.Children.Add(mouseButtonEditor);
+            mouseButtonsPage.Children.Add(CreateCard(mouseButtonsBody));
+
+            StackPanel mouseShortcutsBody = new StackPanel();
+            mouseShortcutsBody.Children.Add(CreateCardHeading("快捷指令", "读取七个设备宏槽的原始动作；不执行、不写回"));
+            _readMouseMacrosButton = CreateIconActionButton("\uE7B8", "读取宏槽", WhiteBrush, TextBrush);
+            _readMouseMacrosButton.Margin = new Thickness(0, 10, 0, 0);
+            _readMouseMacrosButton.HorizontalAlignment = HorizontalAlignment.Left;
+            _readMouseMacrosButton.BorderBrush = BorderColorBrush;
+            _readMouseMacrosButton.BorderThickness = new Thickness(1);
+            _readMouseMacrosButton.Click += async delegate { await ReadMouseMacrosAsync(); };
+            mouseShortcutsBody.Children.Add(_readMouseMacrosButton);
+            Button mouseShortcutEditor = CreateIconActionButton("\uE70F", "宏槽与快捷键编辑", WhiteBrush, TextBrush);
+            mouseShortcutEditor.Margin = new Thickness(0, 8, 0, 0);
+            mouseShortcutEditor.HorizontalAlignment = HorizontalAlignment.Left;
+            mouseShortcutEditor.BorderBrush = BorderColorBrush;
+            mouseShortcutEditor.BorderThickness = new Thickness(1);
+            mouseShortcutEditor.ToolTip = "打开宏槽编辑页；设备应用仍需通过完整备份与回读门禁";
+            mouseShortcutEditor.Click += delegate { OpenMouseConfigurationWindow(2); };
+            mouseShortcutsBody.Children.Add(mouseShortcutEditor);
+            mouseShortcutsPage.Children.Add(CreateCard(mouseShortcutsBody));
+
+            StackPanel mouseDpiBody = new StackPanel();
+            mouseDpiBody.Children.Add(CreateCardHeading("DPI 设置", "逐档查看八档 DPI，并分别保留 X / Y 数值"));
+            _editMouseDpiButton = CreateIconActionButton("\uE9D9", "编辑八档 DPI", AccentBrush, WhiteBrush);
+            _editMouseDpiButton.Margin = new Thickness(0, 10, 0, 0);
+            _editMouseDpiButton.HorizontalAlignment = HorizontalAlignment.Left;
+            _editMouseDpiButton.ToolTip = "打开板载配置编辑器；不可识别的原始字段会保留";
+            _editMouseDpiButton.Click += delegate { OpenMouseConfigurationWindow(0); };
+            mouseDpiBody.Children.Add(_editMouseDpiButton);
+            mouseDpiPage.Children.Add(CreateCard(mouseDpiBody));
+
+            StackPanel mousePerformanceBody = new StackPanel();
+            mousePerformanceBody.Children.Add(CreateCardHeading(
+                "性能设置",
+                "回报率、当前 DPI 档位与按键防抖；高级项仅在已验证的编辑流程中开放"));
+            Grid mouseSettingsRows = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+            mouseSettingsRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(136) });
             mouseSettingsRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             for (int row = 0; row < 4; row++)
             {
                 mouseSettingsRows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             }
 
-            _mouseReportRate = new ComboBox { MinWidth = 160, Height = 32 };
+            _mouseReportRate = new ComboBox { MinWidth = 160, Height = 32, Margin = new Thickness(0, 4, 0, 4) };
             _mouseReportRate.Items.Add("125 Hz");
             _mouseReportRate.Items.Add("250 Hz");
             _mouseReportRate.Items.Add("500 Hz");
             _mouseReportRate.Items.Add("1000 Hz");
             _mouseReportRate.SelectedIndex = -1;
-            _mouseDpiStage = new ComboBox { MinWidth = 160, Height = 32 };
+            _mouseDpiStage = new ComboBox { MinWidth = 160, Height = 32, Margin = new Thickness(0, 4, 0, 4) };
             _mouseDpiStage.SelectedIndex = -1;
-            _mouseDebounce = new ComboBox { MinWidth = 160, Height = 32 };
+            _mouseDebounce = new ComboBox { MinWidth = 160, Height = 32, Margin = new Thickness(0, 4, 0, 4) };
             foreach (int milliseconds in DragonflyR1SeMouseSettingsCodec.SupportedDebounceMilliseconds)
             {
                 _mouseDebounce.Items.Add(milliseconds + " ms");
@@ -905,64 +1049,79 @@ namespace PulseDrive.App
 
             TextBlock mousePerformanceNotice = new TextBlock
             {
-                Text = "Motion Sync、直线修正、波纹控制、抬起高度和休眠可在板载配置中编辑",
+                Text = "Motion Sync、直线修正、波纹控制、抬起高度、休眠和超远距离模式可在完整性能页编辑",
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = WarningBrush,
-                VerticalAlignment = VerticalAlignment.Center
+                Foreground = MutedBrush,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 4, 0, 4)
             };
-            AddSettingsControlRow(mouseSettingsRows, 3, "其他性能项", mousePerformanceNotice);
-            _mouseSettingsPanel.Children.Add(mouseSettingsRows);
+            AddSettingsControlRow(mouseSettingsRows, 3, "高级参数", mousePerformanceNotice);
+            mousePerformanceBody.Children.Add(mouseSettingsRows);
 
-            WrapPanel mouseSettingActions = new WrapPanel
-            {
-                Margin = new Thickness(160, 8, 0, 0)
-            };
-            _readMouseSettingsButton = CreateActionButton("读取设备参数", WhiteBrush, AccentBrush);
+            WrapPanel mousePerformanceActions = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+            _applyMouseSettingsButton = CreateIconActionButton("\uE73E", "应用参数", AccentBrush, WhiteBrush);
+            _applyMouseSettingsButton.Margin = new Thickness(0, 0, 8, 8);
+            _applyMouseSettingsButton.Click += async delegate { await ApplyMouseSettingsAsync(); };
+            mousePerformanceActions.Children.Add(_applyMouseSettingsButton);
+            Button advancedMouseEditor = CreateIconActionButton("\uE70F", "完整性能与休眠设置", WhiteBrush, TextBrush);
+            advancedMouseEditor.Margin = new Thickness(0, 0, 8, 8);
+            advancedMouseEditor.BorderBrush = BorderColorBrush;
+            advancedMouseEditor.BorderThickness = new Thickness(1);
+            advancedMouseEditor.Click += delegate { OpenMouseConfigurationWindow(3); };
+            mousePerformanceActions.Children.Add(advancedMouseEditor);
+            mousePerformanceBody.Children.Add(mousePerformanceActions);
+            mousePerformancePage.Children.Add(CreateCard(mousePerformanceBody));
+
+            StackPanel mouseParametersBody = new StackPanel();
+            mouseParametersBody.Children.Add(CreateCardHeading("参数设置", "读取接口状态、设备身份与基础参数"));
+            _readMouseSettingsButton = CreateIconActionButton("\uE72C", "读取设备参数", WhiteBrush, AccentBrush);
+            _readMouseSettingsButton.Margin = new Thickness(0, 10, 0, 0);
+            _readMouseSettingsButton.HorizontalAlignment = HorizontalAlignment.Left;
             _readMouseSettingsButton.BorderBrush = BorderColorBrush;
             _readMouseSettingsButton.BorderThickness = new Thickness(1);
             _readMouseSettingsButton.Click += async delegate { await ReadMouseSettingsAsync(); };
-            mouseSettingActions.Children.Add(_readMouseSettingsButton);
-            _editMouseDpiButton = CreateActionButton("逐档 DPI", WhiteBrush, AccentBrush);
-            _editMouseDpiButton.Margin = new Thickness(8, 0, 0, 0);
-            _editMouseDpiButton.BorderBrush = BorderColorBrush;
-            _editMouseDpiButton.BorderThickness = new Thickness(1);
-            _editMouseDpiButton.ToolTip = "读取并编辑每一档 DPI 数值";
-            _editMouseDpiButton.Click += delegate { OpenMouseConfigurationWindow(); };
-            mouseSettingActions.Children.Add(_editMouseDpiButton);
-            _readMouseMacrosButton = CreateActionButton("读取宏槽", WhiteBrush, AccentBrush);
-            _readMouseMacrosButton.Margin = new Thickness(8, 0, 0, 0);
-            _readMouseMacrosButton.BorderBrush = BorderColorBrush;
-            _readMouseMacrosButton.BorderThickness = new Thickness(1);
-            _readMouseMacrosButton.Click += async delegate { await ReadMouseMacrosAsync(); };
-            mouseSettingActions.Children.Add(_readMouseMacrosButton);
-            Button mouseFeatureCatalogButton = CreateActionButton(
-                "官方能力目录",
-                WhiteBrush,
-                AccentBrush);
-            mouseFeatureCatalogButton.Margin = new Thickness(8, 0, 0, 0);
-            mouseFeatureCatalogButton.BorderBrush = BorderColorBrush;
-            mouseFeatureCatalogButton.BorderThickness = new Thickness(1);
-            mouseFeatureCatalogButton.ToolTip =
-                "只读查看 ATK HUB 官方能力与当前复刻边界";
-            mouseFeatureCatalogButton.Click += delegate
+            mouseParametersBody.Children.Add(_readMouseSettingsButton);
+            _mouseSettingsStatus = new TextBlock
             {
-                AtkOfficialFeatureCatalogWindow window =
-                    new AtkOfficialFeatureCatalogWindow
-                    {
-                        Owner = this
-                    };
-                window.ShowDialog();
+                Text = _mouseSettingsMessage,
+                FontSize = 12,
+                Foreground = MutedBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 12, 0, 0)
             };
-            mouseSettingActions.Children.Add(mouseFeatureCatalogButton);
-            Button mouseEditor = CreateActionButton("编辑板载配置", AccentBrush, WhiteBrush);
-            mouseEditor.Margin = new Thickness(8, 0, 0, 0);
-            mouseEditor.Click += delegate
+            mouseParametersBody.Children.Add(_mouseSettingsStatus);
+            _mouseIdentityStatus = new TextBlock
             {
-                OpenMouseConfigurationWindow();
+                Text = "型号身份尚未读取 · 设备回包待验证",
+                FontSize = 12,
+                Foreground = MutedBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 5, 0, 0)
             };
-            mouseSettingActions.Children.Add(mouseEditor);
-            Button mouseRecoveryButton = CreateActionButton("备份与恢复", WhiteBrush, AccentBrush);
-            mouseRecoveryButton.Margin = new Thickness(8, 0, 0, 0);
+            mouseParametersBody.Children.Add(_mouseIdentityStatus);
+            _mouseDeviceInfoStatus = new TextBlock
+            {
+                Text = "固件版本与当前档案索引尚未读取",
+                FontSize = 12,
+                Foreground = MutedBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 5, 0, 0)
+            };
+            mouseParametersBody.Children.Add(_mouseDeviceInfoStatus);
+            mouseParametersPage.Children.Add(CreateCard(mouseParametersBody));
+
+            StackPanel mouseProfilesBody = new StackPanel();
+            mouseProfilesBody.Children.Add(CreateCardHeading("配置管理", "管理本地草稿、板载档案与完整原始备份"));
+            WrapPanel mouseProfileActions = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+            Button mouseEditor = CreateIconActionButton("\uE70F", "板载档案管理", AccentBrush, WhiteBrush);
+            mouseEditor.Margin = new Thickness(0, 0, 8, 8);
+            mouseEditor.Click += delegate { OpenMouseConfigurationWindow(5); };
+            mouseProfileActions.Children.Add(mouseEditor);
+            Button mouseRecoveryButton = CreateIconActionButton("\uE777", "备份与恢复", WhiteBrush, TextBrush);
+            mouseRecoveryButton.Margin = new Thickness(0, 0, 8, 8);
+            mouseRecoveryButton.BorderBrush = BorderColorBrush;
+            mouseRecoveryButton.BorderThickness = new Thickness(1);
             mouseRecoveryButton.Click += delegate
             {
                 if (_busy) return;
@@ -979,60 +1138,52 @@ namespace PulseDrive.App
                 }
                 finally { SetBusy(false); UpdateSelectedDevice(); }
             };
-            mouseSettingActions.Children.Add(mouseRecoveryButton);
-            _applyMouseSettingsButton = CreateActionButton("应用设备参数", AccentBrush, WhiteBrush);
-            _applyMouseSettingsButton.Margin = new Thickness(8, 0, 0, 0);
-            _applyMouseSettingsButton.Click += async delegate { await ApplyMouseSettingsAsync(); };
-            mouseSettingActions.Children.Add(_applyMouseSettingsButton);
-            _mouseSettingsPanel.Children.Add(mouseSettingActions);
+            mouseProfileActions.Children.Add(mouseRecoveryButton);
+            mouseProfilesBody.Children.Add(mouseProfileActions);
+            mouseProfilesPage.Children.Add(CreateCard(mouseProfilesBody));
 
-            _mouseSettingsStatus = new TextBlock
+            StackPanel mouseOtherBody = new StackPanel();
+            mouseOtherBody.Children.Add(CreateCardHeading("其他设置", "诊断与只读能力资料"));
+            WrapPanel mouseOtherActions = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+            Button mouseFeatureCatalogButton = CreateIconActionButton(
+                "\uE82D", "官方能力目录 (只读)", WhiteBrush, TextBrush);
+            mouseFeatureCatalogButton.Margin = new Thickness(0, 0, 8, 8);
+            mouseFeatureCatalogButton.BorderBrush = BorderColorBrush;
+            mouseFeatureCatalogButton.BorderThickness = new Thickness(1);
+            mouseFeatureCatalogButton.ToolTip = "只读查看 ATK HUB 官方能力与当前复刻边界";
+            mouseFeatureCatalogButton.Click += delegate
             {
-                Text = _mouseSettingsMessage,
-                FontSize = 12,
-                Foreground = MutedBrush,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(160, 8, 0, 0)
+                new AtkOfficialFeatureCatalogWindow { Owner = this }.ShowDialog();
             };
-            _mouseSettingsPanel.Children.Add(_mouseSettingsStatus);
-            _mouseIdentityStatus = new TextBlock
+            mouseOtherActions.Children.Add(mouseFeatureCatalogButton);
+            Button mouseDiagnosticsButton = CreateIconActionButton("\uE9D9", "诊断与证据", WhiteBrush, TextBrush);
+            mouseDiagnosticsButton.Margin = new Thickness(0, 0, 8, 8);
+            mouseDiagnosticsButton.BorderBrush = BorderColorBrush;
+            mouseDiagnosticsButton.BorderThickness = new Thickness(1);
+            mouseDiagnosticsButton.Click += delegate { ShowDiagnostics(); };
+            mouseOtherActions.Children.Add(mouseDiagnosticsButton);
+            mouseOtherBody.Children.Add(mouseOtherActions);
+            mouseOtherPage.Children.Add(CreateCard(mouseOtherBody));
+
+            _mousePages.Add(mouseButtonsPage);
+            _mousePages.Add(mouseShortcutsPage);
+            _mousePages.Add(mouseDpiPage);
+            _mousePages.Add(mousePerformancePage);
+            _mousePages.Add(mouseParametersPage);
+            _mousePages.Add(mouseProfilesPage);
+            _mousePages.Add(mouseOtherPage);
+            foreach (UIElement page in _mousePages)
             {
-                Text = "型号身份尚未读取 · 设备回包待验证",
-                FontSize = 12,
-                Foreground = MutedBrush,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(160, 4, 0, 0)
-            };
-            _mouseSettingsPanel.Children.Add(_mouseIdentityStatus);
-            _mouseDeviceInfoStatus = new TextBlock
-            {
-                Text = "固件版本与当前档案索引尚未读取",
-                FontSize = 12,
-                Foreground = MutedBrush,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(160, 4, 0, 0)
-            };
-            _mouseSettingsPanel.Children.Add(_mouseDeviceInfoStatus);
+                _mouseSettingsPanel.Children.Add(page);
+            }
             contentPanel.Children.Add(_mouseSettingsPanel);
 
-            Border divider = new Border
-            {
-                Height = 1,
-                Background = BorderColorBrush,
-                Margin = new Thickness(0, 0, 0, 16)
-            };
-            contentPanel.Children.Add(divider);
+            StackPanel detailsCardBody = new StackPanel();
+            detailsCardBody.Children.Add(CreateCardHeading(
+                "连接信息",
+                "当前设备接口、枚举状态与底层通信摘要"));
 
-            TextBlock detailsHeading = new TextBlock
-            {
-                Text = "连接信息",
-                FontSize = 15,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 8)
-            };
-            contentPanel.Children.Add(detailsHeading);
-
-            Grid details = new Grid();
+            Grid details = new Grid { Margin = new Thickness(0, 6, 0, 0) };
             details.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             details.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             details.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -1055,7 +1206,8 @@ namespace PulseDrive.App
             AddDetailRow(details, 0, "连接", _connectionValue);
             AddDetailRow(details, 1, "候选接口", _interfaceValue);
             AddDetailRow(details, 2, "状态", _footerStatus);
-            contentPanel.Children.Add(details);
+            detailsCardBody.Children.Add(details);
+            contentPanel.Children.Add(CreateCard(detailsCardBody));
 
             TextBlock footer = new TextBlock
             {
@@ -1126,6 +1278,99 @@ namespace PulseDrive.App
             return new SolidColorBrush((Color)ColorConverter.ConvertFromString(value));
         }
 
+        private static Border CreateCard(UIElement child)
+        {
+            return new Border
+            {
+                Background = WhiteBrush,
+                BorderBrush = BorderColorBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(18, 16, 18, 16),
+                Margin = new Thickness(0, 0, 0, 14),
+                Child = child
+            };
+        }
+
+        private static StackPanel CreateCardHeading(string title, string subtitle)
+        {
+            StackPanel panel = new StackPanel();
+            panel.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 15,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = TextBrush
+            });
+            if (!String.IsNullOrWhiteSpace(subtitle))
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = subtitle,
+                    FontSize = 12,
+                    Foreground = MutedBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 3, 0, 0)
+                });
+            }
+            return panel;
+        }
+
+        private static UIElement CreateSubTabStrip(string[] titles, UIElement[] pages)
+        {
+            StackPanel container = new StackPanel();
+            WrapPanel strip = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
+            Button[] buttons = new Button[titles.Length];
+
+            Action<int> selectTab = delegate(int selectedIndex)
+            {
+                for (int i = 0; i < buttons.Length; i++)
+                {
+                    bool active = i == selectedIndex;
+                    buttons[i].Background = active ? AccentBrush : WhiteBrush;
+                    buttons[i].Foreground = active ? WhiteBrush : TextBrush;
+                    buttons[i].BorderBrush = active ? AccentBrush : BorderColorBrush;
+                    pages[i].Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+                }
+            };
+
+            for (int i = 0; i < titles.Length; i++)
+            {
+                int index = i;
+                string raw = titles[i] ?? String.Empty;
+                string glyph = String.Empty;
+                string label = raw;
+                if (raw.Length > 2 && raw[0] >= '\uE000' && raw[0] <= '\uF8FF' && raw[1] == ' ')
+                {
+                    glyph = raw.Substring(0, 1);
+                    label = raw.Substring(2).TrimStart();
+                }
+                Button tabButton = String.IsNullOrEmpty(glyph)
+                    ? CreateActionButton(label, WhiteBrush, TextBrush)
+                    : CreateIconActionButton(glyph, label, WhiteBrush, TextBrush);
+                tabButton.Padding = new Thickness(14, 7, 14, 7);
+                tabButton.MinHeight = 34;
+                tabButton.FontSize = 12.5;
+                tabButton.BorderThickness = new Thickness(1);
+                tabButton.Margin = new Thickness(0, 0, 8, 6);
+                tabButton.Click += delegate { selectTab(index); };
+                buttons[i] = tabButton;
+                strip.Children.Add(tabButton);
+            }
+
+            container.Children.Add(strip);
+            for (int i = 0; i < pages.Length; i++)
+            {
+                container.Children.Add(pages[i]);
+            }
+
+            if (buttons.Length > 0)
+            {
+                selectTab(0);
+            }
+            return container;
+        }
+
         private static Button CreateActionButton(string text, Brush background, Brush foreground)
         {
             Button button = new Button
@@ -1135,6 +1380,43 @@ namespace PulseDrive.App
                 Foreground = foreground,
                 BorderThickness = new Thickness(0),
                 Padding = new Thickness(16, 9, 16, 9),
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                MinHeight = 36,
+                FocusVisualStyle = null
+            };
+            ApplyButtonTemplate(button);
+            return button;
+        }
+
+        private static Button CreateIconActionButton(string glyph, string text, Brush background, Brush foreground)
+        {
+            StackPanel content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            content.Children.Add(new TextBlock
+            {
+                Text = glyph,
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 13.5,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 1, 7, 0)
+            });
+            content.Children.Add(new TextBlock
+            {
+                Text = text,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            Button button = new Button
+            {
+                Content = content,
+                Background = background,
+                Foreground = foreground,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(14, 8, 14, 8),
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 Cursor = System.Windows.Input.Cursors.Hand,
@@ -1156,23 +1438,89 @@ namespace PulseDrive.App
             return button;
         }
 
-        private static Button CreateNavigationButton(string text, Action action)
+        private static Button CreateNavigationButton(string glyph, string text, Action action)
         {
+            Grid content = new Grid();
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            TextBlock icon = new TextBlock
+            {
+                Text = glyph,
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 15,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0)
+            };
+            Grid.SetColumn(icon, 0);
+            content.Children.Add(icon);
+
+            TextBlock label = new TextBlock
+            {
+                Text = text,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(label, 1);
+            content.Children.Add(label);
+
             Button button = new Button
             {
-                Content = new TextBlock
-                {
-                    Text = text,
-                    TextWrapping = TextWrapping.Wrap
-                },
+                Content = content,
+                Background = Brushes.Transparent,
+                Foreground = MutedBrush,
+                BorderBrush = Brushes.Transparent,
+                BorderThickness = new Thickness(1),
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                Padding = new Thickness(14, 6, 14, 6),
+                FontSize = 12,
+                MinHeight = 34,
+                FontWeight = FontWeights.Medium,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Margin = new Thickness(5, 0, 5, 0),
+                FocusVisualStyle = null
+            };
+            ApplyButtonTemplate(button);
+            button.Click += delegate { action(); };
+            return button;
+        }
+
+        private static Button CreateSectionNavigationButton(string glyph, string text, Action action)
+        {
+            Grid content = new Grid();
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            TextBlock icon = new TextBlock
+            {
+                Text = glyph,
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 14,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0)
+            };
+            Grid.SetColumn(icon, 0);
+            content.Children.Add(icon);
+            TextBlock label = new TextBlock
+            {
+                Text = text,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            };
+            Grid.SetColumn(label, 1);
+            content.Children.Add(label);
+
+            Button button = new Button
+            {
+                Content = content,
                 Background = Brushes.Transparent,
                 Foreground = RailMutedBrush,
                 BorderThickness = new Thickness(0),
                 HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(12, 12, 10, 12),
-                FontSize = 13,
+                Padding = new Thickness(12, 8, 10, 8),
+                FontSize = 12.5,
+                MinHeight = 36,
                 Cursor = System.Windows.Input.Cursors.Hand,
-                Margin = new Thickness(0, 0, 0, 4),
+                Margin = new Thickness(0, 1, 0, 1),
                 FocusVisualStyle = null
             };
             ApplyButtonTemplate(button);
@@ -1188,7 +1536,7 @@ namespace PulseDrive.App
             border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
             border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
             border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
-            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
             border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
 
             FrameworkElementFactory presenter = new FrameworkElementFactory(typeof(ContentPresenter));
@@ -1200,6 +1548,30 @@ namespace PulseDrive.App
                 new TemplateBindingExtension(Control.VerticalContentAlignmentProperty));
             border.AppendChild(presenter);
             template.VisualTree = border;
+
+            Trigger hover = new Trigger
+            {
+                Property = UIElement.IsMouseOverProperty,
+                Value = true
+            };
+            hover.Setters.Add(new Setter(UIElement.OpacityProperty, 0.88, "ButtonBorder"));
+            template.Triggers.Add(hover);
+
+            Trigger pressed = new Trigger
+            {
+                Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty,
+                Value = true
+            };
+            pressed.Setters.Add(new Setter(UIElement.OpacityProperty, 0.74, "ButtonBorder"));
+            template.Triggers.Add(pressed);
+
+            Trigger disabled = new Trigger
+            {
+                Property = UIElement.IsEnabledProperty,
+                Value = false
+            };
+            disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.50, "ButtonBorder"));
+            template.Triggers.Add(disabled);
 
             Trigger focused = new Trigger
             {
@@ -1303,12 +1675,65 @@ namespace PulseDrive.App
         {
             SetNavigationState(_mouseNavigation, _selectedDevice == DeviceFamily.DragonflyR1Se);
             SetNavigationState(_keyboardNavigation, _selectedDevice == DeviceFamily.AulaF87Pro);
+            UpdateSectionNavigation();
+            SetPageVisibility(
+                _selectedDevice == DeviceFamily.AulaF87Pro ? _keyboardPages : _mousePages,
+                _selectedDevice == DeviceFamily.AulaF87Pro ? _keyboardPageIndex : _mousePageIndex);
         }
 
         private static void SetNavigationState(Button button, bool selected)
         {
-            button.Background = selected ? Brush("#2B3D34") : Brushes.Transparent;
-            button.Foreground = selected ? WhiteBrush : RailMutedBrush;
+            button.Background = selected ? WhiteBrush : Brushes.Transparent;
+            button.Foreground = selected ? TextBrush : MutedBrush;
+            button.BorderBrush = selected ? BorderColorBrush : Brushes.Transparent;
+            button.BorderThickness = selected ? new Thickness(1) : new Thickness(1);
+        }
+
+        private void UpdateSectionNavigation()
+        {
+            _sectionNavigation.Children.Clear();
+            bool keyboard = _selectedDevice == DeviceFamily.AulaF87Pro;
+            string[] titles = keyboard
+                ? new[] { "键位与宏", "灯光与律动", "设置与配置档", "备份与恢复" }
+                : new[] { "改键设置", "快捷指令", "DPI 设置", "性能设置", "参数设置", "配置管理", "其他设置" };
+            string[] glyphs = keyboard
+                ? new[] { "\uE765", "\uE793", "\uE713", "\uE777" }
+                : new[] { "\uE70F", "\uE7B8", "\uE9D9", "\uE945", "\uE713", "\uE8F1", "\uE82D" };
+            int selectedIndex = keyboard ? _keyboardPageIndex : _mousePageIndex;
+
+            for (int i = 0; i < titles.Length; i++)
+            {
+                int index = i;
+                Button item = CreateSectionNavigationButton(glyphs[i], titles[i], delegate
+                {
+                    if (keyboard)
+                    {
+                        _keyboardPageIndex = index;
+                    }
+                    else
+                    {
+                        _mousePageIndex = index;
+                    }
+                    SetPageVisibility(keyboard ? _keyboardPages : _mousePages, index);
+                    UpdateSectionNavigation();
+                });
+                SetSectionNavigationState(item, i == selectedIndex);
+                _sectionNavigation.Children.Add(item);
+            }
+        }
+
+        private static void SetPageVisibility(IList<UIElement> pages, int selectedIndex)
+        {
+            for (int i = 0; i < pages.Count; i++)
+            {
+                pages[i].Visibility = i == selectedIndex ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        private static void SetSectionNavigationState(Button button, bool selected)
+        {
+            button.Background = selected ? Brush("#D5D7DD") : Brushes.Transparent;
+            button.Foreground = selected ? TextBrush : RailMutedBrush;
         }
 
         private void UpdateSelectedDevice()
@@ -1323,10 +1748,13 @@ namespace PulseDrive.App
                 ? GetWiredKeyboardFeatureCandidates()
                 : new List<HidEndpoint>();
             List<HidEndpoint> mouseSettingsCandidates = GetMouseCandidates();
-            _pageTitle.Text = keyboard ? "狼蛛 AULA F87 Pro" : "ATK 蜻蜓 R1 SE 长续航版";
+            _pageTitle.Text = keyboard ? "狼蛛 AULA F87 Pro" : "ATK / VXE R1 SE+ 长续航版";
             _pageSubtitle.Text = keyboard
                 ? "USB 有线 · KEY / FN1 · 灯光与无线设置"
-                : "电量 · 按键 · DPI · 板载配置";
+                : "按键 · DPI · 性能 · 板载配置";
+            _previewDeviceName.Text = keyboard ? "AULA F87 Pro" : "ATK / VXE R1 SE+";
+            _deviceArtwork.IsKeyboard = keyboard;
+            _deviceArtwork.InvalidateVisual();
             _readBatteryButton.Visibility = Visibility.Visible;
             _readSettingsButton.Visibility = keyboard ? Visibility.Visible : Visibility.Collapsed;
             _readWiredSnapshotButton.Visibility =
@@ -3063,7 +3491,7 @@ namespace PulseDrive.App
             SetFooterMessage("宏槽读取完成 · 原始数据未保存");
         }
 
-        private void OpenMouseConfigurationWindow()
+        private void OpenMouseConfigurationWindow(int initialTabIndex = 0)
         {
             if (_busy) return;
             List<HidEndpoint> candidates = GetMouseCandidates();
@@ -3073,7 +3501,12 @@ namespace PulseDrive.App
             SetBusy(true);
             try
             {
-                new AtkProfileWindow(service, endpoint) { Owner = this, LoadOnOpen = endpoint != null }.ShowDialog();
+                new AtkProfileWindow(service, endpoint)
+                {
+                    Owner = this,
+                    LoadOnOpen = endpoint != null,
+                    InitialTabIndex = initialTabIndex
+                }.ShowDialog();
                 _mouseSettingsBaseline = null;
                 _mouseSettingsStale = true;
                 _mouseSettingsMessage = "板载配置查看结束，请刷新设备参数";
@@ -3541,6 +3974,211 @@ namespace PulseDrive.App
             _footerMessage = message ?? String.Empty;
             _footerStatus.Text = _footerMessage;
             _footerStatus.ToolTip = _footerMessage;
+        }
+
+        private sealed class DevicePreviewElement : Grid
+        {
+            private static readonly Brush ShellBrush = Brush("#C8CBD2");
+            private static readonly Brush ShellLightBrush = Brush("#E0E2E7");
+            private static readonly Brush KeyBrush = Brush("#F4F5F7");
+            private static readonly Brush DetailBrush = Brush("#8B9099");
+            private static readonly Brush AccentDetailBrush = Brush("#D86F2A");
+            private readonly Canvas _mouseCanvas;
+            private readonly Canvas _keyboardCanvas;
+
+            public bool IsKeyboard
+            {
+                get { return _keyboardCanvas.Visibility == Visibility.Visible; }
+                set
+                {
+                    _keyboardCanvas.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+                    _mouseCanvas.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+                }
+            }
+
+            public DevicePreviewElement()
+            {
+                Width = 290;
+                Height = 350;
+                _mouseCanvas = new Canvas
+                {
+                    Width = 290,
+                    Height = 350,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                _keyboardCanvas = new Canvas
+                {
+                    Width = 290,
+                    Height = 350,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Visibility = Visibility.Collapsed
+                };
+                BuildMouse();
+                BuildKeyboard();
+                Children.Add(_mouseCanvas);
+                Children.Add(_keyboardCanvas);
+            }
+
+            private void BuildMouse()
+            {
+                AddAt(_mouseCanvas, new EllipseShape
+                {
+                    Width = 192,
+                    Height = 26,
+                    Fill = Brush("#D9DBE0")
+                }, 49, 310);
+                AddAt(_mouseCanvas, new PathShape
+                {
+                    Data = Geometry.Parse(
+                        "M 145,20 C 86,20 59,57 56,112 L 51,248 C 49,307 91,338 145,340 " +
+                        "C 199,338 241,307 239,248 L 234,112 C 231,57 204,20 145,20 Z"),
+                    Fill = ShellBrush,
+                    Stroke = Brush("#9DA2AB"),
+                    StrokeThickness = 2
+                }, 0, 0);
+                AddAt(_mouseCanvas, new PathShape
+                {
+                    Data = Geometry.Parse("M 62,112 C 63,60 91,31 140,29 L 140,112 Z"),
+                    Fill = ShellLightBrush,
+                    Stroke = Brush("#777D87"),
+                    StrokeThickness = 1.4
+                }, 0, 0);
+                AddAt(_mouseCanvas, new PathShape
+                {
+                    Data = Geometry.Parse("M 150,29 C 199,31 227,60 228,112 L 150,112 Z"),
+                    Fill = ShellLightBrush,
+                    Stroke = Brush("#777D87"),
+                    StrokeThickness = 1.4
+                }, 0, 0);
+                AddAt(_mouseCanvas, new LineShape
+                {
+                    X1 = 145,
+                    Y1 = 29,
+                    X2 = 145,
+                    Y2 = 113,
+                    Stroke = Brush("#777D87"),
+                    StrokeThickness = 1.4
+                }, 0, 0);
+                AddAt(_mouseCanvas, new Border
+                {
+                    Width = 20,
+                    Height = 55,
+                    Background = Brush("#747A84"),
+                    CornerRadius = new CornerRadius(8)
+                }, 135, 50);
+                AddAt(_mouseCanvas, new Border
+                {
+                    Width = 6,
+                    Height = 23,
+                    Background = Brush("#B9BDC5"),
+                    CornerRadius = new CornerRadius(3)
+                }, 142, 57);
+                AddAt(_mouseCanvas, new LineShape
+                {
+                    X1 = 56,
+                    Y1 = 124,
+                    X2 = 234,
+                    Y2 = 124,
+                    Stroke = Brush("#777D87"),
+                    StrokeThickness = 1.4
+                }, 0, 0);
+                AddMouseSideButton(46);
+                AddMouseSideButton(233);
+                AddAt(_mouseCanvas, new Border
+                {
+                    Width = 20,
+                    Height = 3,
+                    Background = AccentDetailBrush,
+                    CornerRadius = new CornerRadius(1.5)
+                }, 135, 115);
+            }
+
+            private void AddMouseSideButton(double left)
+            {
+                AddAt(_mouseCanvas, new Border
+                {
+                    Width = 11,
+                    Height = 47,
+                    Background = DetailBrush,
+                    CornerRadius = new CornerRadius(5)
+                }, left, 135);
+            }
+
+            private void BuildKeyboard()
+            {
+                AddAt(_keyboardCanvas, new EllipseShape
+                {
+                    Width = 264,
+                    Height = 30,
+                    Fill = Brush("#D9DBE0")
+                }, 13, 248);
+                AddAt(_keyboardCanvas, new Border
+                {
+                    Width = 266,
+                    Height = 174,
+                    Background = ShellBrush,
+                    BorderBrush = Brush("#9DA2AB"),
+                    BorderThickness = new Thickness(2),
+                    CornerRadius = new CornerRadius(13)
+                }, 12, 70);
+                AddAt(_keyboardCanvas, new Border
+                {
+                    Width = 250,
+                    Height = 158,
+                    Background = ShellLightBrush,
+                    CornerRadius = new CornerRadius(9)
+                }, 20, 78);
+
+                const double keyWidth = 11;
+                const double keyHeight = 19;
+                const double gapX = 4;
+                const double gapY = 5;
+                for (int row = 0; row < 5; row++)
+                {
+                    for (int column = 0; column < 16; column++)
+                    {
+                        double x = 26 + column * (keyWidth + gapX);
+                        double y = 89 + row * (keyHeight + gapY);
+                        if (x + keyWidth > 264) continue;
+                        AddAt(_keyboardCanvas, new Border
+                        {
+                            Width = keyWidth,
+                            Height = keyHeight,
+                            Background = row == 4 && column == 7 ? AccentDetailBrush : KeyBrush,
+                            BorderBrush = Brush("#AEB2BA"),
+                            BorderThickness = new Thickness(0.8),
+                            CornerRadius = new CornerRadius(2)
+                        }, x, y);
+                    }
+                }
+                AddAt(_keyboardCanvas, new Border
+                {
+                    Width = 68,
+                    Height = 14,
+                    Background = KeyBrush,
+                    BorderBrush = Brush("#AEB2BA"),
+                    BorderThickness = new Thickness(0.8),
+                    CornerRadius = new CornerRadius(2)
+                }, 111, 209);
+                AddAt(_keyboardCanvas, new LineShape
+                {
+                    X1 = 18,
+                    Y1 = 252,
+                    X2 = 272,
+                    Y2 = 252,
+                    Stroke = Brush("#AEB2BA"),
+                    StrokeThickness = 0.8
+                }, 0, 0);
+            }
+
+            private static void AddAt(Canvas canvas, UIElement child, double left, double top)
+            {
+                Canvas.SetLeft(child, left);
+                Canvas.SetTop(child, top);
+                canvas.Children.Add(child);
+            }
         }
     }
 }
