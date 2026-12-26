@@ -12,10 +12,10 @@ namespace PulseDrive.App
 {
     internal sealed class F87ProOfficialFeatureCatalogWindow : Window
     {
-        private static readonly Brush TextBrush = Brush("#1E2924");
-        private static readonly Brush MutedBrush = Brush("#66736C");
-        private static readonly Brush CatalogBorderBrush = Brush("#DCE4DF");
-        private static readonly Brush WarningBrush = Brush("#9A5C13");
+        private static readonly Brush TextBrush = AulaF87Theme.Text;
+        private static readonly Brush MutedBrush = AulaF87Theme.Muted;
+        private static readonly Brush CatalogBorderBrush = AulaF87Theme.Line;
+        private static readonly Brush WarningBrush = DriverTheme.Warning;
 
         private readonly IList<F87ProOfficialFeature> _features;
         private readonly ListView _list;
@@ -34,9 +34,9 @@ namespace PulseDrive.App
             MinWidth = 900;
             MinHeight = 460;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Background = Brush("#F3F6F4");
+            Background = AulaF87Theme.Window;
             Foreground = TextBrush;
-            FontFamily = new FontFamily("Segoe UI");
+            AulaF87Theme.Apply(this);
 
             Grid root = new Grid { Margin = new Thickness(22) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -129,8 +129,8 @@ namespace PulseDrive.App
                 Content = "清除筛选",
                 Height = 32,
                 Padding = new Thickness(12, 4, 12, 4),
-                Background = Brushes.White,
-                Foreground = Brush("#16845B"),
+                Background = AulaF87Theme.Surface,
+                Foreground = AulaF87Theme.Accent,
                 BorderBrush = CatalogBorderBrush,
                 BorderThickness = new Thickness(1),
                 ToolTip = "清空关键词并恢复显示全部官方能力"
@@ -159,7 +159,7 @@ namespace PulseDrive.App
 
             _list = new ListView
             {
-                Background = Brushes.White,
+                Background = AulaF87Theme.Fill,
                 BorderBrush = CatalogBorderBrush,
                 BorderThickness = new Thickness(1),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch

@@ -12,10 +12,10 @@ namespace PulseDrive.App
 {
     internal sealed class F87ProAssignmentCatalogWindow : Window
     {
-        private static readonly Brush TextBrush = Brush("#1E2924");
-        private static readonly Brush MutedBrush = Brush("#66736C");
-        private static readonly Brush CatalogBorderBrush = Brush("#DCE4DF");
-        private static readonly Brush WarningBrush = Brush("#9A5C13");
+        private static readonly Brush TextBrush = AulaF87Theme.Text;
+        private static readonly Brush MutedBrush = AulaF87Theme.Muted;
+        private static readonly Brush CatalogBorderBrush = AulaF87Theme.Line;
+        private static readonly Brush WarningBrush = DriverTheme.Warning;
 
         private readonly IList<F87ProOfficialAssignment> _entries;
         private readonly ListView _list;
@@ -32,11 +32,9 @@ namespace PulseDrive.App
             MinWidth = 900;
             MinHeight = 460;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Background = Brush("#F3F6F4");
-            Foreground = TextBrush;
-            FontFamily = new FontFamily("Segoe UI");
+            AulaF87Theme.Apply(this);
 
-            Grid root = new Grid { Margin = new Thickness(22) };
+            Grid root = new Grid { Margin = new Thickness(16) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -44,26 +42,31 @@ namespace PulseDrive.App
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Content = root;
 
-            StackPanel heading = new StackPanel
-            {
-                Margin = new Thickness(0, 0, 0, 10)
-            };
+            StackPanel heading = new StackPanel();
             heading.Children.Add(new TextBlock
             {
                 Text = "F87 Pro 官方键位指派目录",
-                FontSize = 20,
+                FontSize = 16,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = TextBrush
             });
             heading.Children.Add(new TextBlock
             {
                 Text = "官方键位指派分类与 skins 素材文件名的只读对照",
-                FontSize = 12,
+                FontSize = 11,
                 Foreground = MutedBrush,
                 Margin = new Thickness(0, 3, 0, 0)
             });
-            Grid.SetRow(heading, 0);
-            root.Children.Add(heading);
+            Border headingBand = new Border
+            {
+                BorderBrush = CatalogBorderBrush,
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                Padding = new Thickness(0, 0, 0, 10),
+                Margin = new Thickness(0, 0, 0, 12),
+                Child = heading
+            };
+            Grid.SetRow(headingBand, 0);
+            root.Children.Add(headingBand);
 
             Grid filters = new Grid
             {
@@ -81,7 +84,9 @@ namespace PulseDrive.App
             _search = new TextBox
             {
                 Height = 32,
-                Padding = new Thickness(8, 5, 8, 5),
+                MinHeight = 0,
+                Padding = new Thickness(8, 0, 8, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
                 ToolTip = "按官方名称、分组、素材路径或证据关键词筛选"
             };
             AutomationProperties.SetName(_search, "搜索官方键位指派");
@@ -99,8 +104,8 @@ namespace PulseDrive.App
 
             _groupFilter = new ComboBox
             {
-                Height = 32,
                 Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
                 ToolTip = "按官方指派类别或素材分组筛选"
             };
             AutomationProperties.SetName(_groupFilter, "按分组筛选");
@@ -129,14 +134,14 @@ namespace PulseDrive.App
             Button clearFilters = new Button
             {
                 Content = "清除筛选",
-                Height = 32,
-                Padding = new Thickness(12, 4, 12, 4),
-                Background = Brushes.White,
-                Foreground = Brush("#16845B"),
-                BorderBrush = CatalogBorderBrush,
-                BorderThickness = new Thickness(1),
+                Height = 26,
+                MinHeight = 0,
+                Padding = new Thickness(12, 0, 12, 0),
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
                 ToolTip = "清空关键词并恢复显示全部官方指派"
             };
+            AutomationProperties.SetName(clearFilters, "清除筛选");
             clearFilters.Click += delegate
             {
                 _search.Clear();
@@ -160,7 +165,7 @@ namespace PulseDrive.App
 
             _list = new ListView
             {
-                Background = Brushes.White,
+                Background = AulaF87Theme.Fill,
                 BorderBrush = CatalogBorderBrush,
                 BorderThickness = new Thickness(1),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch
@@ -182,11 +187,18 @@ namespace PulseDrive.App
                 Text = "分类来自官方 Text\\sc\\text.xml；素材路径来自官方 skins\\fun55x55 清单。当前设备键位映射、宏绑定和高级动作协议仍待目标连接模式证据。",
                 FontSize = 11,
                 Foreground = MutedBrush,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 10, 0, 0)
+                TextWrapping = TextWrapping.Wrap
             };
-            Grid.SetRow(footer, 4);
-            root.Children.Add(footer);
+            Border footerBand = new Border
+            {
+                BorderBrush = CatalogBorderBrush,
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                Padding = new Thickness(0, 10, 0, 0),
+                Margin = new Thickness(0, 10, 0, 0),
+                Child = footer
+            };
+            Grid.SetRow(footerBand, 4);
+            root.Children.Add(footerBand);
 
             RefreshList();
         }

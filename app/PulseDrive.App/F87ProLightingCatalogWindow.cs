@@ -13,11 +13,11 @@ namespace PulseDrive.App
 {
     internal sealed class F87ProLightingCatalogWindow : Window
     {
-        private static readonly Brush TextBrush = Brush("#1E2924");
-        private static readonly Brush MutedBrush = Brush("#66736C");
-        private static readonly Brush CatalogBorderBrush = Brush("#DCE4DF");
-        private static readonly Brush WarningBrush = Brush("#9A5C13");
-        private static readonly Brush WhiteBrush = Brushes.White;
+        private static readonly Brush TextBrush = AulaF87Theme.Text;
+        private static readonly Brush MutedBrush = AulaF87Theme.Muted;
+        private static readonly Brush CatalogBorderBrush = AulaF87Theme.Line;
+        private static readonly Brush WarningBrush = DriverTheme.Warning;
+        private static readonly Brush WhiteBrush = AulaF87Theme.Surface;
 
         private readonly IList<F87ProOfficialLightingOption> _options;
         private readonly ListView _list;
@@ -33,9 +33,7 @@ namespace PulseDrive.App
             MinWidth = 900;
             MinHeight = 460;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Background = Brush("#F3F6F4");
-            Foreground = TextBrush;
-            FontFamily = new FontFamily("Segoe UI");
+            AulaF87Theme.Apply(this);
 
             Grid root = new Grid { Margin = new Thickness(22) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -49,7 +47,7 @@ namespace PulseDrive.App
             heading.Children.Add(new TextBlock
             {
                 Text = "F87 Pro 官方灯效目录",
-                FontSize = 20,
+                FontSize = 16,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = TextBrush
             });
@@ -76,6 +74,7 @@ namespace PulseDrive.App
             _search = new TextBox
             {
                 Height = 32,
+                MinHeight = 0,
                 Padding = new Thickness(8, 5, 8, 5),
                 ToolTip = "按官方名称、序号、hw/effect 数值或目录标记筛选"
             };
@@ -101,17 +100,13 @@ namespace PulseDrive.App
             AutomationProperties.SetName(_resultCount, "官方灯效筛选结果");
             Grid.SetColumn(_resultCount, 1);
             filters.Children.Add(_resultCount);
-            Button clearFilters = new Button
-            {
-                Content = "清除筛选",
-                Height = 32,
-                Padding = new Thickness(12, 4, 12, 4),
-                Background = WhiteBrush,
-                Foreground = Brush("#16845B"),
-                BorderBrush = CatalogBorderBrush,
-                BorderThickness = new Thickness(1),
-                ToolTip = "清空关键词并恢复显示全部灯效"
-            };
+            Button clearFilters = DriverTheme.IconButton("\uE894", "清除筛选");
+            clearFilters.Width = 32;
+            clearFilters.Height = 32;
+            clearFilters.MinWidth = 32;
+            clearFilters.MinHeight = 32;
+            clearFilters.Foreground = AulaF87Theme.Text;
+            AutomationProperties.SetName(clearFilters, "清除筛选");
             clearFilters.Click += delegate { _search.Clear(); };
             Grid.SetColumn(clearFilters, 2);
             filters.Children.Add(clearFilters);

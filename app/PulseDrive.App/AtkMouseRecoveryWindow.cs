@@ -8,6 +8,8 @@ using Microsoft.Win32;
 using PulseDrive.Core.Devices.Atk;
 using PulseDrive.Core.Transport;
 
+using MessageBox = PulseDrive.App.DriverDialog;
+
 namespace PulseDrive.App
 {
     internal sealed class AtkMouseRecoveryWindow : Window
@@ -29,50 +31,127 @@ namespace PulseDrive.App
             _service = service;
             _endpoint = endpoint;
             Title = "ATK 配置备份与恢复";
-            Width = 670;
-            Height = 620;
-            MinWidth = 540;
+            DriverTheme.Apply(this);
+            Width = 820;
+            Height = Math.Min(680, SystemParameters.WorkArea.Height - 36);
+            MinWidth = 620;
             MinHeight = 420;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Grid root = new Grid { Margin = new Thickness(20) };
+            Grid root = new Grid { Margin = new Thickness(18) };
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Content = root;
-            _journal = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
-            root.Children.Add(_journal);
-            WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
-            _read = Action("读取并保存备份", async delegate { await ReadBackupAsync(); });
-            _validate = Action("校验备份文件", delegate { ValidateBackup(); });
-            _recover = Action("恢复中断事务", async delegate { await RecoverAsync(); });
-            _restore = Action("从文件恢复", async delegate { await RestoreAsync(); });
-            _cancel = Action("取消操作", delegate { if (_cancellation != null) _cancellation.Cancel(); });
+
+            Border heading = new Border
+            {
+                Background = System.Windows.Media.Brushes.Transparent,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            StackPanel headingContent = new StackPanel();
+            headingContent.Children.Add(new TextBlock
+            {
+                Text = "ATK 配置备份与恢复",
+                FontSize = 16,
+                FontWeight = FontWeights.SemiBold
+            });
+            headingContent.Children.Add(new TextBlock
+            {
+                Text = "R1 SE+ 长续航版  ·  有线接口事务保护",
+                FontSize = 11,
+                Foreground = DriverTheme.Muted,
+                Margin = new Thickness(0, 3, 0, 0)
+            });
+            heading.Child = headingContent;
+            root.Children.Add(heading);
+
+            Border journalSurface = new Border
+            {
+                Background = DriverTheme.Fill,
+                BorderBrush = DriverTheme.Line,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            _journal = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = DriverTheme.Secondary };
+            journalSurface.Child = _journal;
+            Grid.SetRow(journalSurface, 1);
+            root.Children.Add(journalSurface);
+
+            WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+            _read = Action("\uE74E", "读取并保存备份", async delegate { await ReadBackupAsync(); });
+            _validate = Action("\uE8B7", "校验备份文件", delegate { ValidateBackup(); });
+            _restore = Action("\uE8B5", "从文件恢复", async delegate { await RestoreAsync(); });
+            _recover = Action("\uE8AB", "恢复中断事务", async delegate { await RecoverAsync(); });
+            _cancel = Action("\uE711", "取消操作", delegate { if (_cancellation != null) _cancellation.Cancel(); });
+            _recover.Background = DriverTheme.AccentSoft;
+            _recover.Foreground = DriverTheme.Accent;
+            _recover.BorderBrush = DriverTheme.AccentSoft;
             actions.Children.Add(_read);
             actions.Children.Add(_validate);
             actions.Children.Add(_restore);
             actions.Children.Add(_recover);
             actions.Children.Add(_cancel);
-            Grid.SetRow(actions, 1);
+            Grid.SetRow(actions, 2);
             root.Children.Add(actions);
-            _regions = new ListView();
+            _regions = new ListView
+            {
+                Background = DriverTheme.Surface,
+                BorderBrush = DriverTheme.Line,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(4)
+            };
             GridView columns = new GridView();
-            columns.Columns.Add(new GridViewColumn { Header = "区域", Width = 290, DisplayMemberBinding = new System.Windows.Data.Binding("Name") });
-            columns.Columns.Add(new GridViewColumn { Header = "起始地址", Width = 110, DisplayMemberBinding = new System.Windows.Data.Binding("Address") });
-            columns.Columns.Add(new GridViewColumn { Header = "字节数", Width = 90, DisplayMemberBinding = new System.Windows.Data.Binding("Length") });
+            columns.Columns.Add(new GridViewColumn { Header = "配置区域", Width = 360, DisplayMemberBinding = new System.Windows.Data.Binding("Name") });
+            columns.Columns.Add(new GridViewColumn { Header = "起始地址", Width = 150, DisplayMemberBinding = new System.Windows.Data.Binding("Address") });
+            columns.Columns.Add(new GridViewColumn { Header = "字节数", Width = 120, DisplayMemberBinding = new System.Windows.Data.Binding("Length") });
             _regions.View = columns;
-            Grid.SetRow(_regions, 2);
+            Grid.SetRow(_regions, 3);
             root.Children.Add(_regions);
-            _status = new TextBlock { Text = "尚未选择备份", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) };
-            Grid.SetRow(_status, 3);
-            root.Children.Add(_status);
+            Border statusSurface = new Border
+            {
+                Background = DriverTheme.Fill,
+                BorderBrush = DriverTheme.Line,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(0, 10, 0, 0)
+            };
+            _status = new TextBlock
+            {
+                Text = "尚未选择备份",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = DriverTheme.Secondary
+            };
+            statusSurface.Child = _status;
+            Grid.SetRow(statusSurface, 4);
+            root.Children.Add(statusSurface);
             Closing += OnClosing;
             UpdateState();
         }
 
-        private static Button Action(string text, RoutedEventHandler handler)
+        private static Button Action(string glyph, string text, RoutedEventHandler handler)
         {
-            Button button = new Button { Content = text, Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 8, 6) };
+            StackPanel content = new StackPanel { Orientation = Orientation.Horizontal };
+            content.Children.Add(DriverTheme.Icon(glyph, 13));
+            content.Children.Add(new TextBlock
+            {
+                Text = text,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            });
+            Button button = new Button
+            {
+                Content = content,
+                Padding = new Thickness(11, 7, 11, 7),
+                Margin = new Thickness(0, 0, 7, 6),
+                Background = DriverTheme.Surface,
+                Foreground = DriverTheme.Text,
+                BorderBrush = DriverTheme.Line
+            };
             button.Click += handler;
             return button;
         }
@@ -84,7 +163,9 @@ namespace PulseDrive.App
                 ? status.IsJournalValid ? "存在中断事务 · 已尝试 " + status.AttemptedWriteCount + " 个写入块" :
                     "中断记录校验失败 · 设备写入已阻止"
                 : "没有待恢复的鼠标事务";
+            _journal.Foreground = status.IsWriteBlocked ? DriverTheme.Accent : DriverTheme.Secondary;
             bool busy = _cancellation != null;
+            _cancel.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
             _read.IsEnabled = !busy && _endpoint != null;
             _validate.IsEnabled = !busy;
             _restore.IsEnabled = !busy && !status.IsWriteBlocked;

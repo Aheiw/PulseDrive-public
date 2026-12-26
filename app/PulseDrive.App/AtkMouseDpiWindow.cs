@@ -5,22 +5,25 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using PulseDrive.Core.Devices.Atk;
 using PulseDrive.Core.Protocols.Atk;
 using PulseDrive.Core.Transport;
 
+using MessageBox = PulseDrive.App.DriverDialog;
+
 namespace PulseDrive.App
 {
     internal sealed class AtkMouseDpiWindow : Window
     {
-        private static readonly Brush TextBrush = Brush("#1E2924");
-        private static readonly Brush MutedBrush = Brush("#66736C");
-        private static readonly Brush PanelBorderBrush = Brush("#DCE4DF");
-        private static readonly Brush AccentBrush = Brush("#16845B");
-        private static readonly Brush AccentSoftBrush = Brush("#E1F1E9");
-        private static readonly Brush WarningBrush = Brush("#9A5C13");
-        private static readonly Brush WhiteBrush = Brushes.White;
+        private static readonly Brush TextBrush = DriverTheme.Text;
+        private static readonly Brush MutedBrush = DriverTheme.Muted;
+        private static readonly Brush PanelBorderBrush = DriverTheme.Line;
+        private static readonly Brush AccentBrush = DriverTheme.Accent;
+        private static readonly Brush AccentSoftBrush = DriverTheme.AccentSoft;
+        private static readonly Brush WarningBrush = DriverTheme.Warning;
+        private static readonly Brush WhiteBrush = DriverTheme.Surface;
 
         private readonly DragonflyR1SeMouseDpiSettingsService _service;
         private readonly HidEndpoint _endpoint;
@@ -59,14 +62,12 @@ namespace PulseDrive.App
             _baseline = baseline;
 
             Title = "ATK 逐档 DPI";
-            Width = 600;
+            Width = 760;
             Height = 650;
             MinWidth = 500;
             MinHeight = 500;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Background = Brush("#F3F6F4");
-            Foreground = TextBrush;
-            FontFamily = new FontFamily("Segoe UI");
+            DriverTheme.Apply(this);
 
             Grid root = new Grid { Margin = new Thickness(22) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -81,8 +82,8 @@ namespace PulseDrive.App
             heading.Children.Add(new TextBlock
             {
                 Text = "逐档 DPI",
-                FontSize = 20,
-                FontWeight = FontWeights.SemiBold,
+                FontSize = 16,
+                FontWeight = FontWeights.Bold,
                 Foreground = TextBrush
             });
             heading.Children.Add(new TextBlock
@@ -123,9 +124,11 @@ namespace PulseDrive.App
             _stageCount = new ComboBox
             {
                 MinWidth = 112,
-                Height = 32
+                Height = 32,
+                MinHeight = 0
             };
             AutomationProperties.SetName(_stageCount, "启用 DPI 档数");
+            AutomationProperties.SetAutomationId(_stageCount, "AtkSnapshotDpiStageCount");
             for (int count = 1; count <= 8; count++)
             {
                 _stageCount.Items.Add(count.ToString(CultureInfo.InvariantCulture) + " 档");
@@ -142,6 +145,7 @@ namespace PulseDrive.App
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Foreground = MutedBrush
             };
+            AutomationProperties.SetAutomationId(_currentStage, "AtkSnapshotDpiCurrentStage");
             Grid.SetColumn(_currentStage, 3);
             options.Children.Add(_currentStage);
             Grid.SetRow(options, 2);
@@ -152,37 +156,51 @@ namespace PulseDrive.App
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
             };
-            StackPanel rows = new StackPanel();
+            UniformGrid rows = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, -8, 0) };
+            scroll.SizeChanged += delegate
+            {
+                rows.Columns = _stageCount.SelectedIndex == 0 || scroll.ActualWidth < 600 ? 1 : 2;
+            };
             byte[][] rawBlocks = baseline.CopyDpiBlocks();
             for (int stage = 0; stage < 8; stage++)
             {
-                Grid row = new Grid
+                int stageIndex = stage;
+                StackPanel editor = new StackPanel();
+                Border row = new Border
                 {
-                    Margin = new Thickness(0, 0, 0, 6),
-                    MinHeight = 42
+                    Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(24, 16, 24, 16),
+                    CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(2),
+                    Child = editor
                 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
+                AutomationProperties.SetAutomationId(row, "AtkSnapshotDpiCard" + (stage + 1));
+                row.IsKeyboardFocusWithinChanged += delegate { UpdateStageAppearance(row, stageIndex); };
                 TextBlock label = new TextBlock
                 {
-                    Text = "第 " + (stage + 1) + " 档",
+                    Text = "DPI " + (stage + 1),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Foreground = TextBrush
+                    Foreground = TextBrush, FontSize = 14, FontWeight = FontWeights.Medium
                 };
-                Grid.SetColumn(label, 0);
-                row.Children.Add(label);
+                editor.Children.Add(label);
+                Grid axis = new Grid { Margin = new Thickness(0, 12, 0, 0) };
+                axis.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                axis.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                axis.Children.Add(new TextBlock
+                {
+                    Text = "X/Y", FontSize = 12, Foreground = MutedBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
 
                 ComboBox input = new ComboBox
                 {
                     IsEditable = true,
                     IsTextSearchEnabled = true,
-                    MinWidth = 180,
+                    Width = 106,
                     Height = 32,
+                    MinHeight = 0,
                     VerticalContentAlignment = VerticalAlignment.Center
                 };
                 AutomationProperties.SetName(input, "第 " + (stage + 1) + " 档 DPI");
+                AutomationProperties.SetAutomationId(input, "AtkSnapshotDpiInput" + (stage + 1));
                 IList<int> supportedValues = DragonflyR1SeMouseDpiCodec.SupportedDpiValues();
                 for (int index = 0; index < supportedValues.Count; index++)
                 {
@@ -197,18 +215,18 @@ namespace PulseDrive.App
                 input.IsEnabled = DragonflyR1SeConnectionClassifier.HasVerifiedSettingsWritePath(endpoint);
                 input.ToolTip = BitConverter.ToString(rawBlocks[stage / 2], (stage % 2) * 4, 4);
                 Grid.SetColumn(input, 1);
-                row.Children.Add(input);
+                axis.Children.Add(input);
                 _dpiInputs.Add(input);
-
-                TextBlock unit = new TextBlock
+                editor.Children.Add(axis);
+                TextBlock detail = new TextBlock
                 {
-                    Text = "DPI",
+                    Text = stage + 1 == baseline.CurrentStage ? "当前档位" : "DPI",
+                    FontSize = 11,
                     VerticalAlignment = VerticalAlignment.Center,
                     Foreground = MutedBrush,
-                    Margin = new Thickness(10, 0, 0, 0)
+                    Margin = new Thickness(0, 10, 0, 0)
                 };
-                Grid.SetColumn(unit, 2);
-                row.Children.Add(unit);
+                editor.Children.Add(detail);
 
                 rows.Children.Add(row);
                 _stageRows.Add(row);
@@ -225,6 +243,7 @@ namespace PulseDrive.App
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 10, 0, 10)
             };
+            AutomationProperties.SetAutomationId(_status, "AtkSnapshotDpiStatus");
             Grid.SetRow(_status, 4);
             root.Children.Add(_status);
 
@@ -415,7 +434,20 @@ namespace PulseDrive.App
                 _stageRows[stage].Visibility = stage < visibleCount
                     ? Visibility.Visible
                     : Visibility.Collapsed;
+                Border card = (Border)_stageRows[stage];
+                UpdateStageAppearance(card, stage);
             }
+            UniformGrid rows = _stageRows.Count == 0 ? null : _stageRows[0].Parent as UniformGrid;
+            if (rows != null)
+                rows.Columns = visibleCount == 1 || rows.ActualWidth < 600 ? 1 : 2;
+        }
+
+        private void UpdateStageAppearance(Border card, int stage)
+        {
+            bool current = stage + 1 == _baseline.CurrentStage;
+            card.BorderBrush = current ? AccentBrush :
+                card.IsKeyboardFocusWithin ? DriverTheme.FocusBorder : Brushes.Transparent;
+            card.Background = current ? AccentSoftBrush : DriverTheme.Fill;
         }
 
         private void SetStatus(string message, bool warning)

@@ -13,21 +13,22 @@ using PulseDrive.Core.Devices.Aula;
 using PulseDrive.Core.Profiles;
 using PulseDrive.Core.Protocols.Aula;
 
+using MessageBox = PulseDrive.App.DriverDialog;
+
 namespace PulseDrive.App
 {
     internal sealed class F87ProPerKeyLightingWindow : Window
     {
         private const int LedCount = 126;
-        private const double BoardWidth = 620;
-        private const double BoardHeight = 236;
+        private const double BoardWidth = 618;
+        private const double BoardHeight = 237;
 
-        private static readonly Brush TextBrush = Brush("#1E2924");
-        private static readonly Brush MutedBrush = Brush("#66736C");
-        private static readonly Brush KeylineBrush = Brush("#CBD7D0");
-        private static readonly Brush AccentBrush = Brush("#16845B");
-        private static readonly Brush BoardBrush = Brush("#F3F6F4");
-        private static readonly Brush SelectionBrush = Brush("#3816845B");
-        private static readonly Brush WhiteBrush = Brushes.White;
+        private static readonly Brush TextBrush = AulaF87Theme.Text;
+        private static readonly Brush MutedBrush = AulaF87Theme.Muted;
+        private static readonly Brush KeylineBrush = AulaF87Theme.InputBorder;
+        private static readonly Brush AccentBrush = AulaF87Theme.Accent;
+        private static readonly Brush SelectionBrush = DriverTheme.AccentSoft;
+        private static readonly Brush WhiteBrush = AulaF87Theme.Surface;
 
         private readonly F87ProKeyboardLayout _layout;
         private readonly Dictionary<int, F87RgbColor> _colors =
@@ -74,9 +75,7 @@ namespace PulseDrive.App
             MinWidth = 820;
             MinHeight = 540;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Background = Brush("#F3F6F4");
-            Foreground = TextBrush;
-            FontFamily = new FontFamily("Segoe UI");
+            AulaF87Theme.Apply(this);
 
             Grid root = new Grid { Margin = new Thickness(22) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -90,7 +89,7 @@ namespace PulseDrive.App
             heading.Children.Add(new TextBlock
             {
                 Text = "F87 Pro 逐键灯光",
-                FontSize = 20,
+                FontSize = 16,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = TextBrush
             });
@@ -101,6 +100,13 @@ namespace PulseDrive.App
                 Foreground = MutedBrush,
                 Margin = new Thickness(0, 3, 0, 0)
             });
+            heading.Children.Add(new TextBlock
+            {
+                Text = "按住左键移动鼠标可框选多个按键",
+                FontSize = 11,
+                Foreground = MutedBrush,
+                Margin = new Thickness(0, 3, 0, 0)
+            });
             Grid.SetRow(heading, 0);
             root.Children.Add(heading);
 
@@ -108,7 +114,7 @@ namespace PulseDrive.App
             {
                 Width = BoardWidth,
                 Height = BoardHeight,
-                Background = WhiteBrush,
+                Background = Brushes.Transparent,
                 ClipToBounds = true
             };
             foreach (F87ProKeyboardLayoutKey key in _layout.Keys)
@@ -140,142 +146,191 @@ namespace PulseDrive.App
             };
             Grid boardHost = new Grid
             {
-                Background = WhiteBrush
+                Background = Brushes.Transparent
             };
             boardHost.Children.Add(new Viewbox
             {
                 Stretch = Stretch.Uniform,
-                StretchDirection = StretchDirection.Both,
+                StretchDirection = StretchDirection.DownOnly,
                 Margin = new Thickness(12),
-                Child = _board
+                Child = F87ProKeyboardLayoutWindow.CreateAtkKeyboardFrame(_board)
             });
             Border boardFrame = new Border
             {
-                Background = WhiteBrush,
-                BorderBrush = KeylineBrush,
-                BorderThickness = new Thickness(1),
+                Background = Brushes.Transparent,
+                BorderBrush = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
                 Margin = new Thickness(0, 0, 0, 12),
                 Child = boardHost
             };
             Grid.SetRow(boardFrame, 1);
             root.Children.Add(boardFrame);
 
-            StackPanel editor = new StackPanel
+            Grid editor = new Grid
             {
                 Margin = new Thickness(0, 0, 0, 8)
             };
+
+            Border editorSurface = new Border
+            {
+                Background = DriverTheme.Surface,
+                BorderBrush = DriverTheme.Line,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8)
+            };
+
+            Grid editorColumns = new Grid();
+            AutomationProperties.SetAutomationId(editorColumns, "F87PerKeyEditorColumns");
+            editorColumns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.12, GridUnitType.Star) });
+            editorColumns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            editorColumns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            StackPanel selectionColumn = new StackPanel
+            {
+                Margin = new Thickness(8, 4, 14, 4)
+            };
+            selectionColumn.Children.Add(CreateSectionHeading("选择与色稿"));
             WrapPanel selectionActions = new WrapPanel
             {
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 0, 8)
+                Margin = new Thickness(0, 2, 0, 4)
             };
-            Button selectAll = CreateButton("全选键位", WhiteBrush, AccentBrush);
-            selectAll.BorderBrush = KeylineBrush;
-            selectAll.BorderThickness = new Thickness(1);
+            Button selectAll = CreateWrappedButton("全选键位", 108);
+            selectAll.Margin = new Thickness(0, 0, 8, 8);
             selectAll.Click += delegate
             {
                 SetSelection(_layout.Keys);
             };
             selectionActions.Children.Add(selectAll);
 
-            Button clearSelection = CreateButton("清除选择", WhiteBrush, AccentBrush);
-            clearSelection.Margin = new Thickness(8, 0, 0, 0);
-            clearSelection.BorderBrush = KeylineBrush;
-            clearSelection.BorderThickness = new Thickness(1);
+            Button clearSelection = CreateWrappedButton("清除选择", 108);
+            clearSelection.Margin = new Thickness(0, 0, 8, 8);
             clearSelection.Click += delegate { SetSelection(new List<F87ProKeyboardLayoutKey>()); };
             selectionActions.Children.Add(clearSelection);
 
-            Button openDraft = CreateButton("打开色稿", WhiteBrush, AccentBrush);
-            openDraft.Margin = new Thickness(8, 0, 0, 0);
-            openDraft.BorderBrush = KeylineBrush;
-            openDraft.BorderThickness = new Thickness(1);
+            Button openDraft = CreateWrappedButton("打开色稿", 108);
+            openDraft.Margin = new Thickness(0, 0, 8, 8);
             openDraft.ToolTip = "载入本机 PulseDrive .pdrgb 颜色稿，仅替换当前编辑内容";
             openDraft.Click += delegate { OpenColorDraft(); };
             selectionActions.Children.Add(openDraft);
 
-            Button saveDraft = CreateButton("保存色稿", WhiteBrush, AccentBrush);
-            saveDraft.Margin = new Thickness(8, 0, 0, 0);
-            saveDraft.BorderBrush = KeylineBrush;
-            saveDraft.BorderThickness = new Thickness(1);
+            Button saveDraft = CreateWrappedButton("保存色稿", 108);
+            saveDraft.Margin = new Thickness(0, 0, 8, 8);
             saveDraft.ToolTip = "保存当前 126 色编辑内容到本机 PulseDrive .pdrgb 文件";
             saveDraft.Click += delegate { SaveColorDraft(); };
             selectionActions.Children.Add(saveDraft);
 
-            editor.Children.Add(selectionActions);
-
-            WrapPanel colorActions = new WrapPanel
+            selectionColumn.Children.Add(selectionActions);
+            _selectionStatus = new TextBlock
             {
-                VerticalAlignment = VerticalAlignment.Center
+                Foreground = TextBrush,
+                FontSize = 12,
+                Margin = new Thickness(0, 1, 0, 0),
+                TextWrapping = TextWrapping.Wrap
             };
+            selectionColumn.Children.Add(_selectionStatus);
+            Border selectionPanel = new Border
+            {
+                BorderBrush = DriverTheme.Line,
+                BorderThickness = new Thickness(0, 0, 1, 0),
+                Child = selectionColumn
+            };
+            AutomationProperties.SetAutomationId(selectionPanel, "F87PerKeySelectionPanel");
+            editorColumns.Children.Add(selectionPanel);
+
+            StackPanel colorColumn = new StackPanel
+            {
+                Margin = new Thickness(14, 4, 14, 4)
+            };
+            colorColumn.Children.Add(CreateSectionHeading("编辑颜色"));
             TextBlock colorLabel = new TextBlock
             {
-                Text = "编辑颜色",
+                Text = "RGB 十六进制",
                 Foreground = MutedBrush,
+                FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 8, 0)
+                Margin = new Thickness(0, 0, 0, 5)
             };
-            colorActions.Children.Add(colorLabel);
+            colorColumn.Children.Add(colorLabel);
 
             _colorText = new TextBox
             {
                 Text = FormatColor(initialColor),
                 Width = 88,
-                Height = 34,
+                Height = 26,
                 MaxLength = 7,
                 Padding = new Thickness(7, 0, 7, 0),
                 VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 6),
                 ToolTip = "RGB 十六进制颜色，例如 #32A8D6"
             };
             AutomationProperties.SetName(_colorText, "RGB 十六进制颜色");
             _colorText.TextChanged += delegate { UpdateColorSwatch(); };
-            colorActions.Children.Add(_colorText);
 
             _colorSwatch = new Border
             {
-                Width = 32,
-                Height = 32,
-                Margin = new Thickness(6, 1, 10, 1),
+                Width = 26,
+                Height = 26,
+                Margin = new Thickness(8, 0, 0, 6),
                 BorderBrush = KeylineBrush,
                 BorderThickness = new Thickness(1),
                 Background = ColorBrush(initialColor)
             };
-            colorActions.Children.Add(_colorSwatch);
+            StackPanel colorEntry = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            colorEntry.Children.Add(_colorText);
+            colorEntry.Children.Add(_colorSwatch);
+            colorColumn.Children.Add(colorEntry);
 
-            Button setSelectedColor = CreateButton("设为选中键", AccentBrush, WhiteBrush);
+            Button setSelectedColor = CreateWrappedButton("设为选中键");
+            setSelectedColor.HorizontalAlignment = HorizontalAlignment.Stretch;
+            setSelectedColor.Margin = new Thickness(0, 2, 0, 0);
             setSelectedColor.Click += delegate { ApplyColorToSelectedKeys(); };
-            colorActions.Children.Add(setSelectedColor);
+            colorColumn.Children.Add(setSelectedColor);
+            Border colorPanel = new Border
+            {
+                BorderBrush = DriverTheme.Line,
+                BorderThickness = new Thickness(0, 0, 1, 0),
+                Child = colorColumn
+            };
+            AutomationProperties.SetAutomationId(colorPanel, "F87PerKeyColorPanel");
+            Grid.SetColumn(colorPanel, 1);
+            editorColumns.Children.Add(colorPanel);
 
-            Button setUnmappedColor = CreateButton("设为未映射索引底色", WhiteBrush, AccentBrush);
-            setUnmappedColor.Margin = new Thickness(8, 0, 0, 0);
-            setUnmappedColor.BorderBrush = KeylineBrush;
-            setUnmappedColor.BorderThickness = new Thickness(1);
+            StackPanel bulkColumn = new StackPanel
+            {
+                Margin = new Thickness(14, 4, 8, 4)
+            };
+            bulkColumn.Children.Add(CreateSectionHeading("批量颜色"));
+            Button setUnmappedColor = CreateWrappedButton("设为未映射索引底色");
+            setUnmappedColor.HorizontalAlignment = HorizontalAlignment.Stretch;
+            setUnmappedColor.Margin = new Thickness(0, 2, 0, 6);
             setUnmappedColor.ToolTip = "将当前颜色应用到所有未对应实体键的 LED 索引";
             setUnmappedColor.Click += delegate { ApplyColorToUnmappedIndices(); };
-            colorActions.Children.Add(setUnmappedColor);
+            bulkColumn.Children.Add(setUnmappedColor);
 
-            Button setAllColor = CreateButton("设为全部 126 索引", WhiteBrush, AccentBrush);
-            setAllColor.Margin = new Thickness(8, 0, 0, 0);
-            setAllColor.BorderBrush = KeylineBrush;
-            setAllColor.BorderThickness = new Thickness(1);
+            Button setAllColor = CreateWrappedButton("设为全部 126 索引");
+            setAllColor.HorizontalAlignment = HorizontalAlignment.Stretch;
+            setAllColor.Margin = new Thickness(0, 0, 0, 0);
             setAllColor.Click += delegate { ApplyColorToAllIndices(); };
-            colorActions.Children.Add(setAllColor);
-            editor.Children.Add(colorActions);
+            bulkColumn.Children.Add(setAllColor);
+            AutomationProperties.SetAutomationId(bulkColumn, "F87PerKeyBulkPanel");
+            Grid.SetColumn(bulkColumn, 2);
+            editorColumns.Children.Add(bulkColumn);
 
-            _selectionStatus = new TextBlock
-            {
-                Foreground = TextBrush,
-                FontSize = 12,
-                Margin = new Thickness(0, 9, 0, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            editor.Children.Add(_selectionStatus);
+            editorSurface.Child = editorColumns;
+            editor.Children.Add(editorSurface);
             Grid.SetRow(editor, 2);
             root.Children.Add(editor);
 
             TextBlock warning = new TextBlock
             {
                 Text = "设备当前颜色不可读取；LED 映射和无线写入候选均未在目标键盘真机验证。",
-                Foreground = Brush("#8A4B12"),
+                Foreground = DriverTheme.Warning,
                 FontSize = 11,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 10)
@@ -292,7 +347,8 @@ namespace PulseDrive.App
                 Foreground = MutedBrush,
                 FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 16, 0)
             };
             footer.Children.Add(_status);
             StackPanel footerActions = new StackPanel
@@ -300,12 +356,10 @@ namespace PulseDrive.App
                 Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Right
             };
-            Button cancel = CreateButton("取消", WhiteBrush, AccentBrush);
-            cancel.BorderBrush = KeylineBrush;
-            cancel.BorderThickness = new Thickness(1);
+            Button cancel = CreateButton("取消");
             cancel.IsCancel = true;
             footerActions.Children.Add(cancel);
-            Button accept = CreateButton("应用颜色", AccentBrush, WhiteBrush);
+            Button accept = CreateButton("应用颜色");
             accept.Margin = new Thickness(8, 0, 0, 0);
             accept.IsDefault = true;
             accept.Click += delegate { AcceptColors(); };
@@ -347,10 +401,11 @@ namespace PulseDrive.App
             {
                 Width = key.Width,
                 Height = key.Height,
-                Padding = new Thickness(1),
-                BorderThickness = new Thickness(1),
+                MinHeight = 0,
+                Padding = new Thickness(2),
+                BorderThickness = new Thickness(0.5),
                 BorderBrush = KeylineBrush,
-                Background = ColorBrush(_colors[key.LedIndex]),
+                Background = KeyColorBrush(_colors[key.LedIndex]),
                 Foreground = ContrastBrush(_colors[key.LedIndex]),
                 ToolTip = String.Format(
                     CultureInfo.CurrentCulture,
@@ -361,7 +416,8 @@ namespace PulseDrive.App
                 Tag = key.KeyNumber,
                 Focusable = true,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
-                VerticalContentAlignment = VerticalAlignment.Center
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Template = F87ProKeyboardLayoutWindow.CreateAtkKeyTemplate()
             };
             AutomationProperties.SetName(
                 button,
@@ -371,37 +427,77 @@ namespace PulseDrive.App
                     key.KeyNumber,
                     key.Label,
                     key.LedIndex));
-            button.Content = new TextBlock
+            button.Content = new Viewbox
             {
-                Text = key.Label,
-                FontSize = key.Width < 34 ? 7 : 8,
-                FontWeight = FontWeights.SemiBold,
-                TextAlignment = TextAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
+                Width = key.Width - 5,
+                Height = key.Height - 5,
+                Stretch = Stretch.Uniform,
+                StretchDirection = StretchDirection.DownOnly,
+                IsHitTestVisible = false,
+                Child = new TextBlock
+                {
+                    Text = F87ProKeyboardLayoutWindow.KeyboardKeyCaption(key.Label),
+                    FontSize = 9,
+                    TextAlignment = TextAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false
+                }
             };
             return button;
         }
 
-        private static Button CreateButton(string text, Brush background, Brush foreground)
+        private static Button CreateButton(string text)
         {
             Button button = new Button
             {
                 Content = text,
-                Background = background,
-                Foreground = foreground,
-                BorderBrush = Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(12, 7, 12, 7),
-                MinHeight = 34,
+                Padding = new Thickness(12, 3, 12, 3),
+                MinHeight = 26,
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Cursor = Cursors.Hand
             };
             AutomationProperties.SetName(button, text);
             return button;
+        }
+
+        private static Button CreateWrappedButton(string text)
+        {
+            return CreateWrappedButton(text, Double.NaN);
+        }
+
+        private static Button CreateWrappedButton(string text, double width)
+        {
+            Button button = CreateButton(text);
+            button.Content = new TextBlock
+            {
+                Text = text,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            button.Padding = new Thickness(8, 5, 8, 5);
+            button.MinHeight = 32;
+            if (!Double.IsNaN(width))
+            {
+                button.Width = width;
+            }
+            return button;
+        }
+
+        private static TextBlock CreateSectionHeading(string text)
+        {
+            return new TextBlock
+            {
+                Text = text,
+                Foreground = TextBrush,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 4)
+            };
         }
 
         private void BeginSelectionDrag(MouseButtonEventArgs e)
@@ -723,7 +819,7 @@ namespace PulseDrive.App
             {
                 Button button = _keyButtons[key.KeyNumber];
                 F87RgbColor color = _colors[key.LedIndex];
-                button.Background = ColorBrush(color);
+                button.Background = KeyColorBrush(color);
                 button.Foreground = ContrastBrush(color);
                 button.ToolTip = String.Format(
                     CultureInfo.CurrentCulture,
@@ -744,8 +840,8 @@ namespace PulseDrive.App
                 bool selected = _selectedKeyNumbers.Contains(key.KeyNumber);
                 button.BorderBrush = selected ? AccentBrush : KeylineBrush;
                 button.BorderThickness = selected
-                    ? new Thickness(2)
-                    : new Thickness(1);
+                    ? new Thickness(1)
+                    : new Thickness(0.5);
             }
 
             List<F87ProKeyboardLayoutKey> selectedKeys = _layout.Keys
@@ -830,7 +926,7 @@ namespace PulseDrive.App
         private void SetStatus(string message, bool isError)
         {
             _status.Text = message;
-            _status.Foreground = isError ? Brush("#A13F35") : MutedBrush;
+            _status.Foreground = isError ? DriverTheme.Danger : MutedBrush;
         }
 
         private static string FormatColor(F87RgbColor color)
@@ -848,10 +944,15 @@ namespace PulseDrive.App
             return new SolidColorBrush(Color.FromRgb(color.Red, color.Green, color.Blue));
         }
 
+        private static Brush KeyColorBrush(F87RgbColor color)
+        {
+            return ColorBrush(color);
+        }
+
         private static Brush ContrastBrush(F87RgbColor color)
         {
             int luminance = 299 * color.Red + 587 * color.Green + 114 * color.Blue;
-            return luminance >= 128000 ? TextBrush : WhiteBrush;
+            return luminance >= 128000 ? Brushes.Black : Brushes.White;
         }
 
         private static Brush Brush(string value)

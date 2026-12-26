@@ -85,20 +85,28 @@ if errorlevel 1 (
 
 :tests_ready
 
-call :needs_build "%OUT%\PulseDrive.exe" "app\PulseDrive.App" "%OUT%\PulseDrive.Core.dll" "%OUT%\PulseDrive.Windows.dll" "build.cmd"
+call :needs_build "%OUT%\PulseDrive.exe" "app\PulseDrive.App" "%OUT%\PulseDrive.Core.dll" "%OUT%\PulseDrive.Windows.dll" "build.cmd" "app\PulseDrive.App\Assets\Resources.rsp"
 if errorlevel 2 (
   popd
   exit /b 2
 )
 if errorlevel 1 goto app_ready
 
-"%CSC%" /nologo /optimize+ /warnaserror+ /target:winexe /out:"%OUT%\PulseDrive.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Runtime.Serialization.dll /reference:"%WPF%\PresentationFramework.dll" /reference:"%WPF%\PresentationCore.dll" /reference:"%WPF%\WindowsBase.dll" /reference:"%FRAMEWORK%\System.Xaml.dll" /reference:"%OUT%\PulseDrive.Core.dll" /reference:"%OUT%\PulseDrive.Windows.dll" ^
+"%CSC%" /nologo /optimize+ /warnaserror+ /target:winexe /out:"%OUT%\PulseDrive.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Xml.dll /reference:System.Runtime.Serialization.dll /reference:"%WPF%\PresentationFramework.dll" /reference:"%WPF%\PresentationCore.dll" /reference:"%WPF%\WindowsBase.dll" /reference:"%FRAMEWORK%\System.Xaml.dll" /reference:"%OUT%\PulseDrive.Core.dll" /reference:"%OUT%\PulseDrive.Windows.dll" ^
+app\PulseDrive.App\ApplicationSettingsWindow.cs ^
+app\PulseDrive.App\DpiColorPicker.cs ^
+app\PulseDrive.App\DeviceHome.cs ^
+app\PulseDrive.App\MouseCallout.cs ^
+app\PulseDrive.App\KeyboardLightingPreview.cs ^
+app\PulseDrive.App\HubReveal.cs ^
+app\PulseDrive.App\KeyboardGlass.cs ^
 app\PulseDrive.App\AtkMouseRecoveryWindow.cs ^
-app\PulseDrive.App\AtkProfileWindow.cs ^
+app\PulseDrive.App\AtkProfileWindow.cs app\PulseDrive.App\DriverDialog.cs ^
 app\PulseDrive.App\F87WiredSettingsWindow.cs ^
 app\PulseDrive.App\F87MusicWindow.cs ^
 app\PulseDrive.App\F87BoardProfilesWindow.cs ^
-app\PulseDrive.App\AtkMouseMacroWindow.cs app\PulseDrive.App\AtkMouseDpiWindow.cs app\PulseDrive.App\AtkOfficialFeatureCatalogWindow.cs app\PulseDrive.App\AtkCommandEvidenceCatalogWindow.cs app\PulseDrive.App\PulseDriveDiagnosticsWindow.cs app\PulseDrive.App\Program.cs app\PulseDrive.App\DesktopShellController.cs app\PulseDrive.App\F87ProKeyboardLayoutWindow.cs app\PulseDrive.App\F87ProAssignmentDraftWindow.cs app\PulseDrive.App\F87ProWiredSnapshotWindow.cs app\PulseDrive.App\F87ProLightingCatalogWindow.cs app\PulseDrive.App\F87ProMusicCatalogWindow.cs app\PulseDrive.App\F87ProOfficialFeatureCatalogWindow.cs app\PulseDrive.App\F87ProAssignmentCatalogWindow.cs app\PulseDrive.App\F87ProPerKeyLightingWindow.cs app\PulseDrive.App\GlobalKeyboardRecorder.cs app\PulseDrive.App\F87ProMacroLibraryWindow.cs app\PulseDrive.App\F87ProMacroWindow.cs app\PulseDrive.App\MainWindow.cs
+app\PulseDrive.App\AtkMouseMacroWindow.cs app\PulseDrive.App\AtkMouseDpiWindow.cs app\PulseDrive.App\AtkOfficialFeatureCatalogWindow.cs app\PulseDrive.App\AtkCommandEvidenceCatalogWindow.cs app\PulseDrive.App\PulseDriveDiagnosticsWindow.cs app\PulseDrive.App\Program.cs app\PulseDrive.App\DesktopShellController.cs app\PulseDrive.App\F87ProKeyboardLayoutWindow.cs app\PulseDrive.App\F87ProAssignmentDraftWindow.cs app\PulseDrive.App\F87ProWiredSnapshotWindow.cs app\PulseDrive.App\F87ProLightingCatalogWindow.cs app\PulseDrive.App\F87ProMusicCatalogWindow.cs app\PulseDrive.App\F87ProOfficialFeatureCatalogWindow.cs app\PulseDrive.App\F87ProAssignmentCatalogWindow.cs app\PulseDrive.App\F87ProPerKeyLightingWindow.cs app\PulseDrive.App\GlobalKeyboardRecorder.cs app\PulseDrive.App\F87ProMacroLibraryWindow.cs app\PulseDrive.App\F87ProMacroWindow.cs app\PulseDrive.App\MainWindow.cs app\PulseDrive.App\DriverTheme.cs ^
+@app\PulseDrive.App\Assets\Resources.rsp
 if errorlevel 1 (
   popd
   exit /b 1
@@ -112,6 +120,6 @@ popd
 exit /b %TEST_RESULT%
 
 :needs_build
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%REBUILD_SCRIPT%" -Output "%~1" -InputPath1 "%~2" -InputPath2 "%~3" -InputPath3 "%~4" -InputPath4 "%~5"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%REBUILD_SCRIPT%" -Output "%~1" -InputPath1 "%~2" -InputPath2 "%~3" -InputPath3 "%~4" -InputPath4 "%~5" -InputPath5 "%~6"
 exit /b %errorlevel%
 

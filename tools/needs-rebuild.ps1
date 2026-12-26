@@ -5,10 +5,11 @@ param(
     [string]$InputPath1,
     [string]$InputPath2,
     [string]$InputPath3,
-    [string]$InputPath4
+    [string]$InputPath4,
+    [string]$InputPath5
 )
 
-$InputPath = @($InputPath1, $InputPath2, $InputPath3, $InputPath4)
+$InputPath = @($InputPath1, $InputPath2, $InputPath3, $InputPath4, $InputPath5)
 $outputItem = Get-Item -LiteralPath $Output -ErrorAction SilentlyContinue
 if ($null -eq $outputItem) {
     exit 0
@@ -26,7 +27,8 @@ $inputs = @(
         }
 
         if ($item.PSIsContainer) {
-            Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Filter '*.cs'
+            Get-ChildItem -LiteralPath $item.FullName -Recurse -File |
+                Where-Object { $_.Extension -in @('.cs', '.rsp', '.png', '.svg') }
         }
         else {
             $item

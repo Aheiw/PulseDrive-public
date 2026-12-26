@@ -2,6 +2,11 @@
 
 为 ATK 蜻蜓 R1 SE 长续航版鼠标与狼蛛 AULA F87 Pro 键盘重写的 Windows 控制软件。
 
+**GUI V2 预览分支**：F87 Pro 支持 87 键本地灯效预览，鼠标支持点选六个按键标记，
+DPI 页面按档位显示彩色滑轨和独立的 X/Y 值。本地灯效是界面模拟，不代表实机灯效。
+正常启动应用会扫描设备。仅检查界面时，构建后可使用 Windows PowerShell 的
+`-STA` 模式运行 `tools/verify-offline-windows.ps1` 和 `tools/verify-offline-motion.ps1`。
+
 2026-12-20 集成版本：旧的部分配置写入 API 保持关闭；新的完整配置事务通过
 F58F 有线接口、双向 Report 08、型号身份及完整备份门控开放。
 主界面提供板载编辑器和“备份与恢复”，覆盖七个完整宏槽及持久中断恢复。
@@ -33,7 +38,7 @@ ATK 主界面的 DPI 编辑入口进入完整板载编辑器，可编辑1至8档
 
 当前集成目录的本机 Release 构建已通过；本轮最终断言数量见
 [交接记录](HANDOFF.md)。结果覆盖核心回归、ATK专项及F87有线键盘专项。
-构建清单校验覆盖 142 个 C# 文件。全部结果仍是离线/fake-transport 验证，
+预览分支的构建清单覆盖 151 个 C# 文件和 71 个嵌入资源。全部结果仍是离线/fake-transport 验证，
 不等同目标键盘或鼠标真机验收。
 
 需要 Windows 和 .NET Framework 4.8 运行时。工程不依赖 NuGet 包或 SDK；构建脚本直接调用系统 Framework C# 编译器。

@@ -13,15 +13,17 @@ using PulseDrive.Core.Devices.Atk;
 using PulseDrive.Core.Protocols.Atk;
 using PulseDrive.Core.Transport;
 
+using MessageBox = PulseDrive.App.DriverDialog;
+
 namespace PulseDrive.App
 {
     internal sealed class AtkMouseMacroWindow : Window
     {
-        private static readonly Brush TextBrush = Brush("#1E2924");
-        private static readonly Brush MutedBrush = Brush("#66736C");
-        private static readonly Brush PanelBorderBrush = Brush("#DCE4DF");
-        private static readonly Brush WarningBrush = Brush("#9A5C13");
-        private static readonly Brush WhiteBrush = Brushes.White;
+        private static readonly Brush TextBrush = DriverTheme.Text;
+        private static readonly Brush MutedBrush = DriverTheme.Muted;
+        private static readonly Brush PanelBorderBrush = DriverTheme.Line;
+        private static readonly Brush WarningBrush = DriverTheme.Warning;
+        private static readonly Brush WhiteBrush = DriverTheme.Surface;
 
         private readonly IList<DragonflyR1SeMouseMacro> _macros;
         private readonly HidEndpoint _endpoint;
@@ -68,9 +70,7 @@ namespace PulseDrive.App
             MinWidth = 900;
             MinHeight = 420;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Background = Brush("#F3F6F4");
-            Foreground = TextBrush;
-            FontFamily = new FontFamily("Segoe UI");
+            DriverTheme.Apply(this);
 
             Grid root = new Grid { Margin = new Thickness(20) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -110,8 +110,8 @@ namespace PulseDrive.App
                 Content = "导出只读快照",
                 Padding = new Thickness(14, 7, 14, 7),
                 Margin = new Thickness(12, 2, 0, 0),
-                Background = Brush("#E1F1E9"),
-                Foreground = Brush("#16845B"),
+                Background = DriverTheme.AccentSoft,
+                Foreground = DriverTheme.Accent,
                 BorderBrush = PanelBorderBrush,
                 BorderThickness = new Thickness(1),
                 ToolTip = "导出七个宏槽的原始只读证据；不支持导入或写回"
@@ -134,11 +134,13 @@ namespace PulseDrive.App
             root.Children.Add(evidence);
 
             Grid content = new Grid();
-            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
-            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40, GridUnitType.Star) });
             content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(60, GridUnitType.Star) });
 
             _slots = CreateListView("宏槽列表");
+            AutomationProperties.SetAutomationId(_slots, "AtkSnapshotMacroSlots");
+            _slots.ItemContainerStyle = CreateSlotItemStyle();
             _slots.SelectionChanged += delegate { ShowSelectedMacro(); };
             Grid.SetColumn(_slots, 0);
             content.Children.Add(_slots);
@@ -149,7 +151,7 @@ namespace PulseDrive.App
                 Background = PanelBorderBrush,
                 Margin = new Thickness(10, 0, 10, 0)
             };
-            Grid.SetColumn(divider, 2);
+            Grid.SetColumn(divider, 1);
             content.Children.Add(divider);
 
             Grid actionPanel = new Grid();
@@ -165,6 +167,7 @@ namespace PulseDrive.App
                 Margin = new Thickness(0, 0, 0, 8),
                 TextWrapping = TextWrapping.Wrap
             };
+            AutomationProperties.SetAutomationId(_selectionSummary, "AtkSnapshotMacroSummary");
             actionPanel.Children.Add(_selectionSummary);
             TextBlock actionHeader = new TextBlock
             {
@@ -176,9 +179,10 @@ namespace PulseDrive.App
             Grid.SetRow(actionHeader, 1);
             actionPanel.Children.Add(actionHeader);
             _actions = CreateActionListView();
+            AutomationProperties.SetAutomationId(_actions, "AtkSnapshotMacroActions");
             Grid.SetRow(_actions, 2);
             actionPanel.Children.Add(_actions);
-            Grid.SetColumn(actionPanel, 1);
+            Grid.SetColumn(actionPanel, 2);
             content.Children.Add(actionPanel);
 
             Grid.SetRow(content, 2);
@@ -281,9 +285,45 @@ namespace PulseDrive.App
             return list;
         }
 
+        private static Style CreateSlotItemStyle()
+        {
+            Style style = new Style(typeof(ListViewItem));
+            style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, TextBrush));
+            style.Setters.Add(new Setter(Control.FocusVisualStyleProperty, null));
+            style.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0, 0, 0, 8)));
+            style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+            ControlTemplate template = new ControlTemplate(typeof(ListViewItem));
+            FrameworkElementFactory border = new FrameworkElementFactory(typeof(Border));
+            border.Name = "SlotRow";
+            border.SetValue(Border.BackgroundProperty, DriverTheme.Fill);
+            border.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
+            border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+            border.SetValue(Border.PaddingProperty, new Thickness(16, 8, 16, 8));
+            FrameworkElementFactory content = new FrameworkElementFactory(typeof(ContentPresenter));
+            content.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
+            content.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            border.AppendChild(content);
+            template.VisualTree = border;
+            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, DriverTheme.AccentSoft, "SlotRow"));
+            template.Triggers.Add(hover);
+            Trigger selected = new Trigger { Property = ListViewItem.IsSelectedProperty, Value = true };
+            selected.Setters.Add(new Setter(Border.BackgroundProperty, DriverTheme.AccentSoft, "SlotRow"));
+            selected.Setters.Add(new Setter(Border.BorderBrushProperty, DriverTheme.Accent, "SlotRow"));
+            template.Triggers.Add(selected);
+            Trigger focus = new Trigger { Property = UIElement.IsKeyboardFocusWithinProperty, Value = true };
+            focus.Setters.Add(new Setter(Border.BorderBrushProperty, DriverTheme.FocusBorder, "SlotRow"));
+            template.Triggers.Add(focus);
+            style.Setters.Add(new Setter(Control.TemplateProperty, template));
+            return style;
+        }
+
         private static ListView CreateActionListView()
         {
             ListView list = CreateListView("宏槽原始动作字段");
+            list.ItemContainerStyle = CreateActionItemStyle();
             ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Auto);
             GridView columns = new GridView();
             columns.Columns.Add(CreateActionColumn("序号", "Sequence", 48));
@@ -296,6 +336,44 @@ namespace PulseDrive.App
             columns.Columns.Add(CreateActionColumn("原始 5 字节", "RawBytes", 172));
             list.View = columns;
             return list;
+        }
+
+        private static Style CreateActionItemStyle()
+        {
+            Style style = new Style(typeof(ListViewItem));
+            style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, TextBrush));
+            style.Setters.Add(new Setter(Control.FocusVisualStyleProperty, null));
+            style.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0, 0, 0, 8)));
+            ControlTemplate template = new ControlTemplate(typeof(ListViewItem));
+            FrameworkElementFactory border = new FrameworkElementFactory(typeof(Border));
+            border.Name = "ActionRow";
+            border.SetValue(Border.BackgroundProperty, DriverTheme.Fill);
+            border.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
+            border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+            border.SetValue(Border.PaddingProperty, new Thickness(8, 8, 8, 8));
+            FrameworkElementFactory content = new FrameworkElementFactory(typeof(GridViewRowPresenter));
+            content.SetValue(GridViewRowPresenter.ContentProperty,
+                new TemplateBindingExtension(ContentControl.ContentProperty));
+            content.SetBinding(GridViewRowPresenter.ColumnsProperty, new Binding("View.Columns")
+            {
+                RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(ListView), 1)
+            });
+            border.AppendChild(content);
+            template.VisualTree = border;
+            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, DriverTheme.AccentSoft, "ActionRow"));
+            template.Triggers.Add(hover);
+            Trigger selected = new Trigger { Property = ListViewItem.IsSelectedProperty, Value = true };
+            selected.Setters.Add(new Setter(Border.BackgroundProperty, DriverTheme.AccentSoft, "ActionRow"));
+            selected.Setters.Add(new Setter(Border.BorderBrushProperty, DriverTheme.Accent, "ActionRow"));
+            template.Triggers.Add(selected);
+            Trigger focus = new Trigger { Property = UIElement.IsKeyboardFocusWithinProperty, Value = true };
+            focus.Setters.Add(new Setter(Border.BorderBrushProperty, DriverTheme.FocusBorder, "ActionRow"));
+            template.Triggers.Add(focus);
+            style.Setters.Add(new Setter(Control.TemplateProperty, template));
+            return style;
         }
 
         private static GridViewColumn CreateActionColumn(

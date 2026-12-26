@@ -12,18 +12,17 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using PulseDrive.Core.Profiles;
 
+using MessageBox = PulseDrive.App.DriverDialog;
+
 namespace PulseDrive.App
 {
     internal sealed class F87ProMacroWindow : Window
     {
         private const int MaximumPreviewRows = 500;
 
-        private static readonly Brush TextBrush = Brush("#1E2924");
-        private static readonly Brush MutedBrush = Brush("#66736C");
-        private static readonly Brush MacroBorderBrush = Brush("#DCE4DF");
-        private static readonly Brush AccentBrush = Brush("#16845B");
-        private static readonly Brush AccentSoftBrush = Brush("#E1F1E9");
-        private static readonly Brush WhiteBrush = Brushes.White;
+        private static readonly Brush TextBrush = AulaF87Theme.Text;
+        private static readonly Brush MutedBrush = AulaF87Theme.Muted;
+        private static readonly Brush MacroBorderBrush = AulaF87Theme.Line;
 
         private readonly TextBox _name;
         private readonly TextBox _duration;
@@ -35,9 +34,12 @@ namespace PulseDrive.App
         private readonly ComboBox _key;
         private readonly TextBox _eventValue;
         private readonly ListView _eventsView;
+        private readonly TextBlock _eventsEmptyState;
         private readonly ListView _previewView;
         private readonly TextBlock _status;
         private readonly Button _recordButton;
+        private readonly TextBlock _recordIcon;
+        private readonly TextBlock _recordLabel;
         private readonly Button _eventButton;
         private readonly Button _openButton;
         private readonly DispatcherTimer _recordingTimer;
@@ -46,6 +48,8 @@ namespace PulseDrive.App
         private GlobalKeyboardRecorder _keyboardRecorder;
         private Stopwatch _recordingWatch;
         private F87MacroLibrary _library;
+        private Window _interactionOwner;
+        private Action _embeddedCloseRequested;
         private string _currentPath;
         private string _savedName;
         private int _selectedEventIndex = -1;
@@ -55,17 +59,17 @@ namespace PulseDrive.App
 
         public F87ProMacroWindow()
         {
+            _interactionOwner = this;
             Title = "F87 Pro 宏编辑";
-            Width = 800;
-            Height = 640;
-            MinWidth = 700;
+            Width = 980;
+            Height = Math.Min(720, SystemParameters.WorkArea.Height - 36);
+            MinWidth = 760;
             MinHeight = 540;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Background = Brush("#F3F6F4");
-            Foreground = TextBrush;
-            FontFamily = new FontFamily("Segoe UI");
+            AulaF87Theme.Apply(this);
 
-            Grid root = new Grid { Margin = new Thickness(22) };
+            Grid root = new Grid { Margin = new Thickness(16) };
+            AutomationProperties.SetAutomationId(root, "F87MacroEditor");
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -73,72 +77,148 @@ namespace PulseDrive.App
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Content = root;
 
-            StackPanel heading = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
-            heading.Children.Add(new TextBlock
+            Border headingSurface = new Border
             {
-                Text = "宏编辑",
-                FontSize = 20,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = TextBrush
-            });
-            heading.Children.Add(new TextBlock
-            {
-                Text = "本机编辑与录制 · 不写入键盘",
-                FontSize = 12,
-                Foreground = MutedBrush,
-                Margin = new Thickness(0, 4, 0, 0)
-            });
-            Grid.SetRow(heading, 0);
-            root.Children.Add(heading);
-
-            Grid definition = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-            definition.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            definition.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            definition.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            definition.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
-            definition.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
+                Background = Brushes.Transparent,
+                BorderBrush = MacroBorderBrush,
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                CornerRadius = new CornerRadius(0),
+                Padding = new Thickness(0, 0, 0, 10),
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            Grid headingBar = new Grid();
+            AutomationProperties.SetAutomationId(headingBar, "F87MacroHeader");
+            headingBar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            headingBar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            headingBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headingBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid headingIdentity = new Grid();
+            headingIdentity.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            headingIdentity.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Button closeEditor = DriverTheme.IconButton("\uE8BB", "关闭宏编辑");
+            closeEditor.Margin = new Thickness(0, 0, 8, 0);
+            AutomationProperties.SetAutomationId(closeEditor, "F87MacroCloseEditor");
+            closeEditor.Click += delegate { RequestClose(); };
+            headingIdentity.Children.Add(closeEditor);
             _name = new TextBox
             {
                 Text = "新建宏",
                 Height = 34,
+                MinHeight = 0,
+                Width = 240,
+                MaxWidth = 240,
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                Padding = new Thickness(8, 0, 8, 0),
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 10, 0),
+                HorizontalAlignment = HorizontalAlignment.Left,
                 MaxLength = F87Macro.MaximumNameLength,
                 ToolTip = "宏名称"
             };
             AutomationProperties.SetName(_name, "宏名称");
-            definition.Children.Add(_name);
+            AutomationProperties.SetAutomationId(_name, "F87MacroName");
+            Grid.SetColumn(_name, 1);
+            headingIdentity.Children.Add(_name);
+            headingBar.Children.Add(headingIdentity);
+            StackPanel headerCommands = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(16, 0, 0, 0)
+            };
+            AutomationProperties.SetAutomationId(headerCommands, "F87MacroHeaderCommands");
+            _openButton = DriverTheme.IconButton("\uE8E5", "打开本机宏");
+            _openButton.Margin = new Thickness(0, 0, 8, 0);
+            AutomationProperties.SetAutomationId(_openButton, "F87MacroOpen");
+            _openButton.Click += delegate { OpenMacro(); };
+            headerCommands.Children.Add(_openButton);
+            Grid.SetColumn(headerCommands, 1);
+            headingBar.Children.Add(headerCommands);
+            root.SizeChanged += delegate
+            {
+                bool compact = root.ActualWidth < 590;
+                Grid.SetColumnSpan(headingIdentity, compact ? 2 : 1);
+                Grid.SetRow(headerCommands, compact ? 1 : 0);
+                Grid.SetColumn(headerCommands, compact ? 0 : 1);
+                Grid.SetColumnSpan(headerCommands, compact ? 2 : 1);
+                headerCommands.HorizontalAlignment = compact
+                    ? HorizontalAlignment.Left
+                    : HorizontalAlignment.Right;
+                headerCommands.Margin = compact
+                    ? new Thickness(44, 8, 0, 0)
+                    : new Thickness(16, 0, 0, 0);
+            };
+            headingSurface.Child = headingBar;
+            root.Children.Add(headingSurface);
+
+            WrapPanel definition = new WrapPanel
+            {
+                Background = Brushes.Transparent,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            AutomationProperties.SetAutomationId(definition, "F87MacroDefinition");
+            StackPanel durationGroup = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 2, 16, 2)
+            };
+            durationGroup.Children.Add(new TextBlock
+            {
+                Text = "总时长",
+                Foreground = MutedBrush,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            });
             _duration = CreateTextBox("1000");
+            _duration.Width = 84;
+            _duration.Margin = new Thickness(0, 0, 6, 0);
             _duration.ToolTip = "一轮宏的总时长，单位毫秒";
             AutomationProperties.SetName(_duration, "一轮宏的总时长，毫秒");
-            Grid.SetColumn(_duration, 1);
-            definition.Children.Add(_duration);
+            AutomationProperties.SetAutomationId(_duration, "F87MacroDuration");
+            durationGroup.Children.Add(_duration);
+            durationGroup.Children.Add(new TextBlock
+            {
+                Text = "ms",
+                Foreground = MutedBrush,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            definition.Children.Add(durationGroup);
 
-            Grid loopSettings = new Grid { Margin = new Thickness(10, 0, 0, 0) };
+            Grid loopSettings = new Grid
+            {
+                Width = 278,
+                Margin = new Thickness(0, 2, 16, 2)
+            };
             loopSettings.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            loopSettings.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(74) });
-            _loopMode = new ComboBox { Height = 34, VerticalContentAlignment = VerticalAlignment.Center };
+            loopSettings.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
+            _loopMode = new ComboBox { VerticalContentAlignment = VerticalAlignment.Center };
             AddLoopOption("单次", F87MacroLoopMode.Once);
             AddLoopOption("固定轮数", F87MacroLoopMode.FixedCount);
-            AddLoopOption("直到触发键松开", F87MacroLoopMode.UntilTriggerKeyReleased);
-            AddLoopOption("直到任意键按下", F87MacroLoopMode.UntilAnyKeyPressed);
+            AddLoopOption("循环直到按键松开", F87MacroLoopMode.UntilTriggerKeyReleased);
+            AddLoopOption("循环直到任意按键按下", F87MacroLoopMode.UntilAnyKeyPressed);
             _loopMode.SelectedIndex = 0;
             _loopMode.SelectionChanged += delegate { UpdateLoopControls(); };
             AutomationProperties.SetName(_loopMode, "宏循环模式");
+            AutomationProperties.SetAutomationId(_loopMode, "F87MacroLoopMode");
             loopSettings.Children.Add(_loopMode);
             _executionCount = CreateTextBox("1");
-            _executionCount.Width = 74;
+            _executionCount.Width = 56;
+            _executionCount.Margin = new Thickness(8, 0, 0, 0);
             _executionCount.ToolTip = "固定循环轮数";
             AutomationProperties.SetName(_executionCount, "固定循环轮数");
+            AutomationProperties.SetAutomationId(_executionCount, "F87MacroExecutionCount");
             Grid.SetColumn(_executionCount, 1);
             loopSettings.Children.Add(_executionCount);
-            Grid.SetColumn(loopSettings, 2);
             definition.Children.Add(loopSettings);
 
             StackPanel triggerRow = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Margin = new Thickness(0, 6, 0, 0),
+                Margin = new Thickness(0, 2, 0, 2),
                 VerticalAlignment = VerticalAlignment.Center
             };
             triggerRow.Children.Add(new TextBlock
@@ -151,7 +231,6 @@ namespace PulseDrive.App
             });
             _triggerKey = new ComboBox
             {
-                Height = 34,
                 Width = 160,
                 ToolTip = "仅用于本地循环预览，不代表键盘上的宏绑定"
             };
@@ -161,27 +240,46 @@ namespace PulseDrive.App
             }
             _triggerKey.SelectedItem = "Space";
             AutomationProperties.SetName(_triggerKey, "本地宏循环触发键");
+            AutomationProperties.SetAutomationId(_triggerKey, "F87MacroTriggerKey");
             triggerRow.Children.Add(_triggerKey);
-            Grid.SetRow(triggerRow, 1);
             definition.Children.Add(triggerRow);
-            Grid.SetRow(definition, 1);
-            root.Children.Add(definition);
+            Border definitionSurface = new Border
+            {
+                Background = Brushes.Transparent,
+                BorderBrush = MacroBorderBrush,
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                CornerRadius = new CornerRadius(0),
+                Padding = new Thickness(0, 0, 0, 12),
+                Margin = new Thickness(0, 0, 0, 12),
+                Child = definition
+            };
+            Grid.SetRow(definitionSurface, 1);
+            root.Children.Add(definitionSurface);
 
             WrapPanel eventEditor = new WrapPanel
             {
-                Margin = new Thickness(0, 0, 0, 10),
+                Margin = new Thickness(0),
                 VerticalAlignment = VerticalAlignment.Center
             };
+            AutomationProperties.SetAutomationId(eventEditor, "F87MacroEventTools");
             _eventTime = CreateTextBox("0");
-            _eventTime.Width = 84;
-            _eventTime.Margin = new Thickness(0, 0, 6, 0);
+            _eventTime.Width = 76;
+            _eventTime.Margin = new Thickness(0, 2, 4, 2);
             AutomationProperties.SetName(_eventTime, "事件时间，毫秒");
+            AutomationProperties.SetAutomationId(_eventTime, "F87MacroEventTime");
             eventEditor.Children.Add(_eventTime);
+            eventEditor.Children.Add(new TextBlock
+            {
+                Text = "ms",
+                Foreground = MutedBrush,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 12, 0)
+            });
             _key = new ComboBox
             {
-                Height = 34,
-                Width = 128,
-                Margin = new Thickness(0, 0, 6, 0)
+                Width = 112,
+                Margin = new Thickness(0, 2, 6, 2)
             };
             foreach (string key in F87MacroKeyCatalog.All)
             {
@@ -190,20 +288,21 @@ namespace PulseDrive.App
             foreach (string key in F87MacroEvent.MouseButtons) _key.Items.Add(key);
             _key.SelectedItem = "A";
             AutomationProperties.SetName(_key, "事件按键");
+            AutomationProperties.SetAutomationId(_key, "F87MacroEventKey");
             eventEditor.Children.Add(_key);
             _eventValue = CreateTextBox("10");
             _eventValue.Width = 84;
-            _eventValue.Margin = new Thickness(0, 0, 6, 0);
+            _eventValue.Margin = new Thickness(0, 2, 6, 2);
             _eventValue.Visibility = Visibility.Collapsed;
             _eventValue.ToolTip =
                 "本机私有草稿数值；移动单位未确认，不代表像素或设备计数。";
             AutomationProperties.SetName(_eventValue, "本机动作数值");
+            AutomationProperties.SetAutomationId(_eventValue, "F87MacroEventValue");
             eventEditor.Children.Add(_eventValue);
             _action = new ComboBox
             {
-                Height = 34,
                 Width = 104,
-                Margin = new Thickness(0, 0, 8, 0)
+                Margin = new Thickness(0, 2, 8, 2)
             };
             _action.Items.Add(new ComboBoxItem
             {
@@ -238,36 +337,56 @@ namespace PulseDrive.App
                 MarkDirty();
             };
             AutomationProperties.SetName(_action, "本机草稿事件动作");
+            AutomationProperties.SetAutomationId(_action, "F87MacroEventAction");
             eventEditor.Children.Add(_action);
             _eventTime.KeyDown += OnEventEditorKeyDown;
             _eventValue.KeyDown += OnEventEditorKeyDown;
             _action.KeyDown += OnEventEditorKeyDown;
             _key.KeyDown += OnEventEditorKeyDown;
 
-            _eventButton = CreateButton("添加事件", AccentBrush, WhiteBrush);
+            _eventButton = DriverTheme.IconButton("\uE710", "添加事件");
+            _eventButton.Margin = new Thickness(0, 2, 4, 2);
             _eventButton.Click += delegate { SaveEvent(); };
             AutomationProperties.SetName(_eventButton, "添加或更新本机宏事件");
+            AutomationProperties.SetAutomationId(_eventButton, "F87MacroSaveEvent");
             eventEditor.Children.Add(_eventButton);
-            Button newEvent = CreateButton("新增", WhiteBrush, AccentBrush);
-            newEvent.Margin = new Thickness(6, 0, 0, 0);
-            newEvent.BorderBrush = MacroBorderBrush;
-            newEvent.BorderThickness = new Thickness(1);
+            Button newEvent = DriverTheme.IconButton("\uE8A5", "新增事件");
+            newEvent.Margin = new Thickness(0, 2, 4, 2);
             newEvent.ToolTip = "取消当前选择，开始编辑一条新事件";
+            AutomationProperties.SetAutomationId(newEvent, "F87MacroNewEvent");
             newEvent.Click += delegate { ResetEventEditor(); };
             eventEditor.Children.Add(newEvent);
-            Button removeEvent = CreateButton("删除选中", WhiteBrush, AccentBrush);
-            removeEvent.Margin = new Thickness(6, 0, 0, 0);
-            removeEvent.BorderBrush = MacroBorderBrush;
-            removeEvent.BorderThickness = new Thickness(1);
+            Button removeEvent = DriverTheme.IconButton("\uE74D", "删除选中事件");
+            removeEvent.Margin = new Thickness(0, 2, 4, 2);
+            AutomationProperties.SetAutomationId(removeEvent, "F87MacroDeleteSelected");
             removeEvent.Click += delegate { RemoveSelectedEvent(); };
             eventEditor.Children.Add(removeEvent);
-            Button preview = CreateButton("预览", AccentSoftBrush, AccentBrush);
-            preview.Margin = new Thickness(6, 0, 0, 0);
+            Button preview = DriverTheme.IconButton("\uE8A7", "刷新宏预览");
+            preview.Margin = new Thickness(0, 2, 0, 2);
+            AutomationProperties.SetAutomationId(preview, "F87MacroPreview");
             preview.Click += delegate { RefreshPreview(); };
             eventEditor.Children.Add(preview);
-            _recordButton = CreateButton("开始录制", AccentBrush, WhiteBrush);
-            _recordButton.Margin = new Thickness(6, 0, 0, 0);
-            _recordButton.ToolTip = "录制键盘、鼠标按键和滚轮；停止后替换当前事件列表";
+            _recordButton = CreateButton("开始录制");
+            _recordButton.Margin = new Thickness(0, 0, 8, 0);
+            _recordButton.MinWidth = 108;
+            _recordIcon = (TextBlock)DriverTheme.Icon("\uE7C8", 10);
+            _recordIcon.Width = 10;
+            _recordIcon.Height = 14;
+            _recordIcon.Margin = new Thickness(0, 0, 6, 0);
+            _recordIcon.IsHitTestVisible = false;
+            _recordLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+            StackPanel recordContent = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            recordContent.Children.Add(_recordIcon);
+            recordContent.Children.Add(_recordLabel);
+            _recordButton.Content = recordContent;
+            _recordButton.MouseEnter += delegate { UpdateRecordingButton(_recordingBuffer != null); };
+            _recordButton.MouseLeave += delegate { UpdateRecordingButton(_recordingBuffer != null); };
+            UpdateRecordingButton(false);
             _recordButton.Click += delegate
             {
                 if (_recordingBuffer == null)
@@ -280,17 +399,55 @@ namespace PulseDrive.App
                 }
             };
             AutomationProperties.SetName(_recordButton, "开始或停止本机宏录制");
-            eventEditor.Children.Add(_recordButton);
-            Grid.SetRow(eventEditor, 2);
-            root.Children.Add(eventEditor);
+            AutomationProperties.SetAutomationId(_recordButton, "F87MacroRecord");
+            headerCommands.Children.Add(_recordButton);
+            Button save = DriverTheme.IconButton("\uE74E", "保存到本机");
+            save.Background = DriverTheme.PrimaryButtonSurface;
+            save.Foreground = DriverTheme.OnAccent;
+            save.BorderBrush = DriverTheme.PrimaryButtonSurface;
+            DriverTheme.MarkPrimary(save);
+            AutomationProperties.SetAutomationId(save, "F87MacroSave");
+            save.Click += delegate { SaveMacro(); };
+            headerCommands.Children.Add(save);
+            Border eventSurface = new Border
+            {
+                Background = Brushes.Transparent,
+                BorderBrush = MacroBorderBrush,
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                CornerRadius = new CornerRadius(0),
+                Padding = new Thickness(0, 0, 0, 12),
+                Margin = new Thickness(0, 0, 0, 12),
+                Child = eventEditor
+            };
+            Grid.SetRow(eventSurface, 2);
+            root.Children.Add(eventSurface);
 
             TabControl tabs = new TabControl
             {
-                Background = WhiteBrush,
+                Background = Brushes.Transparent,
                 BorderBrush = MacroBorderBrush,
-                Margin = new Thickness(0, 0, 0, 12)
+                BorderThickness = new Thickness(0),
+                Margin = new Thickness(0)
             };
             _eventsView = CreateListView();
+            AutomationProperties.SetAutomationId(_eventsView, "F87MacroEventList");
+            _eventsView.ItemContainerStyle = CreateEventItemStyle();
+            ScrollViewer.SetHorizontalScrollBarVisibility(_eventsView, ScrollBarVisibility.Disabled);
+            Grid eventsSurface = new Grid();
+            eventsSurface.Children.Add(_eventsView);
+            _eventsEmptyState = new TextBlock
+            {
+                Text = "暂无事件",
+                Foreground = MutedBrush,
+                FontSize = 13,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            AutomationProperties.SetAutomationId(
+                _eventsEmptyState,
+                "F87MacroEmptyEvents");
+            eventsSurface.Children.Add(_eventsEmptyState);
             _eventsView.SelectionChanged += delegate { LoadSelectedEvent(); };
             _eventsView.MouseDoubleClick += delegate
             {
@@ -302,14 +459,24 @@ namespace PulseDrive.App
                 }
             };
             _previewView = CreateListView();
-            tabs.Items.Add(new TabItem { Header = "事件", Content = _eventsView });
+            AutomationProperties.SetAutomationId(_previewView, "F87MacroPreviewList");
+            tabs.Items.Add(new TabItem { Header = "事件", Content = eventsSurface });
             tabs.Items.Add(new TabItem { Header = "预览", Content = _previewView });
-            Grid.SetRow(tabs, 3);
-            root.Children.Add(tabs);
+            Border tabSurface = new Border
+            {
+                Background = Brushes.Transparent,
+                BorderBrush = MacroBorderBrush,
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(0),
+                Padding = new Thickness(0),
+                Margin = new Thickness(0, 0, 0, 12),
+                Child = tabs
+            };
+            Grid.SetRow(tabSurface, 3);
+            root.Children.Add(tabSurface);
 
             Grid footer = new Grid();
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             _status = new TextBlock
             {
                 Text = "尚未保存",
@@ -318,25 +485,20 @@ namespace PulseDrive.App
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
+            AutomationProperties.SetAutomationId(_status, "F87MacroStatus");
             footer.Children.Add(_status);
-            StackPanel fileActions = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Right
-            };
-            _openButton = CreateButton("打开", WhiteBrush, AccentBrush);
-            _openButton.BorderBrush = MacroBorderBrush;
-            _openButton.BorderThickness = new Thickness(1);
-            _openButton.Click += delegate { OpenMacro(); };
-            fileActions.Children.Add(_openButton);
-            Button save = CreateButton("保存", AccentBrush, WhiteBrush);
-            save.Margin = new Thickness(8, 0, 0, 0);
-            save.Click += delegate { SaveMacro(); };
-            fileActions.Children.Add(save);
-            Grid.SetColumn(fileActions, 1);
-            footer.Children.Add(fileActions);
             Grid.SetRow(footer, 4);
-            root.Children.Add(footer);
+            Border footerSurface = new Border
+            {
+                Background = Brushes.Transparent,
+                BorderBrush = AulaF87Theme.Line,
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                CornerRadius = new CornerRadius(0),
+                Padding = new Thickness(0, 10, 0, 0),
+                Child = footer
+            };
+            Grid.SetRow(footerSurface, 4);
+            root.Children.Add(footerSurface);
 
             _name.TextChanged += delegate { MarkDirty(); };
             _duration.TextChanged += delegate { MarkDirty(); };
@@ -354,6 +516,60 @@ namespace PulseDrive.App
             Closing += OnClosing;
             UpdateLoopControls();
             UpdateEventControls();
+            RefreshEvents();
+        }
+
+        internal FrameworkElement DetachContentForEmbedding(
+            Window interactionOwner,
+            Action closeRequested)
+        {
+            if (interactionOwner == null)
+            {
+                throw new ArgumentNullException("interactionOwner");
+            }
+            if (closeRequested == null)
+            {
+                throw new ArgumentNullException("closeRequested");
+            }
+            FrameworkElement content = Content as FrameworkElement;
+            if (content == null)
+            {
+                throw new InvalidOperationException("宏编辑内容已经被移除。");
+            }
+
+            Content = null;
+            DriverTheme.ApplyScope(content, false);
+            _interactionOwner = interactionOwner;
+            _embeddedCloseRequested = closeRequested;
+            interactionOwner.Closing += OnInteractionOwnerClosing;
+            return content;
+        }
+
+        internal void FocusEditor()
+        {
+            _name.Focus();
+            _name.SelectAll();
+        }
+
+        private bool HasOpenDropDown
+        {
+            get
+            {
+                return _loopMode.IsDropDownOpen ||
+                    _triggerKey.IsDropDownOpen ||
+                    _action.IsDropDownOpen ||
+                    _key.IsDropDownOpen;
+            }
+        }
+
+        internal bool TryHandleEscapeForEmbedding()
+        {
+            if (HasOpenDropDown)
+            {
+                return false;
+            }
+            RequestClose();
+            return true;
         }
 
         internal F87ProMacroWindow(
@@ -387,9 +603,10 @@ namespace PulseDrive.App
             return new TextBox
             {
                 Text = value,
-                Height = 34,
+                Height = 32,
+                MinHeight = 0,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Padding = new Thickness(8, 0, 8, 0),
+                Padding = new Thickness(6, 0, 6, 0),
                 ToolTip = "毫秒"
             };
         }
@@ -399,27 +616,78 @@ namespace PulseDrive.App
             ListView list = new ListView
             {
                 BorderThickness = new Thickness(0),
-                Background = WhiteBrush,
+                Background = Brushes.Transparent,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch
             };
             return list;
         }
 
-        private static Button CreateButton(string text, Brush background, Brush foreground)
+        private static Style CreateEventItemStyle()
         {
-            return new Button
+            Style style = new Style(typeof(ListViewItem));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, TextBrush));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, DriverTheme.Fill));
+            style.Setters.Add(new Setter(Control.BorderBrushProperty, Brushes.Transparent));
+            style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+            style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(16, 8, 16, 8)));
+            style.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0, 16, 0, 0)));
+            style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
+            ControlTemplate template = new ControlTemplate(typeof(ListViewItem));
+            FrameworkElementFactory chrome = new FrameworkElementFactory(typeof(Border));
+            chrome.Name = "F87MacroEventChrome";
+            chrome.SetValue(Border.BackgroundProperty,
+                new TemplateBindingExtension(Control.BackgroundProperty));
+            chrome.SetValue(Border.BorderBrushProperty,
+                new TemplateBindingExtension(Control.BorderBrushProperty));
+            chrome.SetValue(Border.BorderThicknessProperty,
+                new TemplateBindingExtension(Control.BorderThicknessProperty));
+            chrome.SetValue(Border.PaddingProperty,
+                new TemplateBindingExtension(Control.PaddingProperty));
+            chrome.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+            FrameworkElementFactory content = new FrameworkElementFactory(typeof(ContentPresenter));
+            content.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
+            content.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            chrome.AppendChild(content);
+            template.VisualTree = chrome;
+            style.Setters.Add(new Setter(Control.TemplateProperty, template));
+            Trigger selected = new Trigger { Property = ListViewItem.IsSelectedProperty, Value = true };
+            selected.Setters.Add(new Setter(Control.BorderBrushProperty, DriverTheme.Accent));
+            style.Triggers.Add(selected);
+            Trigger focused = new Trigger { Property = UIElement.IsKeyboardFocusWithinProperty, Value = true };
+            focused.Setters.Add(new Setter(Control.BorderBrushProperty, DriverTheme.FocusBorder));
+            style.Triggers.Add(focused);
+            return style;
+        }
+
+        private static Button CreateButton(string text)
+        {
+            Button button = new Button
             {
                 Content = text,
-                Background = background,
-                Foreground = foreground,
-                BorderBrush = Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(13, 8, 13, 8),
-                MinHeight = 34,
+                Padding = new Thickness(12, 0, 12, 0),
+                Height = 34,
+                MinHeight = 0,
                 FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
                 Cursor = System.Windows.Input.Cursors.Hand
             };
+            AutomationProperties.SetName(button, text);
+            return button;
+        }
+
+        private void UpdateEventButton(bool replacing)
+        {
+            _eventButton.Content = DriverTheme.Icon(replacing ? "\uE70F" : "\uE710", 15);
+            _eventButton.ToolTip = replacing ? "更新事件" : "添加事件";
+        }
+
+        private void UpdateRecordingButton(bool recording)
+        {
+            _recordIcon.Text = recording ? "\uE71A" : "\uE7C8";
+            _recordLabel.Text = recording ? "停止录制" : "开始录制";
+            _recordButton.ToolTip = recording
+                ? "停止录制并替换当前宏事件列表"
+                : "录制键盘、鼠标按键和滚轮；停止后替换当前事件列表";
         }
 
         private void AddLoopOption(string label, F87MacroLoopMode mode)
@@ -624,7 +892,7 @@ namespace PulseDrive.App
             if (selectedIndex < 0 || selectedIndex >= _events.Count)
             {
                 _selectedEventIndex = -1;
-                _eventButton.Content = "添加事件";
+                UpdateEventButton(false);
                 return;
             }
 
@@ -660,7 +928,7 @@ namespace PulseDrive.App
                 _loadingEvent = false;
             }
             UpdateEventControls();
-            _eventButton.Content = "更新事件";
+            UpdateEventButton(true);
         }
 
         private void ResetEventEditor()
@@ -680,13 +948,16 @@ namespace PulseDrive.App
                 _loadingEvent = false;
             }
             UpdateEventControls();
-            _eventButton.Content = "添加事件";
+            UpdateEventButton(false);
         }
 
         private void RefreshEvents()
         {
             _selectedEventIndex = -1;
             _eventsView.Items.Clear();
+            _eventsEmptyState.Visibility = _events.Count == 0
+                ? Visibility.Visible
+                : Visibility.Collapsed;
             Dictionary<int, F87MacroKeyInterval> intervalsByEvent =
                 new Dictionary<int, F87MacroKeyInterval>();
             foreach (F87MacroKeyInterval interval in
@@ -704,6 +975,7 @@ namespace PulseDrive.App
 
             for (int index = 0; index < _events.Count; index++)
             {
+                int eventIndex = index;
                 F87MacroEvent macroEvent = _events[index];
                 F87MacroKeyInterval interval;
                 string description = DescribeAction(macroEvent);
@@ -711,11 +983,67 @@ namespace PulseDrive.App
                 {
                     description += "    " + DescribeKeyInterval(interval);
                 }
-                _eventsView.Items.Add(String.Format(
-                    CultureInfo.InvariantCulture,
-                    "{0,4} ms     {1}",
-                    macroEvent.TimeMilliseconds,
-                    description));
+                Grid row = new Grid
+                {
+                    MinHeight = 34,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                row.ColumnDefinitions.Add(new ColumnDefinition
+                {
+                    Width = new GridLength(76)
+                });
+                row.ColumnDefinitions.Add(new ColumnDefinition
+                {
+                    Width = new GridLength(1, GridUnitType.Star)
+                });
+                row.ColumnDefinitions.Add(new ColumnDefinition
+                {
+                    Width = new GridLength(36)
+                });
+                TextBlock time = new TextBlock
+                {
+                    Text = macroEvent.TimeMilliseconds.ToString(
+                        CultureInfo.InvariantCulture) + " ms",
+                    Foreground = MutedBrush,
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                row.Children.Add(time);
+                TextBlock action = new TextBlock
+                {
+                    Text = description,
+                    Foreground = TextBrush,
+                    FontSize = 13,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    ToolTip = description,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(action, 1);
+                row.Children.Add(action);
+                Button remove = DriverTheme.IconButton("\uE74D", "删除事件");
+                AutomationProperties.SetAutomationId(
+                    remove,
+                    "F87MacroDeleteEvent" +
+                        index.ToString(CultureInfo.InvariantCulture));
+                remove.Click += delegate
+                {
+                    _eventsView.SelectedIndex = eventIndex;
+                    RemoveSelectedEvent();
+                };
+                Grid.SetColumn(remove, 2);
+                row.Children.Add(remove);
+                ListViewItem item = new ListViewItem
+                {
+                    Content = row
+                };
+                AutomationProperties.SetAutomationId(
+                    item,
+                    "F87MacroEventRow" + index.ToString(CultureInfo.InvariantCulture));
+                AutomationProperties.SetName(
+                    item,
+                    macroEvent.TimeMilliseconds.ToString(
+                        CultureInfo.InvariantCulture) + " 毫秒 " + description);
+                _eventsView.Items.Add(item);
             }
         }
 
@@ -837,7 +1165,7 @@ namespace PulseDrive.App
                 Filter = "PulseDrive 宏 (*.pdm)|*.pdm|所有文件 (*.*)|*.*",
                 CheckFileExists = true
             };
-            if (dialog.ShowDialog(this) != true)
+            if (dialog.ShowDialog(_interactionOwner) != true)
             {
                 return;
             }
@@ -883,7 +1211,7 @@ namespace PulseDrive.App
                     AddExtension = true,
                     FileName = SafeFileName(macro.Name)
                 };
-                if (dialog.ShowDialog(this) != true)
+                if (dialog.ShowDialog(_interactionOwner) != true)
                 {
                     return;
                 }
@@ -898,7 +1226,7 @@ namespace PulseDrive.App
                         macro.Name,
                         StringComparison.OrdinalIgnoreCase) &&
                     !F87MacroReferenceSafety.CanModify(
-                        this,
+                        _interactionOwner,
                         _savedName,
                         "重命名"))
                 {
@@ -960,7 +1288,7 @@ namespace PulseDrive.App
         private bool ConfirmDiscardChanges()
         {
             return MessageBox.Show(
-                this,
+                _interactionOwner,
                 "宏有未保存的修改。仍要丢弃并继续吗？",
                 "未保存的宏",
                 MessageBoxButton.YesNo,
@@ -970,7 +1298,7 @@ namespace PulseDrive.App
         private void StartRecording()
         {
             MessageBoxResult result = MessageBox.Show(
-                this,
+                _interactionOwner,
                 String.Format(
                     CultureInfo.CurrentCulture,
                     "录制期间会捕获其他应用中的标准键盘、五个鼠标按键和垂直滚轮事件，保留左右修饰键。PulseDrive 窗口中的输入会被忽略。请勿在密码框或敏感内容中录制。内容保存在本机草稿中。最长 10 分钟、最多 1024 个事件，停止时补齐已按下按键的释放。将替换当前的 {0} 个宏事件。继续开始？",
@@ -1010,9 +1338,7 @@ namespace PulseDrive.App
                 _recordingBuffer = buffer;
                 _recordingWatch = watch;
                 _keyboardRecorder = recorder;
-                _recordButton.Content = "停止录制";
-                _recordButton.Background = Brush("#B33F35");
-                _recordButton.ToolTip = "停止录制并替换当前宏事件列表";
+                UpdateRecordingButton(true);
                 _recordingTimer.Start();
                 SetStatus("录制中 · 用鼠标切回此窗口并点击停止。", true);
                 recorder.Start();
@@ -1034,8 +1360,7 @@ namespace PulseDrive.App
                 _keyboardRecorder = null;
                 watch.Stop();
                 _recordingTimer.Stop();
-                _recordButton.Content = "开始录制";
-                _recordButton.Background = AccentBrush;
+                UpdateRecordingButton(false);
                 SetStatus("无法开始录制 · " + error.Message, true);
             }
         }
@@ -1142,9 +1467,7 @@ namespace PulseDrive.App
                 F87Macro.MaximumDurationMilliseconds,
                 watch.ElapsedMilliseconds);
             IList<F87MacroEvent> recordedEvents = buffer.Stop(elapsed);
-            _recordButton.Content = "开始录制";
-            _recordButton.Background = AccentBrush;
-            _recordButton.ToolTip = "录制键盘、鼠标按键和滚轮；停止后替换当前事件列表";
+            UpdateRecordingButton(false);
             if (applyRecordedEvents)
             {
                 _events.Clear();
@@ -1166,33 +1489,72 @@ namespace PulseDrive.App
             return true;
         }
 
+        private void RequestClose()
+        {
+            if (_embeddedCloseRequested == null)
+            {
+                Close();
+                return;
+            }
+            if (!CanCloseEditor())
+            {
+                return;
+            }
+
+            _interactionOwner.Closing -= OnInteractionOwnerClosing;
+            Action closeRequested = _embeddedCloseRequested;
+            _embeddedCloseRequested = null;
+            closeRequested();
+        }
+
         private void OnClosing(object sender, System.ComponentModel.CancelEventArgs eventArgs)
+        {
+            if (!CanCloseEditor())
+            {
+                eventArgs.Cancel = true;
+            }
+        }
+
+        private void OnInteractionOwnerClosing(
+            object sender,
+            System.ComponentModel.CancelEventArgs eventArgs)
+        {
+            if (eventArgs.Cancel)
+            {
+                return;
+            }
+            if (_embeddedCloseRequested != null && !CanCloseEditor())
+            {
+                eventArgs.Cancel = true;
+            }
+        }
+
+        private bool CanCloseEditor()
         {
             if (_recordingBuffer != null)
             {
                 string changes = _dirty ? "本次录制和所有未保存修改" : "本次录制";
                 MessageBoxResult result = MessageBox.Show(
-                    this,
+                    _interactionOwner,
                     "宏仍在录制。关闭窗口会停止并丢弃" + changes + "，确定关闭吗？",
                     "正在录制",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Warning);
                 if (result != MessageBoxResult.Yes)
                 {
-                    eventArgs.Cancel = true;
-                    return;
+                    return false;
                 }
                 if (!StopRecording("录制已随窗口关闭而丢弃。", false))
                 {
-                    eventArgs.Cancel = true;
-                    return;
+                    return false;
                 }
-                return;
+                return true;
             }
             if (_dirty && !ConfirmDiscardChanges())
             {
-                eventArgs.Cancel = true;
+                return false;
             }
+            return true;
         }
 
         private void MarkDirty()
@@ -1300,7 +1662,7 @@ namespace PulseDrive.App
                 display = "重复开始时间 · " + display;
             }
             _status.Text = display;
-            _status.Foreground = isError ? Brush("#A13F35") : MutedBrush;
+            _status.Foreground = isError ? DriverTheme.Danger : MutedBrush;
             _status.ToolTip = hasDuplicateStartTime
                 ? "官方驱动文案提示按键开始时间应不同。本机草稿保留现有事件；规则与设备宏语义尚未验证。"
                 : null;

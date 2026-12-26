@@ -11,11 +11,10 @@ namespace PulseDrive.App
 {
     internal sealed class F87ProWiredSnapshotWindow : Window
     {
-        private static readonly Brush TextBrush = Brush("#1E2924");
-        private static readonly Brush MutedBrush = Brush("#66736C");
-        private static readonly Brush BorderColorBrush = Brush("#DCE4DF");
-        private static readonly Brush SurfaceBrush = Brush("#FFFFFF");
-        private static readonly Brush WindowBrush = Brush("#F3F6F4");
+        private static readonly Brush TextBrush = AulaF87Theme.Text;
+        private static readonly Brush MutedBrush = AulaF87Theme.Muted;
+        private static readonly Brush BorderColorBrush = AulaF87Theme.Line;
+        private static readonly Brush SurfaceBrush = AulaF87Theme.Surface;
 
         public F87ProWiredSnapshotWindow(F87ProWiredReadSnapshot snapshot)
         {
@@ -30,9 +29,7 @@ namespace PulseDrive.App
             MinWidth = 820;
             MinHeight = 560;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Background = WindowBrush;
-            Foreground = TextBrush;
-            FontFamily = new FontFamily("Segoe UI");
+            AulaF87Theme.Apply(this);
 
             Grid root = new Grid { Margin = new Thickness(22) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

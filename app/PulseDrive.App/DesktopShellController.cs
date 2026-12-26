@@ -64,6 +64,21 @@ namespace PulseDrive.App
             get { return _batteryAutoRefreshEnabled; }
         }
 
+        public void SetBatteryAutoRefreshEnabled(bool enabled)
+        {
+            if (_batteryAutoRefreshEnabled == enabled)
+            {
+                return;
+            }
+
+            _batteryAutoRefreshEnabled = enabled;
+            Action<bool> handler = BatteryAutoRefreshChanged;
+            if (handler != null)
+            {
+                handler(_batteryAutoRefreshEnabled);
+            }
+        }
+
         public bool IsAvailable
         {
             get { return _iconAdded; }
@@ -266,12 +281,7 @@ namespace PulseDrive.App
             }
             else if (command == CommandBatteryAutoRefresh)
             {
-                _batteryAutoRefreshEnabled = !_batteryAutoRefreshEnabled;
-                Action<bool> handler = BatteryAutoRefreshChanged;
-                if (handler != null)
-                {
-                    handler(_batteryAutoRefreshEnabled);
-                }
+                SetBatteryAutoRefreshEnabled(!_batteryAutoRefreshEnabled);
             }
             else if (command == CommandExit)
             {

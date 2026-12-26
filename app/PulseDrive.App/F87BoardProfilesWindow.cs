@@ -3,10 +3,15 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media;
 using Microsoft.Win32;
 using PulseDrive.Core.Devices.Aula;
 using PulseDrive.Core.Transport;
+
+using MessageBox = PulseDrive.App.DriverDialog;
 
 namespace PulseDrive.App
 {
@@ -16,6 +21,9 @@ namespace PulseDrive.App
         private readonly HidEndpoint _endpoint;
         private readonly F87BoardLibrary _library;
         private readonly ListBox _profiles = new ListBox { MinHeight = 180 };
+        private readonly Border _profilesEmptyState;
+        private readonly Border _profileListSurface;
+        private readonly Border _profileActionsSurface;
         private readonly TextBox _name = new TextBox { Padding = new Thickness(6), Margin = new Thickness(0, 10, 0, 10) };
         private readonly WrapPanel _commands = new WrapPanel();
         private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 14, 0, 0) };
@@ -29,21 +37,157 @@ namespace PulseDrive.App
             _endpoint = endpoint;
             _library = library;
             Title = "F87 Pro · 完整配置档";
-            Width = 660;
-            Height = Math.Min(490, SystemParameters.WorkArea.Height - 24);
-            MinWidth = 440;
+            AulaF87Theme.Apply(this);
+            Width = 880;
+            Height = Math.Min(620, SystemParameters.WorkArea.Height - 36);
+            MinWidth = 650;
+            MinHeight = Math.Min(460, Height);
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            StackPanel body = new StackPanel { Margin = new Thickness(20) };
-            Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            body.Children.Add(_profiles);
+            Grid root = new Grid { Margin = new Thickness(18) };
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Content = root;
+            Border heading = new Border
+            {
+                Background = Brushes.Transparent,
+                BorderBrush = AulaF87Theme.Line,
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                Padding = new Thickness(0, 0, 0, 12),
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            StackPanel headingContent = new StackPanel();
+            headingContent.Children.Add(new TextBlock
+            {
+                Text = "板载配置档",
+                FontSize = 16,
+                FontWeight = FontWeights.SemiBold
+            });
+            headingContent.Children.Add(new TextBlock
+            {
+                Text = "完整配置备份 · 本机配置库",
+                FontSize = 11,
+                Foreground = AulaF87Theme.Muted,
+                Margin = new Thickness(0, 3, 0, 0)
+            });
+            heading.Child = headingContent;
+            root.Children.Add(heading);
+
+            Grid workspace = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2) });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            AutomationProperties.SetAutomationId(workspace, "F87BoardProfilesWorkspace");
+            Grid.SetRow(workspace, 1);
+            root.Children.Add(workspace);
+
+            Grid listPanel = new Grid { Margin = new Thickness(24, 20, 24, 20) };
+            listPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            listPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            listPanel.Children.Add(new TextBlock
+            {
+                Text = "本机配置档",
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 18,
+                LineHeight = 28,
+                Margin = new Thickness(0, 0, 0, 16)
+            });
+            _profiles.MinHeight = 180;
+            _profiles.Background = AulaF87Theme.Fill;
+            _profiles.BorderBrush = AulaF87Theme.Line;
+            _profiles.BorderThickness = new Thickness(1);
+            FrameworkElementFactory profileName = new FrameworkElementFactory(typeof(TextBlock));
+            profileName.SetBinding(TextBlock.TextProperty, new Binding());
+            profileName.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
+            _profiles.ItemTemplate = new DataTemplate { VisualTree = profileName };
+            AutomationProperties.SetName(_profiles, "本机配置档");
+            AutomationProperties.SetAutomationId(_profiles, "F87BoardProfileList");
+            ScrollViewer.SetHorizontalScrollBarVisibility(_profiles, ScrollBarVisibility.Disabled);
+            ScrollViewer.SetVerticalScrollBarVisibility(_profiles, ScrollBarVisibility.Auto);
+            Grid profileList = new Grid();
+            profileList.Children.Add(_profiles);
+            StackPanel emptyContent = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(20)
+            };
+            TextBlock emptyIcon = (TextBlock)DriverTheme.Icon("\uE838", 26);
+            emptyIcon.Foreground = AulaF87Theme.Muted;
+            emptyIcon.HorizontalAlignment = HorizontalAlignment.Center;
+            emptyIcon.Margin = new Thickness(0, 0, 0, 8);
+            emptyContent.Children.Add(emptyIcon);
+            emptyContent.Children.Add(new TextBlock
+            {
+                Text = "暂无本机配置档",
+                Foreground = AulaF87Theme.Text,
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            });
+            _profilesEmptyState = new Border
+            {
+                Background = AulaF87Theme.Fill,
+                BorderBrush = AulaF87Theme.Line,
+                BorderThickness = new Thickness(1),
+                Visibility = Visibility.Collapsed,
+                IsHitTestVisible = false,
+                Child = emptyContent
+            };
+            AutomationProperties.SetAutomationId(_profilesEmptyState, "F87BoardProfilesEmptyState");
+            profileList.Children.Add(_profilesEmptyState);
+            Grid.SetRow(profileList, 1);
+            listPanel.Children.Add(profileList);
+            _profileListSurface = new Border
+            {
+                Background = DriverTheme.Surface,
+                CornerRadius = new CornerRadius(8),
+                Child = listPanel
+            };
+            AutomationProperties.SetAutomationId(_profileListSurface, "F87BoardProfileListSurface");
+            workspace.Children.Add(_profileListSurface);
+
+            _profileActionsSurface = new Border
+            {
+                Background = DriverTheme.Surface,
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(24, 20, 24, 20)
+            };
+            AutomationProperties.SetAutomationId(_profileActionsSurface, "F87BoardProfileActionsSurface");
+            StackPanel editContent = new StackPanel();
+            editContent.Children.Add(new TextBlock
+            {
+                Text = "档案操作",
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 18,
+                LineHeight = 28
+            });
+            editContent.Children.Add(new TextBlock
+            {
+                Text = "选择一项配置，或为当前设备快照命名。",
+                Foreground = AulaF87Theme.Muted,
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 16)
+            });
             _profiles.SelectionChanged += delegate
             {
                 F87BoardProfileEntry entry = _profiles.SelectedItem as F87BoardProfileEntry;
                 if (entry != null) { _name.Text = entry.Name; _status.Text = entry.Error ?? "完整板载配置"; }
             };
-            body.Children.Add(new TextBlock { Text = "配置档名称", Margin = new Thickness(0, 12, 0, 0) });
-            body.Children.Add(_name);
-            body.Children.Add(_commands);
+            editContent.Children.Add(new TextBlock
+            {
+                Text = "配置档名称",
+                Foreground = AulaF87Theme.Secondary,
+                FontSize = 11
+            });
+            _name.Height = 32;
+            _name.Margin = new Thickness(0, 5, 0, 12);
+            AutomationProperties.SetName(_name, "配置档名称");
+            editContent.Children.Add(_name);
+            _commands.Margin = new Thickness(0, 0, 0, 8);
+            editContent.Children.Add(_commands);
             Add("保存当前设备", SaveDevice);
             Add("切换到所选配置", Apply);
             Add("导入", () => Local(delegate
@@ -83,8 +227,29 @@ namespace PulseDrive.App
                 }
             }));
             _cancel.Click += delegate { if (_operation != null) _operation.Cancel(); };
-            body.Children.Add(_cancel);
-            body.Children.Add(_status);
+            _cancel.Margin = new Thickness(0, 2, 0, 0);
+            editContent.Children.Add(_cancel);
+            _profileActionsSurface.Child = new ScrollViewer
+            {
+                Content = editContent,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Padding = new Thickness(0, 0, 6, 0)
+            };
+            Grid.SetColumn(_profileActionsSurface, 2);
+            workspace.Children.Add(_profileActionsSurface);
+
+            Border statusSurface = new Border
+            {
+                Background = Brushes.Transparent,
+                BorderBrush = AulaF87Theme.Line,
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                Padding = new Thickness(0, 10, 0, 0)
+            };
+            _status.Margin = new Thickness(0);
+            statusSurface.Child = _status;
+            Grid.SetRow(statusSurface, 2);
+            root.Children.Add(statusSurface);
             Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e)
             {
                 if (_operation != null) { e.Cancel = true; _operation.Cancel(); }
@@ -93,7 +258,30 @@ namespace PulseDrive.App
         }
         private void Add(string title, Func<Task> action)
         {
-            Button button = new Button { Content = title, Margin = new Thickness(0, 4, 8, 4), Padding = new Thickness(10, 6, 10, 6) };
+            string glyph = title == "保存当前设备" ? "\uE74E" :
+                title == "切换到所选配置" ? "\uE8AB" :
+                title == "导入" ? "\uE8B5" :
+                title == "导出" ? "\uE8B7" :
+                title == "复制" ? "\uE8C8" :
+                title == "重命名" ? "\uE8AC" : "\uE74D";
+            StackPanel content = new StackPanel { Orientation = Orientation.Horizontal };
+            content.Children.Add(DriverTheme.Icon(glyph, 13));
+            content.Children.Add(new TextBlock
+            {
+                Text = title,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            });
+            Button button = new Button
+            {
+                Content = content,
+                Margin = new Thickness(0, 3, 6, 3),
+                Padding = new Thickness(10, 3, 10, 3),
+                MinHeight = 26,
+                FontSize = 12
+            };
+            AutomationProperties.SetName(button, title);
+            button.ToolTip = title;
             button.Click += async delegate { await action(); };
             _commands.Children.Add(button);
         }
@@ -117,6 +305,9 @@ namespace PulseDrive.App
                 _profiles.Items.Add(entry);
                 if (entry.Name == selected) _profiles.SelectedItem = entry;
             }
+            bool hasProfiles = _profiles.Items.Count > 0;
+            _profiles.Visibility = hasProfiles ? Visibility.Visible : Visibility.Collapsed;
+            _profilesEmptyState.Visibility = hasProfiles ? Visibility.Collapsed : Visibility.Visible;
             _status.Text = "本机配置档：" + _profiles.Items.Count;
         }
         private Task SaveDevice() { return Device(false); }

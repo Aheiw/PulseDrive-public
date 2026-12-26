@@ -17,15 +17,17 @@ using PulseDrive.Core.Protocols.Aula;
 using PulseDrive.Core.Protocols.Atk;
 using PulseDrive.Core.Transport;
 
+using MessageBox = PulseDrive.App.DriverDialog;
+
 namespace PulseDrive.App
 {
     internal sealed class PulseDriveDiagnosticsWindow : Window
     {
-        private static readonly Brush TextBrush = Brush("#1E2924");
-        private static readonly Brush MutedBrush = Brush("#66736C");
-        private static readonly Brush CatalogBorderBrush = Brush("#DCE4DF");
-        private static readonly Brush AccentBrush = Brush("#16845B");
-        private static readonly Brush WarningBrush = Brush("#9A5C13");
+        private static readonly Brush TextBrush = DriverTheme.Text;
+        private static readonly Brush MutedBrush = DriverTheme.Muted;
+        private static readonly Brush CatalogBorderBrush = DriverTheme.Line;
+        private static readonly Brush AccentBrush = DriverTheme.Accent;
+        private static readonly Brush WarningBrush = DriverTheme.Warning;
 
         private readonly DiagnosticsDocument _document;
 
@@ -77,9 +79,7 @@ namespace PulseDrive.App
             MinWidth = 860;
             MinHeight = 500;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Background = Brush("#F3F6F4");
-            Foreground = TextBrush;
-            FontFamily = new FontFamily("Segoe UI");
+            DriverTheme.Apply(this);
 
             Grid root = new Grid { Margin = new Thickness(22) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -138,7 +138,7 @@ namespace PulseDrive.App
 
             ListView endpointsView = new ListView
             {
-                Background = Brushes.White,
+                Background = DriverTheme.Surface,
                 BorderBrush = CatalogBorderBrush,
                 BorderThickness = new Thickness(1),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch
@@ -198,7 +198,7 @@ namespace PulseDrive.App
             export.ToolTip = "导出当前只读诊断摘要，不包含 HID 设备路径";
             export.Click += delegate { Export(); };
             buttons.Children.Add(export);
-            Button close = CreateButton("关闭", Brushes.White, TextBrush);
+            Button close = CreateButton("关闭", DriverTheme.Surface, TextBrush);
             close.BorderBrush = CatalogBorderBrush;
             close.BorderThickness = new Thickness(1);
             close.Margin = new Thickness(8, 0, 0, 0);

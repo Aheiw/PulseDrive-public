@@ -11,10 +11,10 @@ namespace PulseDrive.App
 {
     internal sealed class F87ProMusicCatalogWindow : Window
     {
-        private static readonly Brush TextBrush = Brush("#1E2924");
-        private static readonly Brush MutedBrush = Brush("#66736C");
-        private static readonly Brush CatalogBorderBrush = Brush("#CBD7D0");
-        private static readonly Brush WhiteBrush = Brushes.White;
+        private static readonly Brush TextBrush = AulaF87Theme.Text;
+        private static readonly Brush MutedBrush = AulaF87Theme.Muted;
+        private static readonly Brush CatalogBorderBrush = AulaF87Theme.Line;
+        private static readonly Brush WhiteBrush = AulaF87Theme.Surface;
 
         private readonly IList<F87ProOfficialMusicMode> _modes;
         private readonly ListView _list;
@@ -30,9 +30,7 @@ namespace PulseDrive.App
             MinWidth = 620;
             MinHeight = 440;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Background = Brush("#F3F6F4");
-            Foreground = TextBrush;
-            FontFamily = new FontFamily("Segoe UI");
+            AulaF87Theme.Apply(this);
 
             Grid root = new Grid { Margin = new Thickness(24) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -97,6 +95,7 @@ namespace PulseDrive.App
             _search = new TextBox
             {
                 Height = 32,
+                MinHeight = 0,
                 Padding = new Thickness(8, 5, 8, 5),
                 ToolTip = "按官方模式、风格或备注关键词筛选"
             };
@@ -126,9 +125,10 @@ namespace PulseDrive.App
             {
                 Content = "清除筛选",
                 Height = 32,
+                MinHeight = 0,
                 Padding = new Thickness(12, 4, 12, 4),
                 Background = WhiteBrush,
-                Foreground = Brush("#16845B"),
+                Foreground = AulaF87Theme.Accent,
                 BorderBrush = CatalogBorderBrush,
                 BorderThickness = new Thickness(1),
                 ToolTip = "清空关键词并恢复显示全部音乐灯效"

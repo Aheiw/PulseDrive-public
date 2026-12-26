@@ -1,0 +1,2 @@
+build.cmd whitespace=cr-at-eol
+app/PulseDrive.App/Assets/OfficialAtk/menu-icons/*.svg text eol=lf

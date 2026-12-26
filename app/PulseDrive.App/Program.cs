@@ -9,6 +9,7 @@ namespace PulseDrive.App
         private static void Main()
         {
             Application application = new Application();
+            DriverTheme.InitializeAppearance();
             application.ShutdownMode = ShutdownMode.OnMainWindowClose;
             application.Run(new MainWindow());
         }
