@@ -1,0 +1,51 @@
+[package]
+name = "pulsedrive"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+native-tray-test = []
+
+[[test]]
+name = "native_tray"
+required-features = ["native-tray-test"]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+chrono = "0.4"
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow"] }
+hex = "0.4"
+image = { version = "0.25", default-features = false, features = ["png"] }
+raw-window-handle = "0.6"
+rfd = "0.15"
+rustfft = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tray-icon = { version = "0.20", default-features = false }
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+winreg = "0.55"
+
+[profile.release]
+strip = true
